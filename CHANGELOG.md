@@ -5,6 +5,66 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Motion and graphics.** Slides are no longer just cards. Claude now has a tested motion kit (entrances such as pop, slide, blur and
+  wipe; icons, arrows and diagram lines that draw themselves in; count-up numbers; highlight sweeps and glows; arrows that appear
+  between steps; gently floating illustrations and drifting light) and a catalogue of layouts to choose from (big statement with an
+  illustration, flow, timeline, cycle, hub and spoke, this versus that, stat callout, quote, checklist, levels, spotlight). The design
+  review flags plain boxes when the content suggests a diagram. **Settings > Motion**: Lively (default) or Calm.
+- **A bigger, narrated player.** Play reads the script with your browser's own voice, with a speed control, a voice picker, captions, a
+  clickable progress bar and full screen (F). Things appear on the words that name them. **Studio voice** plays the same voice the
+  video will use. **Open large** opens the player in its own tab.
+- **Download HTML** gives one file that works offline in any browser and carries its own script and slide designs.
+  **Open a module file (.html)** on the Write page brings such a file back as an editable project (a file changed outside the Studio is
+  flagged). Pronunciations in the file are added to your list if you don't have them yet.
+
+### Fixed
+- **Studio voice could stop with no explanation.** Found by testing in the real Studio. After the Studio was restarted the player kept
+  "playing" in silence. Now the voice's addresses survive a restart and anything already voiced is ready instantly; a lost voice is
+  reported ("Reconnecting…") and retried for about 10 seconds before falling back, visibly, to your browser's voice; a browser that
+  blocks sound pauses with a message; a sound that never starts is not waited for; the next sentence is fetched while the current one
+  plays; and preparing shows real progress (loading, waiting for another voice job, sentence 12 of 39), can be cancelled, and switches at
+  the next sentence instead of restarting the current one.
+- Modules designed before this update had the old player (no full screen or voices). Every module is now served and downloaded with the
+  current player, without touching its slides, and a refresh never makes a file look edited.
+- The video renderer now handles looping animations: they run on absolute time, so every parallel render worker agrees on where
+  they are and a 1-worker and a 4-worker render match.
+
+## [0.4.0] - 2026-11-09
+
+### Added
+- **Write page**: paste a script and Claude designs the slides. Scripts can use `Scene N: Title` / `On screen:` / narration
+  paragraphs, or `Title:` / `## Slide` / `Show:` / `Say:`. See `docs/scripts.md`.
+- **Layout checker**: every narration step of every slide is rendered and measured for text that doesn't fit its box,
+  overlaps, content outside the margins, font sizes outside a fixed type scale, low contrast, banned terms and script
+  errors. Problems are fixed automatically, with screenshots, in up to two rounds, followed by a design review.
+- **Cue-timed reveals**: `data-cue="word"` makes an element appear when the narrator says it, using the voice's word timings.
+- **Revisions and versions**: ask for changes in plain language for the module, one slide, or a moment in the video
+  ("at 2:51"); editing the script redesigns only the changed slides; every result is a version that can be restored.
+- **Script suggestions** for typos, unclear lines, risky wording and pronunciation, accepted one by one.
+- **Brand kit import** (guidelines PDF, logos, font files, an existing module), a **glossary** with pronunciations and
+  banned terms, and a **Settings** page for the Anthropic API key.
+- `html2mp4-script` command, a project store under `~/Downloads/Narrated Videos/Modules`, and a pytest suite.
+
+- **Live view of a design in progress**: the stage (Plan, Write, Check, Fix, Review), Claude's thinking summary as it streams,
+  and a timestamped feed of what's happening, including each slide's layout plan and every problem the checker finds.
+  Time left is shown only once it can be estimated.
+- **Design quality** setting: Balanced (the default) or Thorough.
+
+### Changed
+- **Designs are about 3× faster and cheaper** (a six-slide module: 8.4 min and $1.13 down to 2.6 min and $0.68): the first two
+  slides are designed first to set the look, the rest side by side to match it; slides with problems are fixed side by side;
+  a worked example in the prompt reduces first-pass mistakes; brand and reference are cached for an hour; mechanical fixes use
+  a lower thinking effort; and Balanced design uses medium effort, which matched high effort in quality.
+- Capitalisation, punctuation and label conventions are shared by every slide; a review problem about the whole module is fixed
+  on every slide.
+- The Studio opens on the Write page. The front end is split into separate files.
+- Pronunciations change what the voice says without changing captions or slides.
+
+### Fixed
+- The layout checker no longer treats gradient-filled headings as boxes their own text must fit inside. That false alarm sent every
+  slide through an extra fix round.
+
 ## [0.3.0] - 2026-10-13
 
 ### Added
@@ -48,7 +108,8 @@ All notable changes to this project are documented here. The format follows
 - Three synthesised, royalty-free music beds.
 - Example module.
 
-[Unreleased]: https://github.com/akash-adhikary/narrated-slides-to-video/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/akash-adhikary/narrated-slides-to-video/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/akash-adhikary/narrated-slides-to-video/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/akash-adhikary/narrated-slides-to-video/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/akash-adhikary/narrated-slides-to-video/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/akash-adhikary/narrated-slides-to-video/releases/tag/v0.1.0

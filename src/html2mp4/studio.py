@@ -3,20 +3,21 @@
 usage: html2mp4-studio            # opens http://127.0.0.1:8765 in your browser
 Videos are saved to ~/Downloads/Narrated Videos (override with HTML2MP4_OUTPUT).
 """
-import json, os, pathlib, queue, re, shutil, socket, subprocess, sys, threading, time, uuid, webbrowser
+import dataclasses, json, os, pathlib, queue, re, shutil, socket, subprocess, sys, threading, time, uuid, webbrowser
 
 import uvicorn
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import cli, music as music_beds
+from html2mp4 import ai, brandkit, cli, compose, config, design, music as music_beds, projects, review, script, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
 JOBS_FILE = HOME / "jobs.json"
 OUTPUT = pathlib.Path(os.environ.get("HTML2MP4_OUTPUT", pathlib.Path.home() / "Downloads" / "Narrated Videos"))
-INDEX = pathlib.Path(__file__).with_name("studio.html")
+WEB = pathlib.Path(__file__).with_name("web")
 SAMPLE_TEXT = "Hi there. I'll be narrating your module, clearly and at a comfortable pace."
 MUSIC_INFO = {
     "gentle-pulse": ("Gentle pulse", "Soft chords with a light, steady rhythm"),
@@ -25,6 +26,16 @@ MUSIC_INFO = {
 }
 
 app = FastAPI(title="html2mp4 Studio", docs_url=None, redoc_url=None)
+app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+
+@app.middleware("http")
+async def revalidate_static(request, call_next):
+    """Browsers must check for a newer page and scripts, so an update (git pull) shows up on the next reload."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 jobs: dict[str, dict] = {}
 # two lanes so a quick preview never waits behind a full video; each lane does one job at a time
 queues: dict[str, "queue.Queue[str]"] = {"video": queue.Queue(), "preview": queue.Queue()}
@@ -133,7 +144,7 @@ def warm_up():
 # ---------------------------------------------------------------- API
 
 @app.get("/", response_class=HTMLResponse)
-def index(): return INDEX.read_text()
+def index(): return (WEB / "index.html").read_text()
 
 
 @app.get("/api/options")
@@ -144,14 +155,12 @@ def options():
             "output": str(OUTPUT)}
 
 
-@app.post("/api/inspect")
-async def inspect(file: UploadFile = File(...)):
-    if not re.search(r"\.html?$", file.filename or "", re.I):
-        raise HTTPException(400, "Please choose an .html file.")
+def register_upload(filename, data):
+    """Stage a module for the Create video page and describe it."""
     uid = uuid.uuid4().hex[:12]
     folder = UPLOADS / uid; folder.mkdir(parents=True)
-    path = folder / re.sub(r"[^\w.\- ]+", "_", file.filename)
-    path.write_bytes(await file.read())
+    path = folder / re.sub(r"[^\w.\- ]+", "_", filename)
+    path.write_bytes(data)
     text = path.read_text(encoding="utf-8", errors="replace")
     try:
         scenes = cli.load_scenes(text)
@@ -159,8 +168,15 @@ async def inspect(file: UploadFile = File(...)):
         shutil.rmtree(folder); raise HTTPException(422, str(e))
     words = sum(len(c.split()) for s in scenes for c in s["chunks"])
     sentences = sum(len(s["chunks"]) for s in scenes)
-    return {"upload_id": uid, "filename": file.filename, "title": cli.page_title(text, path.stem),
+    return {"upload_id": uid, "filename": filename, "title": cli.page_title(text, path.stem),
             "scenes": scenes, "sentences": sentences, "words": words}
+
+
+@app.post("/api/inspect")
+async def inspect(file: UploadFile = File(...)):
+    if not re.search(r"\.html?$", file.filename or "", re.I):
+        raise HTTPException(400, "Please choose an .html file.")
+    return register_upload(file.filename, await file.read())
 
 
 @app.post("/api/music-upload")
@@ -286,6 +302,535 @@ def reveal(jid: str):
     elif sys.platform == "win32": subprocess.run(["explorer", "/select,", p])
     else: subprocess.run(["xdg-open", str(pathlib.Path(p).parent)])
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- settings
+
+BRAND_PREVIEW = script.parse("""Title: Your Module Title
+Subtitle: Programme name · Module 1
+Say: This is how a title slide looks.
+
+## How content slides look
+Show: Clear headings · Your colours and fonts · Your logo and footer
+Say: Content slides use your colours and fonts.
+Say: Points appear one by one as the narrator speaks.
+""")
+
+
+def anthropic_client(key=None):
+    import anthropic
+    return anthropic.Anthropic(api_key=key or config.api_key(), max_retries=1, timeout=20)
+
+
+def verify_key(key=None):
+    """Make one free metadata call to check the key works; raise HTTPException with a plain message if not."""
+    import anthropic
+    try:
+        anthropic_client(key).models.retrieve(config.DESIGN_MODEL)
+    except anthropic.AuthenticationError:
+        raise HTTPException(400, "Anthropic didn't accept that key. Check it was copied completely.")
+    except anthropic.PermissionDeniedError:
+        raise HTTPException(400, "That key doesn't have access to the model used for designing slides.")
+    except anthropic.APIConnectionError:
+        raise HTTPException(503, "Couldn't reach Anthropic. Check your internet connection.")
+    except anthropic.APIStatusError as e:
+        raise HTTPException(502, f"Anthropic returned an error ({e.status_code}). Try again in a moment.")
+    except TypeError:          # no credentials anywhere: the SDK can't build a request
+        raise HTTPException(400, "No API key is set. Paste one in Settings.")
+
+
+@app.get("/api/settings")
+def get_settings():
+    return {"api_key": config.api_key_status(), "brand": config.brand(), "fonts": config.available_fonts(),
+            "design_quality": config.design_quality(), "motion": config.motion()}
+
+
+@app.put("/api/settings/motion")
+def put_motion(body: dict):
+    try: config.set_motion(body.get("value", ""))
+    except ValueError as e: raise HTTPException(400, str(e))
+    return {"motion": config.motion()}
+
+
+@app.put("/api/settings/design-quality")
+def put_design_quality(body: dict):
+    try: config.set_design_quality(body.get("value", ""))
+    except ValueError as e: raise HTTPException(400, str(e))
+    return {"design_quality": config.design_quality()}
+
+
+class KeyIn(BaseModel):
+    key: str
+
+
+@app.put("/api/settings/api-key")
+def put_api_key(body: KeyIn):
+    key = body.key.strip()
+    if not key.startswith("sk-ant-"): raise HTTPException(400, "That doesn't look like an Anthropic key. Keys start with sk-ant-.")
+    verify_key(key)
+    config.set_api_key(key)
+    return config.api_key_status()
+
+
+@app.post("/api/settings/api-key/test")
+def test_api_key():
+    if not config.api_key_status()["set"]: raise HTTPException(400, "No API key is set yet. Paste one above.")
+    verify_key()
+    return {"ok": True}
+
+
+@app.delete("/api/settings/api-key")
+def delete_api_key():
+    config.clear_api_key()
+    return config.api_key_status()
+
+
+@app.put("/api/settings/brand")
+def put_brand(changes: dict):
+    try: return config.update_brand(changes)
+    except ValueError as e: raise HTTPException(400, str(e))
+
+
+@app.post("/api/settings/brand/reset")
+def reset_brand(): return config.reset_brand()
+
+
+@app.post("/api/settings/logo")
+async def post_logo(file: UploadFile = File(...), slot: str = "logo_on_dark"):
+    if slot not in ("logo_on_dark", "logo_on_light"): raise HTTPException(400, "Unknown logo slot.")
+    types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml", ".webp": "image/webp"}
+    mime = types.get(pathlib.Path(file.filename or "").suffix.lower())
+    if not mime: raise HTTPException(400, "Please choose a PNG, JPG, SVG or WebP image.")
+    data = await file.read()
+    if len(data) > config.LOGO_MAX_BYTES: raise HTTPException(400, "That image is larger than 512 KB. Try a smaller or compressed version.")
+    import base64
+    config.set_logo(f"data:{mime};base64,{base64.b64encode(data).decode()}", slot)
+    return config.brand()
+
+
+@app.delete("/api/settings/logo")
+def delete_logo(slot: str = "logo_on_dark"):
+    if slot not in ("logo_on_dark", "logo_on_light"): raise HTTPException(400, "Unknown logo slot.")
+    config.set_logo("", slot)
+    if not config.brand().get("logo_on_dark") and not config.brand().get("logo_on_light"): config.set_logo("", "logo")
+    return config.brand()
+
+
+@app.post("/api/brandkit/analyze")
+async def brandkit_analyze(files: list[UploadFile] = File(...)):
+    """Read a dropped brand kit (folder, zip, PDF, logos, fonts, module) and propose a brand to review."""
+    from starlette.concurrency import run_in_threadpool
+    items = [(f.filename or "file", await f.read()) for f in files]
+    if sum(len(d) for _, d in items) > 200 * 1024 * 1024: raise HTTPException(400, "That's more than 200 MB. Drop just the brand files.")
+    try:
+        p = await run_in_threadpool(brandkit.analyze, items)
+    except Exception as e:  # noqa: BLE001 — a malformed file shouldn't take the Studio down
+        raise HTTPException(400, f"Couldn't read those files ({type(e).__name__}: {e}).")
+    if not (p["palette"] or p["logos"] or p["fonts"]):
+        raise HTTPException(400, "Nothing usable was found. Drop a brand guidelines PDF, logos, font files, or a module (.html).")
+    return p
+
+
+class KitApply(BaseModel):
+    id: str
+    choices: dict = {}
+
+
+@app.post("/api/brandkit/apply")
+def brandkit_apply(body: KitApply):
+    try: return brandkit.apply(body.id, body.choices)
+    except ValueError as e: raise HTTPException(400, str(e))
+
+
+@app.post("/api/brandkit/remove")
+def brandkit_remove(): return brandkit.remove_kit()
+
+
+@app.get("/api/settings/brand-preview", response_class=HTMLResponse)
+def brand_preview(): return compose.basic_module(BRAND_PREVIEW, config.brand())
+
+
+# ---------------------------------------------------------------- write: script -> module
+
+design_jobs: dict[str, dict] = {}
+design_lock = threading.Lock()            # one design at a time: each uses the machine and the API heavily
+
+
+def outline(m):
+    return {"title": m.title, "subtitle": m.subtitle, "sentences": m.sentences, "words": m.words,
+            "seconds": round(m.words / 2.2 + m.sentences * 0.45 + len(m.slides) * 0.9 + 2.2),
+            "intro": m.intro, "slides": [dataclasses.asdict(x) | {"id": f"s{i + 1}"} for i, x in enumerate(m.slides)]}
+
+
+def parse_or_422(text, title=None, subtitle=None):
+    try: return script.parse(text, title or None, subtitle or None)
+    except script.ScriptError as e: raise HTTPException(422, str(e))
+
+
+class ScriptIn(BaseModel):
+    script: str
+    title: str = ""
+    subtitle: str = ""
+
+
+@app.post("/api/write/parse")
+def write_parse(body: ScriptIn): return outline(parse_or_422(body.script, body.title, body.subtitle))
+
+
+@app.get("/api/write/example")
+def write_example(): return {"script": script.EXAMPLE}
+
+
+@app.post("/api/write/review")
+async def write_review(body: ScriptIn):
+    from starlette.concurrency import run_in_threadpool
+    parse_or_422(body.script, body.title, body.subtitle)
+    if not config.api_key_status()["set"]: raise HTTPException(400, "Checking your script needs an Anthropic API key. Add one in Settings.")
+    try: found, cost = await run_in_threadpool(review.review, body.script)
+    except ai.AIError as e: raise HTTPException(400, str(e))
+    return {"suggestions": found, "cost": round(cost, 3)}
+
+
+def moment_note(m):
+    """Approximate start times, so feedback like "at 2:51" can be matched to a slide."""
+    t, rows = 0.6, []
+    for i, sl in enumerate(m.slides):
+        rows.append(f"s{i + 1} ({sl.title}) starts at about {int(t // 60)}:{int(t % 60):02d}")
+        t += sum(len(x.split()) / 2.2 + 0.45 for x in sl.say) + 0.9
+    return "Times in the feedback (like 2:51) refer to the finished video. Approximate slide start times: " + "; ".join(rows) + "."
+
+
+def history_note(p, only, current_feedback):
+    """Earlier requests that still apply to these slides, so a new change doesn't quietly undo them."""
+    entries = [f for f in p.get("feedback", []) if f["text"] != current_feedback]
+    keep = [f for f in entries if f["scope"] in ("all", [], None) or (isinstance(f["scope"], list) and (not only or any(x in only for x in f["scope"])))]
+    if not keep: return ""
+    return ("Earlier changes the author asked for. Keep them in effect unless the new feedback says otherwise:\n"
+            + "\n".join(f"- {f['text']}" + (f" (slides {', '.join(f['scope'])})" if isinstance(f["scope"], list) and f["scope"] else "") for f in keep[-8:]))
+
+
+def phase_of(label):
+    """Which stage of a design a progress label belongs to: plan, write, check, fix or review."""
+    for key, phase in (("Checking", "check"), ("Fixing", "fix"), ("Reviewing", "review"), ("Applying", "plan"), ("planning", "plan"),
+                       ("written", "write"), ("Designing", "write"), ("Done", "done")):
+        if key in label: return phase
+    return "plan"
+
+
+def eta_for(job):
+    """A rough time left, from the stage a design is in (nothing can be measured while Claude is planning, so no number is guessed)."""
+    phase, label = job.get("phase", "plan"), job.get("label", "")
+    m = re.search(r"\((\d+) of (\d+)", label)
+    left = (int(m.group(2)) - int(m.group(1))) if m else 0
+    return {"plan": None, "write": left * 12 + 90, "check": 75, "fix": 60, "review": 30}.get(phase)
+
+
+def run_design(job, project_id, only=None, feedback="", note="", mode="design"):
+    """Design, revise or just re-check slides in the background, then save the result as a new version."""
+    def progress(f, label): job.update(progress=round(f, 3), label=label, phase=phase_of(label))
+    def activity(kind, text): job["activity"].append({"t": round(time.time() - job["started"], 1), "kind": kind, "text": text})
+    def thought(key, label, text):
+        if text: job["thoughts"][key] = {"label": label, "text": text, "at": time.time()}
+        else: job["thoughts"].pop(key, None)
+    with design_lock:
+        job.update(status="running", started=time.time(), label="Getting ready")
+        try:
+            p = projects.get(project_id)
+            m = script.parse(p["script"])
+            brand = config.brand()
+            ref = brandkit.reference_file().read_text() if brandkit.reference_file().exists() else None
+            prev = projects.slides(project_id) if p["versions"] else {}
+            if mode == "basic":
+                page = compose.basic_module(m, brand, motion=config.motion(), script_text=p["script"])
+                job.update(progress=0.3, label="Checking every slide, step by step")
+                found = verify.inspect(page, m, config.glossary()["banned"], shots=False)["issues"]
+                projects.save_version(project_id, page, None, note or "Quick layout", issues=found, mode="basic")
+                job.update(status="done", progress=1.0, label="Done", cost=0)
+                return
+            res = design.design(m, brand, reference=ref, previous=prev, only=only, feedback=feedback, progress=progress,
+                                activity=activity, thought=thought, effort={"design": config.design_effort()},
+                                motion=config.motion(), script_text=p["script"],
+                                timing_note=(moment_note(m) + "\n" + history_note(p, only, feedback)).strip() if feedback else "")
+            problems = [i for i in res["issues"] if i.kind != "invented"] + [i for i in res["issues"] if i.kind == "invented"]
+            projects.save_version(project_id, res["html"], res["slides"], note, cost=res["cost"], issues=problems)
+            job.update(status="done", progress=1.0, label="Done", cost=round(res["cost"], 2))
+        except (ai.AIError, script.ScriptError) as e:
+            job.update(status="failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 — surface anything unexpected, keep the Studio running
+            job.update(status="failed", error=f"Something went wrong while designing the slides ({type(e).__name__}: {e}).")
+
+
+def start_design(project_id, **kw):
+    jid = uuid.uuid4().hex[:10]
+    job = design_jobs[jid] = {"id": jid, "project": project_id, "status": "queued", "progress": 0.0, "label": "Waiting to start", "created": time.time(),
+                              "phase": "plan", "activity": [], "thoughts": {}}
+    threading.Thread(target=run_design, args=(job, project_id), kwargs=kw, daemon=True).start()
+    return job
+
+
+class GenerateIn(ScriptIn):
+    mode: str = "design"
+
+
+@app.post("/api/write/generate")
+def write_generate(body: GenerateIn):
+    m = parse_or_422(body.script, body.title, body.subtitle)
+    if body.mode == "design" and not config.api_key_status()["set"]:
+        raise HTTPException(400, "Designing slides needs an Anthropic API key. Add one in Settings, or choose the quick layout.")
+    p = projects.create(m.title, body.script)
+    job = start_design(p["id"], note="First design" if body.mode == "design" else "Quick layout", mode=body.mode)
+    return {"job": job, "project": p["id"]}
+
+
+@app.get("/api/write/jobs/{jid}")
+def write_job(jid: str):
+    if jid not in design_jobs: raise HTTPException(404)
+    job = design_jobs[jid]
+    j = dict(job)
+    j["activity"] = list(job["activity"])[-80:]                                       # snapshots: calls run side by side and keep adding
+    j["thoughts"] = sorted((dict(v) for v in list(job["thoughts"].values())), key=lambda v: v["at"])[-3:]
+    if j["status"] == "running": j["eta"] = eta_for(job)
+    return j
+
+
+@app.get("/api/write/active")
+def write_active():
+    """Designs still running or waiting, so a reloaded page can pick them up again."""
+    return [dict(j) for j in design_jobs.values() if j["status"] in ("queued", "running")]
+
+
+def project_view(pid):
+    p = projects.get(pid)
+    if not p: raise HTTPException(404, "That module wasn't found.")
+    try: m = script.parse(p["script"]); outl = outline(m)
+    except script.ScriptError: outl = None
+    cur = next((v for v in p["versions"] if v["n"] == p["current"]), None)
+    return {**{k: p[k] for k in ("id", "title", "script", "created", "updated", "current", "feedback")},
+            "versions": [{k: v[k] for k in ("n", "at", "note", "cost", "mode")} for v in p["versions"]],
+            "issues": (cur or {}).get("issues", []), "outline": outl,
+            "slides": {k: {"layout": v["layout"], "summary": v["summary"]} for k, v in projects.slides(pid).items()}}
+
+
+@app.get("/api/projects")
+def list_projects(): return projects.listing()
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: str): return project_view(pid)
+
+
+@app.delete("/api/projects/{pid}")
+def delete_project(pid: str):
+    projects.delete(pid); return {"ok": True}
+
+
+@app.get("/api/projects/{pid}/module.html", response_class=HTMLResponse)
+def project_module(pid: str, v: int | None = None):
+    p = projects.get(pid)
+    if not p: raise HTTPException(404)
+    page = projects.version_html(pid, v or p["current"])
+    if page is None: raise HTTPException(404, "That version doesn't exist.")
+    return HTMLResponse(compose.refresh_player(page), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/projects/{pid}/download")
+def download_module(pid: str, v: int | None = None):
+    """The module as one HTML file to review or share: it plays with the browser's voice, works offline (fonts embedded) and can be
+    opened again here as an editable project."""
+    p = projects.get(pid)
+    if not p: raise HTTPException(404)
+    page = projects.version_html(pid, v or p["current"])
+    if page is None: raise HTTPException(404, "That version doesn't exist.")
+    name = re.sub(r'[^\w\- ]+', "", p["title"]).strip() or "module"
+    return HTMLResponse(compose.embed_fonts(compose.refresh_player(page)), headers={"Content-Disposition": f'attachment; filename="{name}.html"', "Cache-Control": "no-store"})
+
+
+@app.post("/api/projects/import")
+def import_module(file: UploadFile = File(...)):
+    """Open a module file made by the Studio (here or on another computer) as an editable project.
+    (A plain `def`, so it runs in a worker thread: the checker drives a browser.)"""
+    raw = file.file.read()
+    if len(raw) > 60 * 1024 * 1024: raise HTTPException(413, "That file is too large.")
+    try: page = raw.decode("utf-8")
+    except UnicodeDecodeError: raise HTTPException(422, "That doesn't look like a module file.")
+    data = compose.read_project(page)
+    if not data:
+        raise HTTPException(422, "This file wasn't made in the Studio, so it can't be opened for editing here. "
+                                 "You can still turn it into a video: use Create video.")
+    try: m = script.parse(data["script"])
+    except script.ScriptError as e: raise HTTPException(422, f"The script inside this file couldn't be read: {e}")
+    slides = data.get("slides") if isinstance(data.get("slides"), dict) else None
+    p = projects.create(m.title, data["script"])
+    found = verify.inspect(page, m, config.glossary()["banned"], shots=False)["issues"]
+    note = "Imported from a file" + (" (changed outside the Studio)" if data["edited"] else "")
+    projects.save_version(p["id"], page, slides, note, issues=found, mode="design" if slides else "basic")
+    added = {}
+    for word, said in (data.get("pronunciations") or {}).items():         # only words this computer doesn't have yet; nothing is overwritten
+        if isinstance(word, str) and isinstance(said, str) and word not in config.glossary()["pronunciations"]: added[word] = said
+    if added: config.set_glossary({"pronunciations": {**config.glossary()["pronunciations"], **added}})
+    return {"project": p["id"], "title": m.title, "edited": data["edited"], "pronunciations_added": len(added)}
+
+
+narrations = {}                       # id -> progress of a voice being made (only while it is being made)
+NARRATION_VOICE, NARRATION_SPEED = "af_heart", 0.90
+
+
+def narration_plan(pid, v):
+    """The sentences of a module version and where their voiced clips live. The addresses depend only on the module and the
+    glossary, never on a running job, so they stay valid when the Studio is restarted."""
+    p = projects.get(pid)
+    page = projects.version_html(pid, v or p["current"]) if p else None
+    if page is None: raise HTTPException(404, "That module wasn't found.")
+    scenes = cli.load_scenes(page)
+    pron = config.glossary().get("pronunciations", {})
+    cache = cli.CACHE / "tts"
+    files = [[cli.clip_path(c, NARRATION_VOICE, NARRATION_SPEED, cache, pron) for c in sc["chunks"]] for sc in scenes]
+    return scenes, pron, cache, files
+
+
+def narration_ready(pid, v, scenes, pron, cache, files):
+    if not all(f.exists() and f.with_suffix(".json").exists() for row in files for f in row): return None
+    q = f"?v={v}" if v else ""
+    return {"status": "done", "progress": 1.0, "label": "Ready", "error": "",
+            "urls": [[f"/api/projects/{pid}/narration/audio/{si}/{ci}{q}" for ci in range(len(row))] for si, row in enumerate(files)],
+            "times": cli.word_times(scenes, NARRATION_VOICE, NARRATION_SPEED, cache, pron)}
+
+
+@app.post("/api/projects/{pid}/narration")
+def make_narration(pid: str, v: int | None = None):
+    """Make sure the module's sentences are voiced with the studio voice, so the review player can play what the video will sound like.
+    Already voiced: the answer is immediate ("ready"). Otherwise a job reports honest progress."""
+    scenes, pron, cache, files = narration_plan(pid, v)
+    ready = narration_ready(pid, v, scenes, pron, cache, files)
+    if ready: return {"id": None, "ready": ready}
+    jid = uuid.uuid4().hex[:10]
+    total = cli.pending(scenes, NARRATION_VOICE, NARRATION_SPEED, cache, pron, timings=True)
+    job = narrations[jid] = {"status": "running", "progress": 0.0, "label": "Starting…", "error": "", "done": 0, "total": total}
+
+    def work():
+        try:
+            def status(what):
+                job["label"] = ("Waiting for another voice job to finish (a video may be rendering)…" if what == "waiting"
+                                else "Loading the voice…")
+            def progress(f):
+                done = min(total, int(round(f * total)))
+                job.update(progress=round(f, 3), done=done, label=f"Making the voice: sentence {min(total, done + 1)} of {total}")
+            cli.synthesize(scenes, NARRATION_VOICE, NARRATION_SPEED, cache, progress=progress, pronounce=pron, timings=True, status=status)
+            job.update(narration_ready(pid, v, scenes, pron, cache, files) or {"status": "failed", "error": "The voice files could not be found afterwards."})
+        except Exception as e:  # noqa: BLE001
+            job.update(status="failed", error=f"The studio voice couldn't be prepared ({type(e).__name__}: {e}).")
+    threading.Thread(target=work, daemon=True).start()
+    return {"id": jid, "ready": None}
+
+
+@app.get("/api/narration/{jid}")
+def narration_status(jid: str):
+    job = narrations.get(jid)
+    if not job: raise HTTPException(404, "That voice job is no longer running. Press Studio voice again.")
+    return dict(job)
+
+
+@app.get("/api/projects/{pid}/narration/audio/{si}/{ci}")
+def narration_audio(pid: str, si: int, ci: int, v: int | None = None):
+    _, _, _, files = narration_plan(pid, v)
+    try: path = files[si][ci]
+    except IndexError: raise HTTPException(404)
+    if not path.exists(): raise HTTPException(404, "That sentence hasn't been voiced yet.")
+    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "max-age=3600"})
+
+
+class ReviseIn(BaseModel):
+    feedback: str
+    scope: list[str] = []
+
+
+@app.post("/api/projects/{pid}/revise")
+def revise(pid: str, body: ReviseIn):
+    p = projects.get(pid)
+    if not p or not p["versions"]: raise HTTPException(404, "Design the slides first.")
+    if not config.api_key_status()["set"]: raise HTTPException(400, "Add your Anthropic API key in Settings first.")
+    if not body.feedback.strip(): raise HTTPException(400, "Write what you'd like changed.")
+    projects.add_feedback(pid, body.feedback.strip(), body.scope or "all")
+    return {"job": start_design(pid, only=body.scope or None, feedback=body.feedback.strip(), note=f"Feedback: {body.feedback.strip()[:70]}")}
+
+
+def changed_slides(old_text, new_text):
+    """Slide ids whose script changed (or are new), so only those are redesigned after an edit."""
+    old, new = script.parse(old_text), script.parse(new_text)
+    key = lambda s: (s.title, s.say, s.show, s.screen, s.note)
+    return [f"s{i + 1}" for i, s in enumerate(new.slides) if i >= len(old.slides) or key(s) != key(old.slides[i])]
+
+
+def edit_note(old_text, new_text, ids):
+    """What to tell the designer when a script was edited: which slides, and what the narration used to say."""
+    if not ids: return ""
+    old, new = script.parse(old_text), script.parse(new_text)
+    lines = [f"The script was edited, so update the design of {', '.join(ids)} to match the new narration and on-screen text. "
+             "Keep the same look and feel. Keep everything the author's on-screen description still asks for, even if the narration "
+             "no longer says it aloud (it can appear with the nearest sentence). Remove only what the edit removed."]
+    for sid in ids:
+        i = int(sid[1:]) - 1
+        if i < len(old.slides): lines.append(f"The previous narration of {sid}:\n" + "\n".join(f"  {k}: {t}" for k, t in enumerate(old.slides[i].say)))
+        else: lines.append(f"{sid} is a new slide: design it to match the other slides.")
+    return "\n".join(lines)
+
+
+@app.put("/api/projects/{pid}/script")
+def update_script(pid: str, body: ScriptIn):
+    """Save an edited script and bring the slides up to date, redesigning only the scenes that changed."""
+    p = projects.get(pid)
+    if not p: raise HTTPException(404)
+    parse_or_422(body.script, body.title, body.subtitle)
+    if body.script == p["script"]: return {"job": None, "changed": []}
+    old = p["script"]
+    ids = changed_slides(old, body.script) if p["versions"] else []
+    projects.set_script(pid, body.script)
+    if not p["versions"]: return {"job": None, "changed": []}
+    if ids and not config.api_key_status()["set"] and p["versions"][-1].get("mode") != "basic":
+        raise HTTPException(400, "Add your Anthropic API key in Settings to redesign the changed slides.")
+    last_mode = p["versions"][-1].get("mode", "design")
+    if last_mode == "basic":
+        return {"job": start_design(pid, mode="basic", note="Script edited"), "changed": ids}
+    return {"job": start_design(pid, only=ids or None, feedback=edit_note(old, body.script, ids),
+                                note=f"Script edited ({len(ids)} slide{'s' if len(ids) != 1 else ''} redesigned)"), "changed": ids}
+
+
+@app.post("/api/projects/{pid}/design")
+def design_project(pid: str, body: ScriptIn):
+    """Design every slide with Claude (used to upgrade a quick-layout module)."""
+    p = projects.get(pid)
+    if not p: raise HTTPException(404)
+    parse_or_422(body.script, body.title, body.subtitle)
+    if not config.api_key_status()["set"]: raise HTTPException(400, "Add your Anthropic API key in Settings first.")
+    if body.script != p["script"]: projects.set_script(pid, body.script)
+    return {"job": start_design(pid, note="Designed with Claude"), "changed": []}
+
+
+class RestoreIn(BaseModel):
+    version: int
+
+
+@app.post("/api/projects/{pid}/restore")
+def restore(pid: str, body: RestoreIn):
+    try: projects.restore(pid, body.version)
+    except ValueError as e: raise HTTPException(400, str(e))
+    return project_view(pid)
+
+
+@app.post("/api/projects/{pid}/to-video")
+def to_video(pid: str):
+    p = projects.get(pid)
+    if not p or not p["versions"]: raise HTTPException(404, "Design the slides first.")
+    page = (projects.folder(pid) / "module.html").read_bytes()
+    return register_upload(f"{p['title']}.html", page) | {"project": pid}
+
+
+@app.get("/api/settings/glossary")
+def get_glossary(): return config.glossary()
+
+
+@app.put("/api/settings/glossary")
+def put_glossary(changes: dict): return config.set_glossary(changes)
 
 
 # ---------------------------------------------------------------- main
