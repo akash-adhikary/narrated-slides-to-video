@@ -96,7 +96,9 @@ PAGE_JS = """
     reset: () => {
       scenes.forEach(s => s.classList.remove('active'));
       items.flat().forEach(e => e.classList.remove('on'));
-      document.getAnimations().forEach(a => a.finish());
+      document.getAnimations().forEach(a => {   // finish() throws on infinite (looping) animations; rewind those instead
+        if (Number.isFinite(a.effect.getComputedTiming().endTime)) a.finish(); else a.currentTime = 0;
+      });
       started.clear();
     },
     show: (si, ci, t) => {                // same rule as the page's own render()
