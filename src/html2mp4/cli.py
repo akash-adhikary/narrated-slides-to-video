@@ -1,7 +1,7 @@
 """html2mp4 — render a narrated HTML slide module to a professional 1080p MP4.
 
 Works with HTML modules built on the narrated-slides template (see examples/):
-  * narration in  <script> var scenes = [{id:'s0', chunks:["...", ...]}, ...]
+  * narration in  <script> var scenes = [{id:'s0', chunks:["...", ...]}, ...]  (JSON or JavaScript, any layout)
   * one  <section id="sN" class="slide">  per scene
   * animated elements tagged  data-c="<chunk index>"  (optional data-d="<delay s>")
 
@@ -141,19 +141,92 @@ def run(cmd, **kw): return subprocess.run([str(c) for c in cmd], check=True, **k
 
 # ---------------------------------------------------------------- script
 
+_SCENES_DECL = re.compile(r"\bscenes[\"']?\s*[=:]\s*\[")
+
+
+def _js_literal(src, i=0):
+    """Parse one JavaScript array/object/string/number literal starting at src[i]. Tolerant of unquoted or single-quoted
+    keys and strings, trailing commas and comments, so JSON and hand-written JS both work. Returns (value, next index)."""
+    def skip(i):
+        while i < len(src):
+            if src[i].isspace(): i += 1
+            elif src.startswith("//", i):
+                j = src.find("\n", i)
+                i = len(src) if j < 0 else j
+            elif src.startswith("/*", i):
+                j = src.find("*/", i + 2)
+                i = len(src) if j < 0 else j + 2
+            else: break
+        return i
+
+    def string(i):
+        q, out = src[i], []; i += 1
+        while i < len(src) and src[i] != q:
+            if src[i] == "\\":
+                i += 1; c = src[i]
+                if c == "u": out.append(chr(int(src[i + 1:i + 5], 16))); i += 4
+                elif c == "x": out.append(chr(int(src[i + 1:i + 3], 16))); i += 2
+                elif c == "\n": pass
+                else: out.append({"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "0": "\0"}.get(c, c))
+            else: out.append(src[i])
+            i += 1
+        return "".join(out), i + 1
+
+    i = skip(i)
+    c = src[i]
+    if c in "\"'`": return string(i)
+    if c in "[{":
+        close, items, obj = ("]", [], False) if c == "[" else ("}", {}, True)
+        i = skip(i + 1)
+        while src[i] != close:
+            if obj:
+                if src[i] in "\"'": key, i = string(i)
+                else:
+                    m = re.compile(r"[\w$]+").match(src, i)
+                    if not m: raise ValueError(f"unexpected character at {i}")
+                    key, i = m.group(), m.end()
+                i = skip(i)
+                if src[i] != ":": raise ValueError(f"expected ':' at {i}")
+                val, i = _js_literal(src, i + 1); items[key] = val
+            else:
+                val, i = _js_literal(src, i); items.append(val)
+            i = skip(i)
+            if src[i] == ",": i = skip(i + 1)
+        return items, i + 1
+    m = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|undefined").match(src, i)
+    if not m: raise ValueError(f"unexpected character at {i}")
+    t = m.group()
+    return ({"true": True, "false": False}.get(t, None) if not t[0] in "-0123456789" else float(t)), m.end()
+
+
+def _scene_chunks(sc):
+    for k in ("chunks", "sentences", "narration", "lines", "script", "text"):
+        v = sc.get(k)
+        if isinstance(v, str): v = [v]
+        if isinstance(v, list): return [c for c in v if isinstance(c, str)]
+    return []
+
+
 def load_scenes(html_text):
-    m = re.search(r"var scenes = \[(.*?)\];", html_text, re.S)
-    if not m: raise ConversionError("This file doesn't contain a narration script, so it isn't a narrated slide module. "
-                                    "Check you picked the right file (technical detail: no `var scenes = [...]` list).")
+    """Reads the narration: a `scenes` array of {id, chunks:[...]}. The array may be declared with var/let/const or on
+    window, written as JSON or as JavaScript, on one line or many, and carry extra keys (title, notes, ...)."""
+    raw = None
+    for m in _SCENES_DECL.finditer(html_text):
+        try: raw = _js_literal(html_text, m.end() - 1)[0]; break
+        except (ValueError, IndexError): continue
+    if raw is None: raise ConversionError("This file doesn't contain a narration script, so it isn't a narrated slide module. "
+                                          "Check you picked the right file (technical detail: no readable `scenes = [...]` list).")
     scenes = []
-    for s in re.finditer(r"\{\s*id\s*:\s*['\"]([^'\"]+)['\"]\s*,\s*(?:hold\s*:\s*([\d.]+)\s*,\s*)?chunks\s*:\s*\[(.*?)\]\s*\}", m.group(1), re.S):
-        chunks = [json.loads('"' + c + '"') for c in re.findall(r'"((?:[^"\\]|\\.)*)"', s.group(3))]
-        scenes.append({"id": s.group(1), "chunks": chunks, **({"hold": float(s.group(2))} if s.group(2) else {})})
+    for sc in raw:
+        if not isinstance(sc, dict) or not isinstance(sc.get("id"), str): continue
+        out = {"id": sc["id"], "chunks": _scene_chunks(sc)}
+        if isinstance(sc.get("hold"), (int, float)) and not isinstance(sc["hold"], bool): out["hold"] = float(sc["hold"])
+        scenes.append(out)
     if not scenes or not any(s["chunks"] for s in scenes):
         raise ConversionError("The narration script in this file is empty.")
-    missing = [s["id"] for s in scenes if f'id="{s["id"]}"' not in html_text and f"id='{s['id']}'" not in html_text]
+    missing = [s["id"] for s in scenes if not re.search(r"\bid\s*=\s*[\"']" + re.escape(s["id"]) + r"[\"']", html_text)]
     if missing: raise ConversionError(f"The script mentions slide(s) {', '.join(missing)}, but the page has no element with that id.")
-    if 'id="stage"' not in html_text: raise ConversionError('The page needs a fixed-size <div id="stage"> that holds the slides.')
+    if not re.search(r"\bid\s*=\s*[\"']stage[\"']", html_text): raise ConversionError('The page needs a fixed-size <div id="stage"> that holds the slides.')
     return scenes
 
 
