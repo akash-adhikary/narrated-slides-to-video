@@ -7,6 +7,22 @@ to catch problems, and you refine the result until it's right.
 This page covers the script format, how the slides are designed and checked, and how to ask for changes. For making the
 video afterwards, see [Getting started](getting-started.md).
 
+## Modules and their names
+
+Everything on the Write page happens inside a **module**, and every module has a **name**. Press **Start a new module**, type a
+name, and the page opens it: the script box (starting with `Title:` filled in), the assistant, and the slides all belong to that
+module. Esc or Cancel creates nothing.
+
+- The **name** is your own label: it shows in your module list, in the page address (`#write/<id>`, so a reload, the back button
+  and a bookmark all return to the same module), in file names (the downloaded HTML and module file, and the video) and at the top
+  of the assistant. Numbering is up to you: **Use next number** prefixes `08 · ` after your highest number. Names are unique,
+  ignoring case.
+- The **video title** is the `Title:` line in the script, what viewers see on the title slide. Changing it never renames the module,
+  and renaming the module never changes the script.
+- Click the name in the header to **rename** it. Its address and folder stay the same, so links and history don't break.
+- What you type is **saved as you go** with the module, and so is your conversation with the assistant, so closing the tab loses
+  nothing and the chat is there from any browser on this Studio.
+
 ## Building the script with AI
 
 You don't have to write the script yourself. Press the glowing **Build with AI** button at the bottom right of the Write page (or
@@ -18,9 +34,13 @@ You don't have to write the script yourself. Press the glowing **Build with AI**
   comparison". Claude edits the script in the box and lists what changed. Slides you didn't ask about stay word for word the same, so
   they aren't redesigned. Anything you type into the box by hand is picked up on the next message.
 - **Undo any change** from the card in the chat. Nothing is designed until you press **Design slides** (or **Update slides**).
-- **Change how slides look.** Once the slides are designed, ask for visual changes ("make slide 3 a flow", "more animation on the
-  stats slide"). Claude offers an **Apply to slides** button that sends it to the designer. Before the slides exist, Claude puts the
-  visual ideas in the script as `Note:` lines instead.
+- **Change the slides in the same conversation.** Once the slides are designed, the same chat changes them: words ("add a slide about
+  follow-up questions") and looks ("make the second to last slide a timeline"), in one message. Claude lists what changes on a card with
+  one **Apply to slides** button; the progress shows in the chat. Turn on **Apply changes to the slides automatically** to skip the
+  button. Before the slides exist, Claude puts visual ideas in the script as `Note:` lines instead.
+- **It only redoes what changed.** Claude edits just the slides it touches (so a reply takes seconds, not a rewrite of the whole script),
+  and only those slides are redesigned, side by side. Adding or removing a slide in the middle doesn't redesign the ones after it: they
+  keep their designs. A change to two slides typically takes 1 to 2 minutes and about $0.50.
 - **Mix it with pasting.** Paste a structured script, open a file, or start from the example, and use the chat to improve it. The
   conversation is remembered per module in your browser (**New chat** clears it).
 
@@ -165,8 +185,28 @@ slide to see it fully revealed.
 - "Replace the checklist with four numbered cards."
 - "At 2:51 the boxes overlap." Times refer to the finished video; the Studio matches them to a slide.
 
-Only the slides you name are redesigned. Each change is checked the same way and saved as a new **version**. Pick an
-earlier version from the list to look at it, and **Restore this version** to go back to it.
+Only the slides you name are redesigned. Each change is checked the same way and saved as a new **version**.
+
+### Versions
+
+A version is the whole module at one moment: its script, its slides and the checker's results together. The version chip in the
+module header (for example **Version 4 · current**) opens the history. Pick an earlier version and the page shows it whole: that
+version's script in the script box, its slides in the preview, and a banner saying which version you are looking at. It is
+read-only: the script box, Design, the assistant and "make the video" are switched off until you go back.
+
+- **Back to current** returns you to where you were. Nothing is lost, and a script draft you hadn't designed yet is waiting
+  (history lists it as **Draft**).
+- **Restore this version** makes that version current again by saving it as a new version, so the history only ever grows.
+- **Share** (also in the header) exports the version you are viewing; "with history" always includes all of them.
+- **Name a version** ("Sent to legal") with the box at the bottom of the history; the name shows in bold, the note stays under it, and it
+  travels in the module file. A small icon on each row says where it came from: designed with Claude, quick layout, script
+  edited, the assistant, restored or imported.
+- **Compare with current** (in the banner) shows, side by side, which slides are changed, removed or added since that version and the
+  script line by line (lines only in the older version in red, only in the current one in green).
+- **Take this slide back** (in Compare) brings one slide, its words and its saved design, back from the older version as a new
+  version. Nothing else changes and Claude isn't used, so it's instant and free. It needs a designed module (not a quick layout) and
+  no script changes waiting to be designed; a slide that was deleted returns where it used to be.
+- Every version has an address: `#write/<id>/v2`. The Back button undoes a version switch, and a link or reload opens that exact version.
 
 **Editing the script** and clicking **Update slides** redesigns only the slides whose text changed. The others stay
 exactly as they were.
@@ -197,6 +237,20 @@ Two ways to use a file that comes back:
   can keep refining it with Claude. If the file was changed by hand outside the Studio, you're told: later redesigns start from the
   Studio's own version of the slides, not your hand edits.
 - **Create video** converts any module file exactly as it is, hand edits included.
+
+### The module file
+
+**Share > Module file** saves the whole module as one text file, `Title.h2m.json`: the script, every slide's design, the finished
+page, the pronunciations it uses and the brand colours and fonts it was made with. Send it to a colleague and they open it with
+**Open a module file** on the Write page; they get the same script and slides, editable, without needing your computer.
+**Module file with history** includes every version, so they open it with the full history and the same version current.
+
+**View as YAML** shows the same data as text you can read, copy or download (`.h2m.yaml`). Either form opens in the Studio, so a
+YAML file can be edited by hand. The file carries a checksum: if it doesn't match when opened (you edited it), you're told, and the
+file is still opened, with the script in the file as the one that counts. An undesigned script exports and opens too.
+
+Files from a newer Studio are refused with a message to update. The brand in a file is a record of how it was made; opening a file
+never changes your own brand or overwrites your pronunciations (only words you don't have yet are added).
 
 ## Your brand
 

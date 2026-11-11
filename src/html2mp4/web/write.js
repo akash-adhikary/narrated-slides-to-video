@@ -5,10 +5,22 @@ const KINDS = {typo: "Typo", clarity: "Clearer wording", risk: "Careful wording"
 const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 const slideName = id => id === "s0" ? "Title slide" : id ? `Slide ${id.slice(1)}` : "Module";
 const post = (url, body, method = "POST") => api(url, {method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+// What you type is kept with the module as you go (a moment after you stop), so a closed tab or a crash loses nothing.
 const draft = {
-  get(){ try{ return sessionStorage.getItem("h2m-draft") || ""; }catch{ return ""; } },
-  set(v){ try{ sessionStorage.setItem("h2m-draft", v); }catch{} },
+  timer: null, pending: null,
+  set(text){ if(!W.project || W.viewing) return; this.pending = {pid: W.project, text}; $("#wSaved").textContent = "Saving…"; clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 700); },
+  async flush(){
+    clearTimeout(this.timer); const p = this.pending; this.pending = null; if(!p) return;
+    try{
+      await post(`/api/projects/${p.pid}`, {script: p.text}, "PATCH"); if(!this.pending) $("#wSaved").textContent = "Saved";
+      if(W.current && W.current.id === p.pid && W.designed && !W.viewing){ W.current.has_draft = p.text !== W.current.designed_script; renderVersionMenu(W.current); }   // the history lists the draft
+    }
+    catch{ $("#wSaved").textContent = "Couldn't save. Is the Studio still running?"; }
+  },
 };
+const leaving = () => { const p = draft.pending; if(p) fetch(`/api/projects/${p.pid}`, {method: "PATCH", keepalive: true, headers: {"Content-Type": "application/json"}, body: JSON.stringify({script: p.text})}); };
+addEventListener("pagehide", leaving);
+document.addEventListener("visibilitychange", () => { if(document.visibilityState === "hidden") leaving(); });
 
 /* ---------- the script box ---------- */
 const box = $("#wScript");
@@ -22,19 +34,20 @@ async function parseNow(){
     $("#wStatus").className = "script-status ok"; $("#wStatus").textContent = `“${o.title}”: ready to design.`;
   }catch(err){
     W.outline = null; $("#wStats").textContent = "";
-    $("#wStatus").className = "script-status err"; $("#wStatus").textContent = err.message;
+    const fresh = /no slides/i.test(err.message);                          // a new module is just its title: not an error yet
+    $("#wStatus").className = "script-status" + (fresh ? "" : " err");
+    $("#wStatus").textContent = fresh ? "Nothing to design yet. Write your first slide, or ask the assistant to write the script." : err.message;
   }
   updateButtons();
 }
 function updateButtons(){
-  const ok = !!W.outline, busy = W.busy;
-  $("#wDesign").disabled = !ok || busy || (W.project && W.mode !== "basic" && box.value === W.saved) || (W.project && W.mode === "basic" && !W.keySet);
+  const ok = !!W.outline && !W.viewing, busy = W.busy;
+  $("#wDesign").disabled = !ok || busy || !W.project || (W.designed && W.mode !== "basic" && box.value === W.saved) || (W.designed && W.mode === "basic" && !W.keySet);
   $("#wReview").disabled = !ok || busy || !W.keySet;
-  $("#wBasic").hidden = !!W.project;
-  $("#wNew").hidden = !W.project;
-  $("#wDesignText").textContent = !W.project ? "Design slides" : W.mode === "basic" ? "Design with Claude" : "Update slides";
+  $("#wBasic").hidden = !!W.designed;
+  $("#wDesignText").textContent = !W.designed ? "Design slides" : W.mode === "basic" ? "Design with Claude" : "Update slides";
   $("#wCostHint").innerHTML = !W.keySet ? `Designing needs an API key. <a href="#settings">Add one in Settings</a>.`
-    : W.project ? "Only the slides you changed are redesigned." : COST_HINT[W.quality];
+    : W.designed ? "Only the slides you changed are redesigned." : COST_HINT[W.quality];
 }
 $("#wExample").addEventListener("click", async () => { box.value = (await api("/api/write/example")).script; draft.set(box.value); parseNow(); });
 $("#wFile").addEventListener("change", e => {
@@ -46,18 +59,14 @@ $("#wImport").addEventListener("change", async e => {
   const fd = new FormData(); fd.append("file", f);
   try{
     const r = await api("/api/projects/import", {method: "POST", body: fd});
-    await openProject(r.project); loadModules(); $("#cardReview").scrollIntoView({behavior: "smooth"});
-    toast(r.edited ? "Opened. This file was changed outside the Studio, so later redesigns start from the Studio's own version of the slides."
+    await openProject(r.project); loadModules(); (r.designed === false ? $("#cardScript") : $("#cardReview")).scrollIntoView({behavior: "smooth"});
+    toast(r.versions > 1 ? `Opened with its ${r.versions} versions.` + (r.edited ? " The file was edited by hand." : "")
+      : r.designed === false ? "Opened the script. Design the slides when you're ready."
+      : r.edited ? "Opened. This file was changed outside the Studio, so later redesigns start from the Studio's own version of the slides."
       : r.pronunciations_added ? `Opened, and added ${r.pronunciations_added} pronunciation${r.pronunciations_added > 1 ? "s" : ""} from the file.` : "Opened. You can keep refining it here.");
   }catch(err){ toast(err.message); }
 });
 $("#wHelp").addEventListener("click", () => { $("#wHelpBox").hidden = !$("#wHelpBox").hidden; });
-$("#wNew").addEventListener("click", () => {
-  W.project = null; W.saved = ""; box.value = ""; draft.set(""); W.outline = null;
-  $("#cardReview").hidden = true; $("#wSuggest").innerHTML = ""; $("#wStats").textContent = ""; $("#wStatus").textContent = "";
-  updateButtons(); scrollTo({top: 0, behavior: "smooth"});
-});
-
 /* ---------- suggestions ---------- */
 $("#wReview").addEventListener("click", async () => {
   W.busy = true; updateButtons(); $("#wReview").lastChild.textContent = "Checking…";
@@ -97,12 +106,16 @@ async function startJob(promise){
   try{ const r = await promise; if(r.job){ trackJob(r.job, r.project); } else { W.busy = false; updateButtons(); toast("Nothing has changed"); } return r; }
   catch(err){ W.busy = false; updateButtons(); toast(err.message); }
 }
-$("#wDesign").addEventListener("click", () => {
-  if(W.project && W.mode === "basic") startJob(post(`/api/projects/${W.project}/design`, {script: box.value}).then(r => ({...r, project: W.project})));
-  else if(W.project) startJob(post(`/api/projects/${W.project}/script`, {script: box.value}, "PUT").then(r => ({...r, project: W.project})));
-  else startJob(post("/api/write/generate", {script: box.value, mode: "design"}));
+$("#wDesign").addEventListener("click", async () => {
+  if(!W.project) return;
+  await draft.flush();
+  if(W.designed && W.mode !== "basic") startJob(post(`/api/projects/${W.project}/script`, {script: box.value}, "PUT").then(r => ({...r, project: W.project})));
+  else startJob(post(`/api/projects/${W.project}/design`, {script: box.value, mode: "design"}).then(r => ({...r, project: W.project})));   // first design, or a quick layout upgraded
 });
-$("#wBasic").addEventListener("click", () => startJob(post("/api/write/generate", {script: box.value, mode: "basic"})));
+$("#wBasic").addEventListener("click", async () => {
+  if(!W.project) return; await draft.flush();
+  startJob(post(`/api/projects/${W.project}/design`, {script: box.value, mode: "basic"}).then(r => ({...r, project: W.project})));
+});
 
 const PHASES = ["plan", "write", "check", "fix", "review"];
 function renderPhases(phase){
@@ -121,9 +134,9 @@ function renderActivity(list){
   if(atEnd) box.scrollTop = box.scrollHeight;
 }
 
-function trackJob(job, project){
+function trackJob(job, project, quiet){
   $("#cardJob").hidden = false; W.busy = true; updateButtons();
-  $("#cardJob").scrollIntoView({behavior: "smooth", block: "center"});
+  if(!quiet) $("#cardJob").scrollIntoView({behavior: "smooth", block: "center"});
   clearInterval(W.jobTimer);
   const tick = async () => {
     const j = await api(`/api/write/jobs/${job.id}`).catch(() => null); if(!j) return;
@@ -137,7 +150,9 @@ function trackJob(job, project){
       clearInterval(W.jobTimer); W.busy = false; $("#cardJob").hidden = true;
       if(j.status === "failed") toast(j.error || "The design failed");
       else toast(j.cost ? `Done. Claude usage about $${j.cost.toFixed(2)}` : "Done");
-      await openProject(project || job.project); loadModules();
+      const pid = project || job.project;
+      if(W.project === pid) await openProject(pid);                          // only if you're still in that module
+      loadModules();
     }
   };
   tick(); W.jobTimer = setInterval(tick, 1000);
@@ -151,17 +166,18 @@ function slideStarts(o){
   return rows;
 }
 async function openProject(pid, version){
-  const p = await api(`/api/projects/${pid}`);
-  W.project = pid; W.current = p; W.saved = p.script; W.version = version || p.current;
+  await draft.flush();                                                          // what was being typed, before the module (or the version) changes
+  const p = await api(`/api/projects/${pid}` + (version ? `?v=${version}` : ""));
+  W.project = pid; W.current = p; W.designed = p.versions.length > 0; W.saved = p.designed_script; W.version = p.version; W.viewing = p.viewing ? p.version : null;
   W.mode = (p.versions.find(v => v.n === p.current) || {}).mode || "design";
-  if(box.value !== p.script){ box.value = p.script; draft.set(p.script); }
-  await parseNow(); W.saved = p.script;
-  if(!p.versions.length){ updateButtons(); return; }
+  if(box.value !== p.script) box.value = p.script;
+  box.readOnly = !!W.viewing; $("#wSaved").textContent = "";
+  showModule(p);
+  await parseNow();
+  if(!p.versions.length){ $("#cardReview").hidden = true; updateButtons(); return; }
   $("#cardReview").hidden = false;
   const o = W.outline || p.outline; W.rows = o ? slideStarts(o) : [];
   $("#rvMeta").textContent = p.title;
-  $("#rvVersion").innerHTML = [...p.versions].reverse().map(v => `<option value="${v.n}" ${v.n === W.version ? "selected" : ""}>Version ${v.n}${v.n === p.current ? " (current)" : ""} · ${esc(v.note || "")} · ${ago(v.at)}</option>`).join("");
-  $("#rvRestore").hidden = W.version === p.current;
   showFrame();
   const bySlide = {};
   for(const i of p.issues) (bySlide[i.slide] ||= []).push(i);
@@ -180,10 +196,34 @@ async function openProject(pid, version){
 function showFrame(){
   const f = $("#rvFrame");
   f.onload = () => { const r = W.rows && W.rows[0]; if(r) f.contentWindow.postMessage({html2mp4: "go", pos: r.last}, "*"); };
-  f.src = `/api/projects/${W.project}/module.html?v=${W.version}&studio=${encodeURIComponent(W.project)}&t=${Date.now()}`;
+  const url = `/api/projects/${W.project}/module.html?v=${W.version}&studio=${encodeURIComponent(W.project)}&t=${Date.now()}`;
+  try{ if(f.contentWindow && f.contentWindow.location.pathname.startsWith("/api/")) f.contentWindow.location.replace(url); else f.src = url; }   // replace: the preview changing must not add a step to the Back button
+  catch{ f.src = url; }
   $("#rvOpen").href = `/api/projects/${W.project}/module.html?v=${W.version}&studio=${encodeURIComponent(W.project)}`;
   $("#rvDownload").href = `/api/projects/${W.project}/download?v=${W.version}`;
+  $("#rvFile").href = `/api/projects/${W.project}/export?v=${W.version}`;
+  $("#rvFileAll").href = `/api/projects/${W.project}/export?v=${W.version}&history=true`;
+  $("#rvShare").open = false;
 }
+$("#rvShare").addEventListener("click", e => { if(e.target.closest(".share-menu a, .share-menu button")) setTimeout(() => { $("#rvShare").open = false; }, 0); });
+addEventListener("click", e => document.querySelectorAll("details.share[open]").forEach(d => { if(!d.contains(e.target)) d.open = false; }));
+addEventListener("keydown", e => { if(e.key === "Escape") document.querySelectorAll("details.share[open]").forEach(d => { d.open = false; d.querySelector("summary").focus(); }); });
+$("#verSel").addEventListener("toggle", () => { if($("#verSel").open) $("#rvShare").open = false; });             // one menu at a time
+$("#rvShare").addEventListener("toggle", () => { if($("#rvShare").open) $("#verSel").open = false; });
+$("#rvYaml").addEventListener("click", async () => {
+  const url = `/api/projects/${W.project}/export?v=${W.version}&format=yaml`, dlg = $("#yamlView");
+  $("#yvText").textContent = "Loading…"; $("#yvMeta").textContent = ""; $("#yvSave").href = url;
+  dlg.showModal();
+  try{
+    const text = await (await fetch(url + "&inline=true")).text();
+    $("#yvText").textContent = text; $("#yvMeta").textContent = `${text.split("\n").length.toLocaleString()} lines`;
+  }catch(err){ $("#yvText").textContent = "Couldn't load it."; }
+});
+$("#yvCopy").addEventListener("click", async () => {
+  try{ await navigator.clipboard.writeText($("#yvText").textContent); toast("Copied."); }catch(err){ toast("Couldn't copy. Select the text and copy it."); }
+});
+$("#yvClose").addEventListener("click", () => $("#yamlView").close());
+$("#yamlView").addEventListener("click", e => { if(e.target === e.currentTarget) e.currentTarget.close(); });
 $("#rvSlides").addEventListener("click", e => {
   const b = e.target.closest("button"); if(!b) return;
   $("#rvFrame").contentWindow.postMessage({html2mp4: "go", pos: W.rows[+b.dataset.i].last}, "*");
@@ -197,51 +237,198 @@ addEventListener("message", e => {
   const i = W.rows.findIndex(r => e.data.pos >= r.first && e.data.pos <= r.last);
   document.querySelectorAll("#rvSlides button").forEach((b, k) => b.classList.toggle("on", k === i));
 });
-$("#rvVersion").addEventListener("change", e => { W.version = +e.target.value; $("#rvRestore").hidden = W.version === W.current.current; showFrame(); });
-$("#rvRestore").addEventListener("click", async () => {
-  try{ await post(`/api/projects/${W.project}/restore`, {version: W.version}); toast(`Restored version ${W.version}`); await openProject(W.project); loadModules(); }
-  catch(err){ toast(err.message); }
-});
 $("#fbGo").addEventListener("click", () => {
   const text = $("#fbText").value.trim(); if(!text){ toast("Write what you'd like changed"); return; }
   const scope = $("#fbScope").value;
   startJob(post(`/api/projects/${W.project}/revise`, {feedback: text, scope: scope ? [scope] : []}).then(r => { $("#fbText").value = ""; return {...r, project: W.project}; }));
 });
 $("#rvUse").addEventListener("click", async () => {
+  if(W.viewing){ toast("Restore this version, or go back to the current one, to make a video."); return; }
   try{ const u = await post(`/api/projects/${W.project}/to-video`, {}); showUpload(u); location.hash = "#create"; toast("Slides ready. Choose a voice and music."); }
   catch(err){ toast(err.message); }
 });
 
+/* ---------- a module has a name, and an address (#write/<id>) ---------- */
+const SITE = document.title;
+function showModule(p){
+  document.body.dataset.module = p.id; if(typeof switchChat === "function") switchChat();
+  $("#wHero").hidden = true; $("#wHead").hidden = false; $("#cardScript").hidden = false;
+  setHead(p);
+  const want = `#write/${encodeURIComponent(p.id)}` + (p.viewing ? `/v${p.version}` : "");                  // a version has its own address
+  if(document.body.dataset.page === "write" && location.hash !== want) history[W.pushHash ? "pushState" : "replaceState"](null, "", want);   // switching versions is a step the Back button can undo
+  W.pushHash = false;
+  document.querySelector('.tabs a[data-page="write"]').setAttribute("href", `#write/${encodeURIComponent(p.id)}`);   // the Write tab goes back to this module
+}
+const when = t => new Date(t * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
+function setHead(p){
+  $("#wNameText").textContent = p.name; document.title = `${p.name} · ${SITE}`;
+  const n = p.versions.length;
+  $("#wState").hidden = n > 0; $("#wState").textContent = "Not designed yet";
+  $("#verSel").hidden = !n; $("#verSel").open = false;
+  if(n){
+    $("#verLabel").textContent = p.viewing ? `Viewing version ${p.version}` : `Version ${p.current} · current`;
+    $("#verLabel").classList.toggle("on", !p.viewing);
+    renderVersionMenu(p);
+  }
+  $("#shareFor").textContent = n ? `Sharing version ${p.version}${p.viewing ? "" : " (current)"}` : "";
+  $("#rvFile small").textContent = `.h2m.json · version ${p.version}`;
+  $("#verBar").hidden = !p.viewing;
+  if(p.viewing){
+    const v = p.versions.find(x => x.n === p.version) || {};
+    $("#verBarText").innerHTML = `Viewing <b>version ${p.version}</b> · ${esc(when(v.at))}${v.note ? ` · ${esc(v.note)}` : ""}. The script and slides are exactly as they were. Go back to the current version to make changes.`;
+  }
+  document.body.toggleAttribute("data-viewing", !!p.viewing);
+  updateButtons();
+  if(typeof render === "function"){ if(p.viewing && C.open) setOpen(false); render(); }       // the assistant can't edit an old version, so it gets out of the way
+}
+const KIND = {design: ["◆", "Designed with Claude"], quick: ["▦", "Quick layout"], script: ["✎", "Script edited"], assistant: ["✦", "Made with the assistant"], restore: ["↺", "Restored"], import: ["⇩", "Imported"]};
+function renderVersionMenu(p){
+  const rows = [...p.versions].reverse().map(v => {
+    const [glyph, what] = KIND[v.kind] || KIND.design;
+    return `<button type="button" class="vrow" role="menuitem" data-n="${v.n}" ${v.n === p.version ? 'aria-current="true"' : ""}>
+    <span class="vt"><span class="vi" title="${what}" aria-label="${what}">${glyph}</span><b>v${v.n}</b><span class="vn">${v.label ? `<em>${esc(v.label)}</em>` : esc(v.note || "Version " + v.n)}</span>${v.n === p.current ? `<span class="vtag">current</span>` : ""}</span>
+    <small>${v.label && v.note ? `${esc(v.note)} · ` : ""}${esc(when(v.at))}${v.cost ? ` · about $${v.cost.toFixed(2)}` : ""}</small></button>`; }).join("");
+  const draftRow = p.has_draft ? `<div class="vrow draft"><span class="vt"><span class="vi" aria-hidden="true">…</span><b>Draft</b><span class="vn">Script changes not designed yet</span></span><small>${p.viewing ? "Waiting for you in the current version" : "Update slides to save them as a version"}</small></div>` : "";
+  const shown = p.versions.find(v => v.n === p.version) || {};
+  $("#verMenu").innerHTML = `<div class="menu-h">Version history</div>${draftRow}${rows}
+    <form class="vname" id="vName"><input maxlength="60" aria-label="Name for version ${p.version}" placeholder="Name version ${p.version}…" value="${esc(shown.label || "")}"><button class="link" type="submit">Save</button></form>`;
+}
+$("#verMenu").addEventListener("click", e => {
+  const b = e.target.closest(".vrow[data-n]"); if(!b) return;
+  $("#verSel").open = false;
+  if(W.busy){ toast("Claude is still designing. Try again when it finishes."); return; }
+  const n = +b.dataset.n; if(n === W.version) return;
+  W.pushHash = true; openProject(W.project, n === W.current.current ? undefined : n).catch(err => toast(err.message));
+});
+$("#verMenu").addEventListener("submit", async e => {                                   // give the version you're on a name of your own
+  e.preventDefault(); if(e.target.id !== "vName") return;
+  try{
+    const r = await post(`/api/projects/${W.project}/versions/${W.version}`, {label: e.target.querySelector("input").value}, "PATCH");
+    W.current.versions.find(v => v.n === W.version).label = r.label; renderVersionMenu(W.current); toast(r.label ? "Version named" : "Name removed");
+  }catch(err){ toast(err.message); }
+});
+$("#verBack").addEventListener("click", () => { W.pushHash = true; openProject(W.project); });
+$("#verRestore").addEventListener("click", async () => {
+  if(W.current.has_draft && !confirm("Restoring replaces the script changes you haven't designed yet. Restore anyway?")) return;
+  try{
+    const n = W.version; await post(`/api/projects/${W.project}/restore`, {version: n}); W.pushHash = true; await openProject(W.project); loadModules();
+    toast(`Version ${n} is current again, saved as version ${W.current.current}.`);
+  }catch(err){ toast(err.message); }
+});
+
+/* ---------- compare an earlier version with the current one, and take single slides back ---------- */
+const TAGS = {changed: "Changed", removed: "Removed since"};
+$("#verCompare").addEventListener("click", async () => {
+  const dlg = $("#cmpDlg"), a = W.version;
+  $("#cmpH").textContent = `Version ${a} compared with the current version`; $("#cmpSub").textContent = "";
+  $("#cmpSlides").innerHTML = `<li class="quiet">Loading…</li>`; $("#cmpScript").innerHTML = ""; $("#cmpNote").textContent = "";
+  dlg.showModal();
+  try{
+    const c = await api(`/api/projects/${W.project}/compare?a=${a}`); W.cmp = c;
+    $("#cmpSub").textContent = `Version ${c.a} is the older one. Version ${c.b} is current.`;
+    const same = c.slides.filter(s => s.status === "same").length;
+    const can = r => r.restorable && !c.has_draft;
+    $("#cmpSlides").innerHTML = c.slides.filter(s => s.status !== "same").map(s => `<li><span class="cmp-tag ${s.status}">${TAGS[s.status]}</span><span class="t">${esc(s.title)}</span>
+        ${can(s) ? `<button class="link" type="button" data-slide="${s.id}">Take this slide back</button>` : ""}</li>`).join("")
+      + c.added.map(s => `<li><span class="cmp-tag added">Added since</span><span class="t">${esc(s.title)}</span></li>`).join("")
+      + `<li class="quiet">${same} slide${same === 1 ? "" : "s"} unchanged</li>`;
+    $("#cmpNote").textContent = c.reason || (c.has_draft ? "You have script changes that aren't in the slides yet. Update the slides first, then you can take single slides back." : "Taking a slide back brings its words and its design, saved as a new version. Nothing else changes, and Claude isn't used.");
+    $("#cmpScript").innerHTML = c.script.map(r => r.op === "gap" ? `<div class="d gap">⋯ ${r.n} unchanged lines</div>` : `<div class="d ${r.op}">${r.op === "del" ? "− " : r.op === "add" ? "+ " : "  "}${esc(r.text)}</div>`).join("") || `<div class="d gap">The scripts are the same.</div>`;
+  }catch(err){ dlg.close(); toast(err.message); }
+});
+$("#cmpSlides").addEventListener("click", async e => {
+  const b = e.target.closest("[data-slide]"); if(!b || !W.cmp) return;
+  b.disabled = true; b.textContent = "Taking it back…";
+  try{
+    const v = await post(`/api/projects/${W.project}/restore-slide`, {version: W.cmp.a, slide: b.dataset.slide});
+    $("#cmpDlg").close(); W.pushHash = true; await openProject(W.project); loadModules(); toast(`Slide brought back from version ${W.cmp.a}, saved as version ${v.current}.`);
+  }catch(err){ b.disabled = false; b.textContent = "Take this slide back"; toast(err.message); }
+});
+$("#cmpClose").addEventListener("click", () => $("#cmpDlg").close());
+$("#cmpDlg").addEventListener("click", e => { if(e.target === e.currentTarget) e.currentTarget.close(); });
+function showHome(){
+  clearTimeout(W.parseTimer); W.project = null; W.current = null; W.designed = false; W.outline = null; box.value = ""; W.saved = "";
+  W.viewing = null; box.readOnly = false; document.body.removeAttribute("data-viewing"); $("#verBar").hidden = true;
+  delete document.body.dataset.module; document.title = SITE; if(typeof switchChat === "function") switchChat();
+  document.querySelector('.tabs a[data-page="write"]').setAttribute("href", "#write");
+  $("#wHero").hidden = false; $("#wHead").hidden = true; $("#cardScript").hidden = true; $("#cardReview").hidden = true;
+  $("#wSuggest").innerHTML = ""; $("#wStats").textContent = ""; $("#wStatus").textContent = "";
+  updateButtons(); loadModules();
+}
+// rename in place: click the name, type, Enter
+$("#wName").addEventListener("click", () => { $("#wName").hidden = true; $("#wNameForm").hidden = false; const i = $("#wNameInput"); i.value = W.current.name; i.focus(); i.select(); });
+const endRename = () => { $("#wNameForm").hidden = true; $("#wName").hidden = false; };
+$("#wNameInput").addEventListener("keydown", e => { if(e.key === "Escape"){ e.stopPropagation(); endRename(); $("#wName").focus(); } });
+$("#wNameInput").addEventListener("blur", () => setTimeout(endRename, 120));
+$("#wNameForm").addEventListener("submit", async e => {
+  e.preventDefault(); const v = $("#wNameInput").value.trim();
+  if(!v || v === W.current.name){ endRename(); return; }
+  try{ const r = await post(`/api/projects/${W.project}`, {name: v}, "PATCH"); W.current.name = r.name; setHead(W.current); endRename(); loadModules(); toast("Renamed"); }
+  catch(err){ toast(err.message); $("#wNameInput").focus(); }
+});
+
+// starting a module: a name first, over a blurred page; Esc or Cancel creates nothing
+const nd = {dlg: $("#nameDlg"), input: $("#ndInput"), err: $("#ndErr")};
+const NUM = /^\s*(\d+)\s*[·.:\-–—)]\s*/;
+function nextNumber(list){ const n = list.map(m => (m.name.match(NUM) || [])[1]).filter(Boolean).map(Number); return String((n.length ? Math.max(...n) : 0) + 1).padStart(2, "0"); }
+function openNameDialog(){
+  nd.input.value = ""; nd.err.hidden = true; nd.dlg.showModal(); nd.input.focus();
+  api("/api/projects").then(l => { W.list = l; }).catch(() => {});
+}
+$("#wStart").addEventListener("click", openNameDialog);
+$("#wNew").addEventListener("click", openNameDialog);
+$("#ndNum").addEventListener("click", () => { nd.input.value = `${nextNumber(W.list || [])} · ` + nd.input.value.replace(NUM, ""); nd.input.focus(); });
+$("#ndCancel").addEventListener("click", () => nd.dlg.close());
+nd.input.addEventListener("input", () => { nd.err.hidden = true; });
+$("#nameForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  if(!nd.input.value.trim()){ nd.err.textContent = "Give the module a name."; nd.err.hidden = false; nd.input.focus(); return; }
+  $("#ndGo").disabled = true;
+  try{
+    const p = await post("/api/projects", {name: nd.input.value});
+    nd.dlg.close(); W.focusScript = true; location.hash = `#write/${encodeURIComponent(p.id)}`; loadModules();
+  }catch(err){ nd.err.textContent = err.message; nd.err.hidden = false; nd.input.focus(); }
+  finally{ $("#ndGo").disabled = false; }
+});
+
 /* ---------- your modules ---------- */
 async function loadModules(){
-  const list = await api("/api/projects").catch(() => []);
+  const list = W.list = await api("/api/projects").catch(() => []);
   $("#modules").hidden = !list.length;
   $("#modList").innerHTML = list.map(m => `<article class="mod ${m.id === W.project ? "open" : ""}" data-id="${esc(m.id)}">
-    <div class="mod-t">${esc(m.title)}</div><div class="mod-m">${m.designed ? `${m.versions} version${m.versions > 1 ? "s" : ""}` : "Not designed yet"} · ${ago(m.updated)}</div>
+    <div class="mod-t">${esc(m.name)}</div><div class="mod-m">${m.title && m.title !== m.name ? `“${esc(m.title)}” · ` : ""}${m.designed ? `${m.versions} version${m.versions > 1 ? "s" : ""}` : "Not designed yet"} · ${ago(m.updated)}</div>
     <div class="mod-a"><button class="link" data-act="open">Open</button>${m.designed ? `<button class="link" data-act="video">Make video</button>` : ""}<button class="link rm" data-act="del">Delete</button></div></article>`).join("");
 }
 $("#modList").addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if(!b) return;
   const id = b.closest(".mod").dataset.id;
-  if(b.dataset.act === "open"){ await openProject(id); loadModules(); $("#cardScript").scrollIntoView({behavior: "smooth"}); }
+  if(b.dataset.act === "open") location.hash = `#write/${encodeURIComponent(id)}`;
   if(b.dataset.act === "video"){ try{ showUpload(await post(`/api/projects/${id}/to-video`, {})); location.hash = "#create"; }catch(err){ toast(err.message); } }
   if(b.dataset.act === "del" && confirm("Delete this module and all its versions? Videos you've made from it are not affected.")){
-    await api(`/api/projects/${id}`, {method: "DELETE"}); if(W.project === id) $("#wNew").click(); loadModules();
+    await api(`/api/projects/${id}`, {method: "DELETE"}); if(W.project === id){ draft.pending = null; location.hash = "#write"; } loadModules();
   }
 });
 
 /* ---------- start ---------- */
-pageHooks.write = async () => {
-  const s = await api("/api/settings").catch(() => null); W.keySet = !!(s && s.api_key.set); W.quality = (s && s.design_quality) || "balanced"; updateButtons(); loadModules();
+pageHooks.write = async (arg, ver) => {
+  const s = await api("/api/settings").catch(() => null); W.keySet = !!(s && s.api_key.set); W.quality = (s && s.design_quality) || "balanced";
+  if(arg){
+    const want = /^v\d+$/.test(ver || "") ? +ver.slice(1) : undefined;                // #write/<id>/v2 opens version 2 of the module
+    if(arg !== W.project || (want || null) !== (W.viewing || null)){
+      try{ await openProject(arg, want); }
+      catch{ toast(want ? "That version wasn't found." : "That module wasn't found."); location.hash = want ? `#write/${encodeURIComponent(arg)}` : "#write"; return; }
+    }
+    updateButtons(); loadModules();
+    if(W.focusScript){ W.focusScript = false; box.focus(); box.setSelectionRange(box.value.length, box.value.length); }      // a module you just named: start writing
+  }else if(W.project){ await draft.flush(); showHome(); }
+  else{ updateButtons(); loadModules(); }
 };
 (async () => {
   const s = await api("/api/settings").catch(() => null); W.keySet = !!(s && s.api_key.set); W.quality = (s && s.design_quality) || "balanced";
   const active = await api("/api/write/active").catch(() => []);
-  if(active.length){ trackJob(active[0], active[0].project); await openProject(active[0].project).catch(() => {}); }
-  else{
-    const d = draft.get(); if(d){ box.value = d; await parseNow(); }
-    const list = await api("/api/projects").catch(() => []);
-    if(!d && list.length && !location.hash.includes("create")) { /* leave the page empty; the list below offers the modules */ }
+  if(active.length){                                                    // a design is still running: pick it up where it is
+    trackJob(active[0], active[0].project);
+    if(document.body.dataset.page === "write" && !location.hash.includes("/")) location.hash = `#write/${encodeURIComponent(active[0].project)}`;
   }
   updateButtons(); loadModules();
 })();

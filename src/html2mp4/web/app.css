@@ -429,7 +429,7 @@
 .rv-hint{display:block;margin-top:10px;font-size:12.5px;line-height:1.5;color:var(--muted)}
 .rv-bar a.link{cursor:pointer}
 .rv-stage iframe:fullscreen{border:0;border-radius:0}
-.rv-bar select#rvVersion{flex:1 1 100%}
+
 
 /* ---------- script assistant: a floating, glowing chat ---------- */
 @property --ai-a{syntax:"<angle>";inherits:false;initial-value:0deg}
@@ -523,3 +523,120 @@ body[data-page="write"] .ai{display:block}
   .ai-panel,.ai-panel.wide{right:0;left:0;bottom:0;width:auto;max-width:none;height:min(88vh,720px);border-radius:24px 24px 0 0}
 }
 @media (prefers-reduced-motion:reduce){.ai *,.ai-panel,.ai-panel::before,.ai-panel::after,.ai-orb *{animation:none!important;transition:none!important}.ai-log{scroll-behavior:auto}}
+.ai-auto{display:flex;align-items:center;gap:8px;margin:0 18px 4px;font-size:12.5px;color:var(--muted);cursor:pointer;user-select:none}
+.ai-auto input{accent-color:#6a5cf0;width:15px;height:15px}
+.ai-card .tag.look{background:color-mix(in srgb,var(--g3) 18%,transparent);color:var(--ink-2);text-transform:none;letter-spacing:0;font-weight:500;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ai-card .quiet.bad{color:var(--err)}
+.ai-card .spin{display:inline-block;width:11px;height:11px;margin-right:7px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--g1);animation:ai-rot .8s linear infinite;vertical-align:-1px}
+@keyframes ai-rot{to{transform:rotate(360deg)}}
+
+  /* sharing a module: a small menu, and the YAML view */
+  details.share{position:relative;display:inline-block}
+  details.share summary{list-style:none;cursor:pointer}
+  details.share summary::-webkit-details-marker{display:none}
+  details.share summary::after{content:"▾";margin-left:4px;font-size:11px}
+  .share-menu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:20;min-width:260px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);box-shadow:var(--shadow);padding:6px}
+  .share-menu a,.share-menu button{display:block;width:100%;text-align:left;font:inherit;font-size:14px;color:var(--ink);background:none;border:0;border-radius:8px;padding:8px 10px;cursor:pointer;text-decoration:none}
+  .share-menu a:hover,.share-menu button:hover{background:var(--line-2)}
+  .share-menu small{display:block;color:var(--muted);font-size:12px}
+  dialog#yamlView{margin:auto;width:min(920px,94vw);height:min(720px,86vh);padding:0;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);color:var(--ink);box-shadow:0 30px 80px rgba(0,0,0,.35)}
+  dialog#yamlView[open]{display:flex;flex-direction:column}
+  dialog#yamlView::backdrop{background:rgba(10,10,14,.55)}
+  .yv-bar{display:flex;align-items:center;gap:14px;padding:14px 18px;border-bottom:1px solid var(--line)}
+  .yv-bar span{color:var(--muted);font-size:13px;margin-right:auto}
+  #yvText{flex:1;margin:0;padding:16px 18px;overflow:auto;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;tab-size:2;color:var(--ink-2)}
+
+  /* a module has a name: the header strip, the naming dialog, and the assistant tied to it */
+  .hero-act{display:flex;align-items:center;gap:16px;margin-top:26px;flex-wrap:wrap}
+  .mhead{display:flex;align-items:center;gap:8px;margin:6px 0 18px;flex-wrap:wrap;min-height:40px}
+  .mhead .crumb{color:var(--muted);text-decoration:none;font-size:14px;padding:4px 8px;border-radius:8px}
+  .mhead .crumb:hover{background:var(--line-2);color:var(--ink)}
+  .mhead .sep{color:var(--faint)}
+  .mname{display:inline-flex;align-items:center;gap:8px;font:600 20px var(--display);letter-spacing:-.015em;color:var(--ink);background:none;border:1px solid transparent;border-radius:10px;padding:4px 10px;cursor:text;max-width:min(560px,100%)}
+  .mname span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mname svg{width:14px;height:14px;flex:none;stroke:var(--muted);fill:none;stroke-width:1.5;opacity:0;transition:opacity .15s}
+  .mname:hover,.mname:focus-visible{border-color:var(--line);background:var(--surface)}
+  .mname:hover svg,.mname:focus-visible svg{opacity:1}
+  #wNameForm input{font:600 20px var(--display);letter-spacing:-.015em;color:var(--ink);background:var(--surface);border:1px solid var(--accent);border-radius:10px;padding:4px 10px;width:min(460px,80vw);outline:none;box-shadow:0 0 0 3px var(--accent-soft)}
+  .mstate{font-size:13px;color:var(--muted);padding:3px 10px;border-radius:999px;background:var(--line-2)}
+  .mstate.on{background:var(--accent-soft);color:var(--accent-ink)}
+  .mhead #wNew{margin-left:auto}
+  .saved{margin-left:auto;font-size:12.5px;color:var(--muted)}
+  body:not([data-module]) #ai{display:none}
+  .ai-mod{display:block;font-size:12px;color:var(--accent-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .ai-mod:empty{display:none}
+  dialog.namedlg{margin:12vh auto 0;width:min(480px,92vw);padding:26px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);color:var(--ink);box-shadow:0 30px 80px rgba(0,0,0,.35)}
+  dialog.namedlg[open]{animation:ndIn .28s cubic-bezier(.2,.8,.2,1)}
+  dialog.namedlg::backdrop{background:rgba(14,14,20,.38);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+  @keyframes ndIn{from{opacity:0;transform:translateY(-18px) scale(.98)}to{opacity:1;transform:none}}
+  .namedlg h2{font:600 22px var(--display);letter-spacing:-.02em}
+  .namedlg p{color:var(--muted);font-size:14px;margin-top:6px}
+  .namedlg input{width:100%;margin-top:18px;font:500 16px var(--font);color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;outline:none}
+  .namedlg input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .namedlg .nd-row{margin-top:10px}
+  .namedlg .nd-err{color:#c2410c;margin-top:10px}
+  .namedlg .nd-act{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
+  @media (prefers-reduced-motion:reduce){dialog.namedlg[open]{animation:none}}
+
+  /* version control sits in the module header: the script and the slides move together */
+  .mhead-r{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .mhead details.share .share-menu{top:calc(100% + 8px);bottom:auto;left:auto;right:0}
+  details.ver{position:relative}
+  details.ver .share-menu{left:0;right:auto;width:min(380px,92vw);max-height:min(60vh,420px);overflow:auto}
+  details.ver summary.mstate{cursor:pointer;list-style:none;font-weight:500}
+  details.ver summary.mstate::after{content:"▾";margin-left:6px;font-size:11px}
+  details.ver summary::-webkit-details-marker{display:none}
+  .menu-h{font-size:12px;color:var(--muted);padding:6px 10px 4px;text-transform:uppercase;letter-spacing:.04em}
+  .vrow{display:block;width:100%;text-align:left;font:inherit;font-size:14px;color:var(--ink);background:none;border:0;border-radius:8px;padding:8px 10px;cursor:pointer}
+  .vrow:hover{background:var(--line-2)}
+  .vrow[aria-current="true"]{background:var(--accent-soft)}
+  .vrow .vt{display:flex;gap:8px;align-items:baseline}
+  .vrow b{font-weight:600;font-variant-numeric:tabular-nums}
+  .vrow .vn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .vrow .vtag{font-size:11px;font-weight:600;color:var(--accent-ink);background:var(--accent-soft);border-radius:999px;padding:1px 8px}
+  .vrow[aria-current="true"] .vtag{background:var(--surface)}
+  .vrow small{display:block;color:var(--muted);font-size:12px;margin-top:1px}
+  .vrow.draft{cursor:default;color:var(--ink-2)}
+  .vrow.draft:hover{background:none}
+  .verbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:-6px 0 16px;padding:12px 16px;border-radius:var(--radius-sm);background:var(--accent-soft);border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);color:var(--accent-ink);font-size:14px}
+  .verbar span{flex:1;min-width:220px}
+  .verbar b{font-weight:600}
+  body[data-viewing] #wScript{background:var(--surface-2);color:var(--ink-2);cursor:default}
+  body[data-viewing] .script-tools .link:not(#wHelp),body[data-viewing] #wDesign,body[data-viewing] #wBasic,body[data-viewing] #wReview{pointer-events:none;opacity:.45}
+  body[data-viewing] .feedback,body[data-viewing] #wSuggest{display:none}
+  body[data-viewing] #rvUse{opacity:.45;pointer-events:none}
+
+  /* version names, sources and compare */
+  .vrow .vi{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--line-2);color:var(--muted);font-size:11px;flex:none;align-self:center}
+  .vrow[aria-current="true"] .vi{background:var(--surface);color:var(--accent-ink)}
+  .vrow .vn em{font-style:normal;font-weight:600}
+  .vname{display:flex;gap:8px;padding:8px 6px 4px;border-top:1px solid var(--line-2);margin-top:6px}
+  .vname input{flex:1;min-width:0;font:inherit;font-size:13.5px;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:6px 10px;outline:none}
+  .vname input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  dialog.cmpdlg{margin:auto;width:min(980px,95vw);height:min(760px,88vh);padding:0;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);color:var(--ink);box-shadow:0 30px 80px rgba(0,0,0,.35)}
+  dialog.cmpdlg[open]{display:flex;flex-direction:column}
+  dialog.cmpdlg::backdrop{background:rgba(10,10,14,.55)}
+  .cmp-h{display:flex;align-items:flex-start;gap:14px;padding:16px 20px;border-bottom:1px solid var(--line)}
+  .cmp-h>div{flex:1}.cmp-h h2{font:600 18px var(--display);letter-spacing:-.015em}.cmp-h p{color:var(--muted);font-size:13px;margin-top:2px}
+  .cmp-body{flex:1;overflow:auto;display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:0;min-height:0}
+  .cmp-body section{padding:16px 20px;min-width:0;overflow:auto}
+  .cmp-body section+section{border-left:1px solid var(--line)}
+  .cmp-body h3{font:600 14px var(--display);margin-bottom:10px}.cmp-body h3 small{font:400 12px var(--font);color:var(--muted);margin-left:6px}
+  .cmp-slides{list-style:none;display:grid;gap:8px}
+  .cmp-slides li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:14px}
+  .cmp-slides li .t{flex:1;min-width:120px}
+  .cmp-slides li.quiet{border-style:dashed;color:var(--muted)}
+  .cmp-tag{font-size:11px;font-weight:600;border-radius:999px;padding:2px 8px;background:var(--line-2);color:var(--ink-2)}
+  .cmp-tag.changed{background:var(--accent-soft);color:var(--accent-ink)}
+  .cmp-tag.removed{background:#fde8e6;color:#b42318}.cmp-tag.added{background:#e3f6ea;color:#1f7a3d}
+  @media (prefers-color-scheme:dark){.cmp-tag.removed{background:#3a1d1b;color:#ff9d94}.cmp-tag.added{background:#173325;color:#7fd8a0}}
+  .cmp-slides button{font-size:13px}
+  .cmp-note{color:var(--muted);font-size:13px;margin-top:10px}
+  .cmp-diff{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .cmp-diff .d{padding:1px 12px}
+  .cmp-diff .d.del{background:#fde8e6;color:#7a1710}.cmp-diff .d.add{background:#e3f6ea;color:#14532d}
+  @media (prefers-color-scheme:dark){.cmp-diff .d.del{background:#3a1d1b;color:#ffc9c3}.cmp-diff .d.add{background:#173325;color:#b8f0cc}}
+  .cmp-diff .d.gap{color:var(--muted);background:var(--surface-2);text-align:center;font-style:italic}
+  @media (max-width:720px){.cmp-body{grid-template-columns:1fr}.cmp-body section+section{border-left:0;border-top:1px solid var(--line)}}
+  .share-menu .vname button{width:auto;flex:none;display:inline-block;padding:6px 14px;border:1px solid var(--line);background:var(--surface);border-radius:8px;font-size:13.5px}
+  .share-menu .vname button:hover{background:var(--line-2)}
