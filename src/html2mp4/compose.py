@@ -280,7 +280,7 @@ def basic_slide(slide):
 
 PLAYER_JS = r"""/*h2m:player-js*/
 (function(){
-  var flat = [];
+  var flat = [], LEAD = 0.25;                       // a word-timed graphic starts this early, so it is readable as the word is heard
   scenes.forEach(function(s, si){ s.chunks.forEach(function(t, ci){ flat.push([si, ci, t]); }); });
   var pos = 0, playing = false, token = 0, timers = [], rate = 1, mode = 'browser', audio = null, studio = null, cued = [], nextAudio = null, retries = 0;
   var $ = function(id){ return document.getElementById(id); };
@@ -303,15 +303,21 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function dropPreload(){ if (nextAudio) { nextAudio.onerror = null; nextAudio = null; } }
 
   // ---- what is on screen at a step. live = while narrating: cued things wait for their word; otherwise they use an estimate.
+  // A sentence that brings one graphic shows it as the sentence starts. Only a sentence that names several things in turn
+  // ("easy, medium and hard") reveals each on its word. (The video follows the same rule.)
+  function listed(si, ci){                        // several different cue phrases in one sentence (two parts of one graphic sharing a cue are one thing)
+    var seen = {}; [].forEach.call(document.getElementById(scenes[si].id).querySelectorAll('[data-cue]'), function(e){ if (+e.dataset.c === ci) seen[norm(e.getAttribute('data-cue'))] = 1; });
+    return Object.keys(seen).length > 1;
+  }
   function showStep(live){
-    var si = flat[pos][0], ci = flat[pos][1], text = flat[pos][2]; cued = [];
+    var si = flat[pos][0], ci = flat[pos][1], text = flat[pos][2], many = listed(si, ci); cued = [];
     scenes.forEach(function(s, i){
       var el = document.getElementById(s.id); el.classList.toggle('active', i === si);
       el.querySelectorAll('[data-c]').forEach(function(e){
         var c = +e.dataset.c, d = parseFloat(e.getAttribute('data-d') || 0), now = i < si || (i === si && c <= ci);
-        var isCued = i === si && c === ci && e.hasAttribute('data-cue');
+        var isCued = i === si && c === ci && e.hasAttribute('data-cue') && many;
         if (live && isCued) { cued.push(e); e.classList.remove('on'); if (d) e.style.setProperty('--d', d + 's'); else e.style.removeProperty('--d'); return; }
-        if (!live && isCued) { var k = cueIndex(e, text); if (k > 0) d += Math.max(0, k * 0.4 - 0.08); }
+        if (!live && isCued) { var k = cueIndex(e, text); if (k > 0) d += Math.max(0, k * 0.4 - LEAD); }
         if (d) e.style.setProperty('--d', d + 's'); else e.style.removeProperty('--d');
         e.classList.toggle('on', now);
       });
@@ -329,14 +335,15 @@ PLAYER_JS = r"""/*h2m:player-js*/
 
   // ---- narrating
   function after(my){
-    var next = flat[pos + 1], gap = 450 + (next && next[0] !== flat[pos][0] ? 700 : 0);
+    var next = flat[pos + 1], leaving = next && next[0] !== flat[pos][0], h = scenes[flat[pos][0]].hold;
+    var gap = 450 + (leaving ? 700 + 1000 * (h != null ? h : (window.__h2mHold || 0)) : 0);     // a slide's own Hold: wins over the Studio's pacing
     timers.push(setTimeout(function(){ if (token !== my || !playing) return; if (pos >= flat.length - 1) { pause(); return; } pos++; playStep(); }, gap / rate));
   }
   function armEstimate(text, my, factor){        // when no word timing is available: appear after about 0.42 s per word
     cued.slice().forEach(function(e){
       var k = cueIndex(e, text); e._char = k > 0 ? wordsOf(text)[k][1] : 0;
       if (k <= 0) { reveal(e); return; }
-      timers.push(setTimeout(function(){ if (token === my) reveal(e); }, Math.max(0, k * 0.42 - 0.08) / rate * 1000 * factor));
+      timers.push(setTimeout(function(){ if (token === my) reveal(e); }, Math.max(0, k * 0.42 - LEAD) / rate * 1000 * factor));
     });
   }
   function speakBrowser(my){
@@ -359,7 +366,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
     a.playbackRate = rate; a.preservesPitch = a.webkitPreservesPitch = true;
     cued.forEach(function(e){
       var cue = (e.getAttribute('data-cue') || '').split(/\s+/).map(norm).filter(Boolean), at = 0;
-      for (var i = 0; i + cue.length <= words.length; i++) { var ok = true; for (var k = 0; k < cue.length; k++) if (words[i + k][0] !== cue[k]) { ok = false; break; } if (ok) { at = Math.max(0, words[i][1] - 0.08); break; } }
+      for (var i = 0; i + cue.length <= words.length; i++) { var ok = true; for (var k = 0; k < cue.length; k++) if (words[i + k][0] !== cue[k]) { ok = false; break; } if (ok) { at = Math.max(0, words[i][1] - LEAD); break; } }
       e._at = at;
     });
     a.addEventListener('playing', function(){ started = true; retries = 0; clearTimeout(watchdog); });
@@ -531,11 +538,22 @@ PLAYER_PARTS = (re.compile(r"<!--h2m:bar-->.*?<!--/h2m:bar-->\n?", re.S), re.com
                 re.compile(r"/\*h2m:player-js\*/.*?/\*h2m:end\*/", re.S))
 
 
+HOLD_RE = re.compile(r'<script id="h2m-hold">.*?</script>\n?', re.S)
+
+
+def with_hold(page, seconds):
+    """Tell the page's player how long to hold every finished slide, from the Studio's pacing setting (a slide's own Hold: still wins).
+    Applied when the page is shown or downloaded, so changing the setting needs no redesign."""
+    page = HOLD_RE.sub("", page)
+    if not seconds or "</head>" not in page: return page
+    return page.replace("</head>", f'<script id="h2m-hold">window.__h2mHold={float(seconds):g};</script>\n</head>', 1)
+
+
 def fingerprint(page):
     """A hash of the page without its project block, its font links or its player, so a file can tell whether it was edited after the
     Studio made it (and still match after fonts are embedded for download or the player is brought up to date)."""
     import hashlib
-    page = FONTS_RE.sub("", PROJECT_RE.sub(r"\1\3", page))
+    page = HOLD_RE.sub("", FONTS_RE.sub("", PROJECT_RE.sub(r"\1\3", page)))
     for part in PLAYER_PARTS: page = part.sub("", page)
     return hashlib.sha256(page.encode()).hexdigest()
 
@@ -593,7 +611,8 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
                         f'{_footer(brand, i, total)}</section>')
     chunks = ([module.intro] if module.intro else []) + [s.say for s in module.slides]
     # narration verbatim; JSON-encoded, with "</" escaped so it can't end the script block
-    scene_js = ",\n".join(f"  {{id:'{sid}', chunks:{json.dumps(c, ensure_ascii=False)}}}" for sid, c in zip(ids, chunks))
+    holds = ([None] if module.intro else []) + [s.hold for s in module.slides]
+    scene_js = ",\n".join(f"  {{id:'{sid}', {f'hold:{h:g}, ' if h is not None else ''}chunks:{json.dumps(c, ensure_ascii=False)}}}" for sid, c, h in zip(ids, chunks, holds))
     scene_js = scene_js.replace("</", "<\\/")
     source = json.dumps(module.to_dict(), ensure_ascii=False).replace("</", "<\\/")
     faces, covered = font_faces(brand)
