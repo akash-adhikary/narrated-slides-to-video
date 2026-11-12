@@ -23,6 +23,52 @@ module. Esc or Cancel creates nothing.
 - What you type is **saved as you go** with the module, and so is your conversation with the assistant, so closing the tab loses
   nothing and the chat is there from any browser on this Studio.
 
+## Images: mascots, logos, photos
+
+**Settings > Media library** holds images any module can use: your mascot, logos, product icons, office photos. Upload PNG, JPG,
+WebP, GIF or SVG (or drop them on the card). Each image is cleaned on the way in: turned the right way up, hidden metadata such as a
+photo's GPS location removed, very large images scaled down, and SVGs checked for scripts. Claude writes a short description of each
+one (the slide designer reads it), which you can edit, along with its name and kind (mascot, logo, icon, photo, background).
+
+**Video clips.** Upload MP4, MOV or WebM clips (up to a minute) the same way. A clip plays silently on its slide from the moment the
+slide appears, in the player and in the video (the narration is the soundtrack). If the clip has someone speaking, the library
+notes when; **Make a talking character** turns a clip of a character speaking into a talking character: the quiet part becomes its
+idle loop, the speaking part its talking loop, with the background removed on this computer. Set **Speaks as** so it talks on its
+speaker's lines (see [A second speaker](#a-second-speaker-a-mascot-that-talks)). A clip made with an AI video tool (for example a
+mascot animated from its picture) is a good source.
+
+**Remove background** no longer needs a box when the picture has a plain backdrop: the subject is found by itself, and the backdrop
+is never mistaken for the subject.
+
+**Using an image on a slide.** Add an `Image:` line under the slide's heading, with the image's name:
+
+```
+## Meet your AI analyst
+Image: Spotter dog (talking)
+Say: Hi! I'm Spotter.
+```
+
+**Insert image** above the script adds that line to the slide you're writing. The designer places the image (beside the content,
+never stretched, never over text) and may use one where it clearly fits, such as the mascot on the opening slide. The image is put
+into the module itself, so the playable HTML, the module file and every version carry the exact image they were made with.
+
+**Editing an image.** Open it in the library. Every edit makes a new image and keeps the original:
+
+- **Remove background**: Claude finds the subject and a segmentation model on this computer cuts it out. The model (Segment
+  Anything, about 375 MB) downloads the first time it's used. Nothing is sent anywhere except the small preview Claude looks at.
+- **Bring to life** (for a character such as a mascot, on a cut-out): Claude finds the parts that can move (tail, each ear, a tongue,
+  wings) and where each joins the body; the segmentation model cuts each part out; then each one moves on its own (a wagging tail,
+  floppy ears, a panting tongue) and the character breathes. Its mouth also talks while the narrator speaks. The image's soft edges
+  are cleaned so it sits well on light or dark slides. Download it as a GIF, or a GIF of it talking.
+- **Make it talk**: Claude finds the mouth and the jaw opens and closes. On a slide the mouth moves only while the narrator is
+  speaking, and rests in the pauses (in the player and in the video). Works best on a cut-out.
+- **Gentle float**, **Crop** (drag a box), **Trim edges**, **Make square**, **Rotate**, **Flip**, **Shrink**, **To PNG / JPG**.
+- **Download** as PNG, JPG, WebP or GIF (an animation as an animated GIF or WebP).
+
+**With the assistant.** Attach an image (the paperclip, or paste or drop it into the chat) and say what you want: "cut the dog out
+and make him talk", "crop to the logo", "put Spotter on the first and last slides". The assistant can see what you attach, makes the
+edits, and shows the new images in the chat. It can't draw new pictures or change what is in one, beyond removing the background.
+
 ## Building the script with AI
 
 You don't have to write the script yourself. Press the glowing **Build with AI** button at the bottom right of the Write page (or
@@ -90,6 +136,36 @@ quickly, give it more time in either of two ways:
 
 If the graphic would simply be better appearing earlier in the sentence, that is a change to how the slide looks: ask for it in the
 chat or in "Ask for a change".
+
+### A character that talks and acts (Spotter)
+
+A character from the media library, such as the Spotter mascot, can speak and act alongside the narrator. You don't set anything up in
+the script: use the character's name and it appears, on every slide where it speaks or acts. Three kinds of line, each on its own line
+where narration could go:
+
+```
+Spotter say: Hi, I'm Spotter! I'll be with you the whole way.      <- he says it aloud, in his own voice. Nothing is printed.
+Spotter bubble: Ask me anything.                                    <- he says it aloud AND it is printed in a speech bubble.
+Spotter animate: wave                                               <- he does something between two sentences.
+```
+
+- **`say`** (also `speak`, or just `Spotter: …`) is the normal way. His words are heard, never shown.
+- **`bubble`** (also `caption`, `print`, `write`) is for when you want the words on screen as well.
+- **`animate`** (also `act`, `perform`) takes plain words: `wave`, `wink`, `laugh`, `jump`, `nod`, `shake his head`, `wag his tail`, `think`.
+  Two together work too: `wink then jump`. The words are matched by meaning, so `wiggle his tail` finds the tail wag. An animation
+  Spotter can't do is skipped and listed in the slide check, which also tells you what he can do.
+- With the colon after the name (`Spotter: animate wave`) or without it (`Spotter animate wave`), either works.
+
+An action is a beat of its own: the narration pauses while it plays (a wave takes about two seconds), then carries on. An action
+at the start of a slide opens the slide with Spotter. The preview player and the video follow exactly the same timing.
+
+**Voices.** A character speaks with the voice set for it in **Settings > Media library > its picture > Voice** (Puppy by default: a bright,
+quick, boyish voice made from Puck lifted six semitones; Pup High, Buddy and Sunny are the others; **Listen** plays a sample). To use a
+different one in one script, add `Voice: Spotter = Buddy`, or adjust it: `Voice: Spotter = Puppy, pitch +2, pace 1.1`. Lifting the pitch
+also makes the voice sound smaller and younger, which is what a character wants. The narrator's voice is still chosen on the Create page.
+
+**What he can do** is shown in the same place: clips of him (wave, wink…), plus built-in motions of his picture that need no video:
+`jump`, `hop`, `nod`, `shake`, `bounce`, `wiggle` and `spin`. See [Characters](characters.md) to make your own.
 
 ### Say / Show
 
