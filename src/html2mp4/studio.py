@@ -856,7 +856,7 @@ def import_foreign_page(page):
         raise HTTPException(422, f"This file wasn't made in the Studio, and it couldn't be read as a narrated slide module either: {e} "
                                  "You can still try Create video.")
     p = projects.create(title, text, name=title)
-    projects.save_version(p["id"], page, None, "Imported from an HTML file (slides kept as they are)", mode="basic")
+    projects.save_version(p["id"], htmlimport.adopt_studio_player(page), None, "Imported from an HTML file (slides kept as they are)", mode="basic")
     return {"project": p["id"], "name": p["name"], "title": title, "edited": False, "pronunciations_added": 0, "foreign": True}
 
 

@@ -237,6 +237,9 @@ addEventListener("message", e => {
   if(e.source !== $("#rvFrame").contentWindow || !e.data || e.data.html2mp4 !== "step" || !W.rows) return;
   const i = W.rows.findIndex(r => e.data.pos >= r.first && e.data.pos <= r.last);
   document.querySelectorAll("#rvSlides button").forEach((b, k) => b.classList.toggle("on", k === i));
+  const ol = $("#rvSlides"), on = ol.querySelector("button.on");        // keep the playing slide in view inside the list, without moving the page
+  if(on){ const top = on.offsetTop, bottom = top + on.offsetHeight;
+    if(top < ol.scrollTop) ol.scrollTop = top - 4; else if(bottom > ol.scrollTop + ol.clientHeight) ol.scrollTop = bottom - ol.clientHeight + 4; }
 });
 $("#fbGo").addEventListener("click", () => {
   const text = $("#fbText").value.trim(); if(!text){ toast("Write what you'd like changed"); return; }

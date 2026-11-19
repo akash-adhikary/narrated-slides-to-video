@@ -329,7 +329,9 @@ Two ways to use a file that comes back:
   Studio's own version of the slides, not your hand edits.
 - **A narrated HTML module made elsewhere** (for example one Claude wrote in a chat, with a `scenes` narration list and a `stage`)
   also opens with **Open a module file**. Its slides are kept exactly as they are, and the script (title, each slide's heading, the
-  narration sentences) is rebuilt from the page, so you can read it, change it and make a video. Changing the script later replaces
+  narration sentences) is rebuilt from the page, so you can read it, change it and make a video. The page's own controls are replaced
+  by the Studio's player (Studio voice, captions, step buttons and the slides list); the slides and their animations are untouched,
+  and a page without a player of that kind is kept exactly as it is. Changing the script later replaces
   those slides with a new design (the original stays in History). The file's own look is only kept while you leave the script alone.
 - **Create video** converts any module file exactly as it is, hand edits included.
 

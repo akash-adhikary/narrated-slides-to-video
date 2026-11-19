@@ -369,7 +369,8 @@
 .rv-bar select{height:36px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--surface-2);font:13px var(--font);color:var(--ink);max-width:100%}
 .rv-bar small{font-size:12.5px;color:var(--muted);flex:1;min-width:160px}
 .rv-side h4,.feedback h4{font-size:13px;font-weight:600;color:var(--ink-2);margin-bottom:10px}
-.rv-side ol{list-style:none;display:flex;flex-direction:column;gap:4px}
+.rv-side{position:sticky;top:12px}
+.rv-side ol{list-style:none;display:flex;flex-direction:column;gap:4px;position:relative;max-height:clamp(260px,64vh,640px);overflow-y:auto;overscroll-behavior:contain;padding-right:4px;scrollbar-gutter:stable}
 .rv-side button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:9px 10px;border-radius:10px;font-size:13.5px;color:var(--ink-2);border:1px solid transparent;transition:background .15s}
 .rv-side button:hover{background:var(--line-2)} .rv-side button.on{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 35%,transparent);color:var(--ink)}
 .rv-side b{font:600 12px var(--display);color:var(--muted);width:18px;flex:none}
@@ -401,7 +402,7 @@
 .pron-add{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
 .pron-add input,.gloss-grid textarea{border:1px solid var(--line);border-radius:10px;padding:0 10px;height:38px;background:var(--surface-2);font:14px var(--font);color:var(--ink);min-width:0;flex:1}
 .gloss-grid textarea{height:auto;padding:10px;resize:vertical;line-height:1.5}
-@media (max-width:860px){ .rv-grid,.help-cols,.gloss-grid{grid-template-columns:1fr} .fb-row{grid-template-columns:1fr} .mods{grid-template-columns:1fr} }
+@media (max-width:860px){ .rv-side{position:static} .rv-side ol{max-height:260px} .rv-grid,.help-cols,.gloss-grid{grid-template-columns:1fr} .fb-row{grid-template-columns:1fr} .mods{grid-template-columns:1fr} }
 
 /* ---------- design progress: stages, Claude's thinking, activity ---------- */
 .phases{list-style:none;display:flex;gap:6px;margin:0 0 18px}
