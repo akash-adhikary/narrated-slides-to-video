@@ -83,8 +83,9 @@ press **Studio voice** to try again.
 
 **Full screen doesn't work inside the page.** Use **Open large**, or press F in the larger tab.
 
-**I opened a file and it says it can't be edited.** Only modules made by the Studio carry their script and slide designs. Any
-module file can still be turned into a video on the Create video page.
+**I opened a file and it says it can't be read.** Write opens modules made by the Studio, and narrated HTML modules from elsewhere
+that have a `scenes` narration list and a `stage` (see [Scripts](scripts.md)). Any module file can still be turned into a video
+on the Create video page.
 
 ## Making videos
 

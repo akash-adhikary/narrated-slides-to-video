@@ -60,7 +60,8 @@ $("#wImport").addEventListener("change", async e => {
   try{
     const r = await api("/api/projects/import", {method: "POST", body: fd});
     await openProject(r.project); loadModules(); (r.designed === false ? $("#cardScript") : $("#cardReview")).scrollIntoView({behavior: "smooth"});
-    toast(r.versions > 1 ? `Opened with its ${r.versions} versions.` + (r.edited ? " The file was edited by hand." : "")
+    toast(r.foreign ? "Opened. Your slides are kept as they are, and the script was rebuilt from them. Changing the script later replaces them with a new design; this version stays in History."
+      : r.versions > 1 ? `Opened with its ${r.versions} versions.` + (r.edited ? " The file was edited by hand." : "")
       : r.designed === false ? "Opened the script. Design the slides when you're ready."
       : r.edited ? "Opened. This file was changed outside the Studio, so later redesigns start from the Studio's own version of the slides."
       : r.pronunciations_added ? `Opened, and added ${r.pronunciations_added} pronunciation${r.pronunciations_added > 1 ? "s" : ""} from the file.` : "Opened. You can keep refining it here.");

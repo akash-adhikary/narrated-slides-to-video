@@ -327,6 +327,10 @@ Two ways to use a file that comes back:
 - **Open a module file (.html)** on the Write page brings it back as an editable project, with its script and slide designs, so you
   can keep refining it with Claude. If the file was changed by hand outside the Studio, you're told: later redesigns start from the
   Studio's own version of the slides, not your hand edits.
+- **A narrated HTML module made elsewhere** (for example one Claude wrote in a chat, with a `scenes` narration list and a `stage`)
+  also opens with **Open a module file**. Its slides are kept exactly as they are, and the script (title, each slide's heading, the
+  narration sentences) is rebuilt from the page, so you can read it, change it and make a video. Changing the script later replaces
+  those slides with a new design (the original stays in History). The file's own look is only kept while you leave the script alone.
 - **Create video** converts any module file exactly as it is, hand edits included.
 
 ### The module file

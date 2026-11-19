@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, compose, config, design, media, modulefile, music as music_beds, projects, review, script, verify
+from html2mp4 import chat, ai, brandkit, cli, compose, config, design, htmlimport, media, modulefile, music as music_beds, projects, review, script, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -833,9 +833,7 @@ def import_module(file: UploadFile = File(...)):
     except UnicodeDecodeError: raise HTTPException(422, "That doesn't look like a module file.")
     if modulefile.sniff(page): return import_module_file(page)
     data = compose.read_project(page)
-    if not data:
-        raise HTTPException(422, "This file wasn't made in the Studio, so it can't be opened for editing here. "
-                                 "You can still turn it into a video: use Create video.")
+    if not data: return import_foreign_page(page)
     try: m = script.parse(data["script"])
     except script.ScriptError as e: raise HTTPException(422, f"The script inside this file couldn't be read: {e}")
     slides = data.get("slides") if isinstance(data.get("slides"), dict) else None
@@ -848,6 +846,18 @@ def import_module(file: UploadFile = File(...)):
         if isinstance(word, str) and isinstance(said, str) and word not in config.glossary()["pronunciations"]: added[word] = said
     if added: config.set_glossary({"pronunciations": {**config.glossary()["pronunciations"], **added}})
     return {"project": p["id"], "name": p["name"], "title": m.title, "edited": data["edited"], "pronunciations_added": len(added)}
+
+
+def import_foreign_page(page):
+    """Open a narrated HTML module the Studio didn't make (written elsewhere, say in a Claude chat) as a project: its slides stay exactly as
+    they are, and the script is rebuilt from their narration and headings."""
+    try: text, title = htmlimport.script_from_page(page)
+    except (cli.ConversionError, script.ScriptError) as e:
+        raise HTTPException(422, f"This file wasn't made in the Studio, and it couldn't be read as a narrated slide module either: {e} "
+                                 "You can still try Create video.")
+    p = projects.create(title, text, name=title)
+    projects.save_version(p["id"], page, None, "Imported from an HTML file (slides kept as they are)", mode="basic")
+    return {"project": p["id"], "name": p["name"], "title": title, "edited": False, "pronunciations_added": 0, "foreign": True}
 
 
 def import_module_file(text):
