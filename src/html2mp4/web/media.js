@@ -210,6 +210,15 @@ pageHooks.settings = (prev => async () => { await prev(); loadMedia(); })(pageHo
 loadMedia();
 
 // bring in a character file
+$("#mdMap").addEventListener("click", async () => {
+  const places = prompt("Which places should the map show?\nSeparate several with ·  e.g.  Mountain View, California · Bangalore, India\n(An address pins the exact spot.)");
+  if(!places || !places.trim()) return;
+  const b = $("#mdMap"); b.disabled = true; b.textContent = "Making the map…";
+  try{ const r = await api("/api/media/map", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({places})});
+       toast(`Added “${r.item.name}”. Use it with an Image: line, or a Map: line in the script.`); loadMedia(); }
+  catch(err){ toast(err.message); }
+  finally{ b.disabled = false; b.textContent = "Add a map"; }
+});
 $("#mdImportFile").addEventListener("change", async e => {
   const f = e.target.files[0]; e.target.value = ""; if(!f) return;
   const fd = new FormData(); fd.append("file", f);

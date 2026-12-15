@@ -23,7 +23,7 @@ import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, sys, textwr
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np, soundfile as sf
 
-from html2mp4 import music as music_beds
+from html2mp4 import cloudvoice, music as music_beds, script
 
 os.environ.setdefault("HF_HUB_VERBOSITY", "error")     # hide the Hugging Face rate-limit notice
 CACHE = pathlib.Path(os.environ.get("HTML2MP4_CACHE", pathlib.Path.home() / ".cache" / "html2mp4"))
@@ -274,6 +274,8 @@ def load_scenes(html_text):
         if isinstance(sc.get("who"), dict):      # sentences said by someone other than the narrator: their name and voice, by index
             who = {int(k): v for k, v in sc["who"].items()}
             out["who"] = who; out["voices"] = {i: voices[w] for i, w in who.items() if w in voices}
+        if isinstance(sc.get("dl"), dict):       # how sentences are delivered (pauses, pace, tone), by index
+            out["delivery"] = {int(k): script.parse_delivery(v) for k, v in sc["dl"].items()}
         scenes.append(out)
     cm = re.search(r'<script type="application/json" id="h2m-cast">(.*?)</script>', html_text, re.S)
     cast = json.loads(cm.group(1)) if cm else {}                          # what characters do between sentences: {slide id: {sentence index: [[name, action]]}}
@@ -339,8 +341,19 @@ def _norm_word(w): return re.sub(r"[^a-z0-9]+", "", w.lower())
 
 
 def clip_path(text, voice, speed, cache, pronounce=None):
-    """Where the voiced clip of one sentence is kept (the same sentence, voice and pronunciations always map to the same file)."""
-    return cache / f"{voice.replace('|', '@')}_{speed}_{hashlib.sha1(spoken(text, pronounce).encode()).hexdigest()[:12]}.wav"
+    """Where the voiced clip of one sentence is kept (the same sentence, voice and pronunciations always map to the same file).
+    An ElevenLabs clip also depends on the model it was made with."""
+    tag = voice.replace('|', '@').replace(':', '-')
+    if voice.startswith("el:"):
+        from html2mp4 import config
+        tag += f"~{config.elevenlabs_model()}"
+    elif voice.startswith("gg:"):
+        from html2mp4 import config
+        tag += f"~{config.google_model()}"
+    elif voice.startswith("gq:"):
+        from html2mp4 import groqvoice
+        tag += f"~{groqvoice.MODEL.split('/')[-1]}"
+    return cache / f"{tag}_{speed}_{hashlib.sha1(spoken(text, pronounce).encode()).hexdigest()[:12]}.wav"
 
 
 def pending(scenes, voice, speed, cache, pronounce=None, timings=False):
@@ -353,6 +366,8 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
     `status("waiting")` is called if another synthesis holds the voice, then `status("loading")` once this one starts."""
     cache.mkdir(parents=True, exist_ok=True)
     groups = {}                                                         # voice -> sentences it says (a second speaker has its own voice)
+    flat = [c for sc in scenes for c in sc["chunks"]]
+    context = {c: (flat[i - 1] if i else "", flat[i + 1] if i + 1 < len(flat) else "") for i, c in enumerate(flat)}   # the sentences around one
     for sc in scenes:
         for ci, c in enumerate(sc["chunks"]): groups.setdefault(chunk_voice(sc, ci, voice), []).append(c)
     total = sum(1 for v, cs in groups.items() for c in dict.fromkeys(cs) if _needs(c, v, speed, cache, pronounce, timings))
@@ -362,19 +377,22 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
         need = lambda c, v=v: _needs(c, v, speed, cache, pronounce, timings)
         todo = list(dict.fromkeys(c for c in cs if need(c)))
         if not todo: continue
-        log(f"narrating {len(todo)} sentence(s) with Kokoro voice '{v}' at {speed}x")
+        log(f"narrating {len(todo)} sentence(s) with {cloudvoice.NAMES[cloudvoice.engine(v)]} voice '{v}' at {speed}x")
         import warnings; warnings.filterwarnings("ignore")
         if status and _TTS_LOCK.locked(): status("waiting")
         with _TTS_LOCK:
             if status: status("loading")
-            _synthesize_todo(todo, v, speed, key, lambda f, d=done, n=len(todo): progress((d + f * n) / max(1, total)), lambda t: spoken(t, pronounce), need)
+            extra = ({c: tuple(spoken(x, pronounce) for x in context.get(c, ("", ""))) for c in todo},) if cloudvoice.online(v) else ()
+            _synthesize_todo(todo, v, speed, key, lambda f, d=done, n=len(todo): progress((d + f * n) / max(1, total)), lambda t: spoken(t, pronounce), need, *extra)
         done += len(todo)
     return [[sf.read(clip_path(c, chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0] for ci, c in enumerate(sc["chunks"])] for sc in scenes]
 
 
 def chunk_voice(scene, ci, voice):
-    """The voice that says sentence `ci` of a scene: its speaker's, or the narrator's."""
-    return (scene.get("voices") or {}).get(ci, voice)
+    """The voice that says sentence `ci` of a scene: its speaker's, or the narrator's, with the sentence's own pace and tone."""
+    v = (scene.get("voices") or {}).get(ci, voice)
+    d = delivery_of(scene, ci)
+    return with_delivery(v, d.get("pace", 1.0), d.get("tone") or ()) if d.get("pace") or d.get("tone") else v
 
 
 def _needs(text, voice, speed, cache, pronounce, timings):
@@ -394,19 +412,38 @@ def word_times(scenes, voice, speed, cache, pronounce=None):
     return out
 
 
-def _synthesize_todo(todo, voice, speed, key, progress, say=lambda t: t, need=lambda c: True):
+def _synthesize_todo(todo, voice, speed, key, progress, say=lambda t: t, need=lambda c: True, context=None):
     base, semitones, pace = split_voice(voice)                           # a character's voice may be lifted and quicker than the narrator's
-    pipe = kokoro_pipeline(base[0])
+    tone = voice_tone(voice)
+    eleven, google, groq = base.startswith("el:"), base.startswith("gg:"), base.startswith("gq:")
+    if eleven or google or groq:
+        from html2mp4 import config, elevenlabs, googlevoice, groqvoice
+        model = config.elevenlabs_model() if eleven else config.google_model() if google else groqvoice.MODEL
+    else: pipe = kokoro_pipeline(base[0])
     for i, text in enumerate(todo):
         progress(i / len(todo))
         if not need(text): continue                                    # made meanwhile by another caller
-        pieces, words, offset = [], [], 0.0
-        for r in pipe(say(text), voice=base, speed=speed * pace):
-            pieces.append(r.audio.numpy() if hasattr(r.audio, "numpy") else r.audio)
-            for t in (getattr(r, "tokens", None) or []):
-                if t.start_ts is not None and _norm_word(t.text): words.append((_norm_word(t.text), offset + t.start_ts))
-            offset += len(pieces[-1]) / TTS_SR
-        a = np.concatenate(pieces)
+        if eleven:                                                     # 0.9 is the Studio's calm Kokoro speed: ElevenLabs' natural pace is 1.0
+            prev, nxt = (context or {}).get(text, ("", ""))
+            a, w = elevenlabs.synthesize(say(text), base[3:], model, pace * speed / 0.9, tone, prev, nxt)
+            words = [(_norm_word(x), t) for x, t in w if _norm_word(x)]
+            if not len(a): raise elevenlabs.ElevenLabsError("ElevenLabs returned no sound for a sentence.")
+        elif google:
+            a, w = googlevoice.synthesize(say(text), base[3:], model, pace * speed / 0.9, tone)
+            words = [(_norm_word(x), t) for x, t in w if _norm_word(x)]
+            if not len(a): raise googlevoice.GoogleVoiceError("Google returned no sound for a sentence.")
+        elif groq:
+            a, w = groqvoice.synthesize(say(text), base[3:], pace * speed / 0.9, tone)
+            words = [(_norm_word(x), t) for x, t in w if _norm_word(x)]
+            if not len(a): raise groqvoice.GroqVoiceError("Groq returned no sound for a sentence.")
+        else:
+            pieces, words, offset = [], [], 0.0
+            for r in pipe(say(text), voice=base, speed=speed * pace):
+                pieces.append(r.audio.numpy() if hasattr(r.audio, "numpy") else r.audio)
+                for t in (getattr(r, "tokens", None) or []):
+                    if t.start_ts is not None and _norm_word(t.text): words.append((_norm_word(t.text), offset + t.start_ts))
+                offset += len(pieces[-1]) / TTS_SR
+            a = np.concatenate(pieces)
         if semitones:
             n0 = len(a); a = pitch_shift(a, semitones, TTS_SR); k = len(a) / max(1, n0)
             words = [(w, t * k) for w, t in words]                      # the shifted clip keeps its length, to within a few milliseconds
@@ -460,11 +497,23 @@ def _acts_before(sc, ci, present, si):
     return [a for a in row if present is None or a[0] in (present.get(si) or ())]
 
 
+def delivery_of(sc, ci): return (sc.get("delivery") or {}).get(ci) or {}
+
+
+def gap_after(sc, ci):
+    """The silence after sentence `ci` of a scene. It follows the writing, like a person reading aloud: longer after a question, a
+    trailing thought or an exclamation. A [pause] in the script sets its own length. (The page's player uses the same rule.)"""
+    d = delivery_of(sc, ci)
+    if "pause" in d: return d["pause"]
+    t = re.sub(r"[\"”’')\s]+$", "", sc["chunks"][ci])
+    return 0.85 if t.endswith("?") else 0.75 if t.endswith(("...", "…", ":", "—", "–")) else 0.55 if t.endswith("!") else CHUNK_GAP
+
+
 def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None):
     """`hold`: extra seconds each finished slide stays up (a slide's own `hold` wins), so the last graphic can be taken in.
     A character's action is a beat of its own between two sentences. `present` ({scene index: {names on that slide}}) lets actions of a
     character that isn't on its slide be skipped; `acts_out`, when given, receives (start, end, name, action, kind) for each action played."""
-    t, events, clips = PRE_ROLL, [], []
+    t, events, clips, gap = PRE_ROLL, [], [], CHUNK_GAP
     for si, sc in enumerate(scenes):
         if si: t += SCENE_GAP
         visual_end, opened = 0, False
@@ -474,16 +523,20 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None):
                 if acts_out is not None: acts_out.append((t, t + secs, name, act, kind))
                 t += secs + ACT_GAP
             a = audio[si][ci]
+            before = delivery_of(sc, ci).get("before", 0.0)
+            if before and ci == 0 and not opened: events.append((max(0.0, t - VISUAL_LEAD), si, -1)); opened = True   # the slide is up while it waits
+            t += before
             ev = max(0.0, t - VISUAL_LEAD)
             events.append((ev, si, ci))
             clips.append((t, a, text, (sc.get("who") or {}).get(ci, "")))     # who says it ("" = the narrator)
             visual_end = max(visual_end, ev + spans[si].get(str(ci), 0) + SETTLE_HOLD)
-            t += len(a) / TTS_SR + CHUNK_GAP
+            gap = gap_after(sc, ci)
+            t += len(a) / TTS_SR + gap
         for name, act, kind, secs in _acts_before(sc, len(sc["chunks"]), present, si):
             if acts_out is not None: acts_out.append((t, t + secs, name, act, kind))
             t += secs + ACT_GAP
         t = max(t, visual_end) + float(sc.get("hold", hold))
-    return events, clips, t - CHUNK_GAP + END_HOLD + FADE_OUT
+    return events, clips, t - gap + END_HOLD + FADE_OUT
 
 
 # ---------------------------------------------------------------- video
@@ -620,28 +673,42 @@ def master_audio(clips, total, music, music_level, work):
 
     log(f"mixing music bed '{music.name}' ({music_level} dB under the voice, auto-ducked)")
     n = len(voice)
-    # cut the music's low end (standard under narration): leaves room for the voice and keeps the music
-    # audible on laptop and phone speakers, which can't reproduce bass anyway
+    # cut the music's rumble (standard under narration): leaves room for the voice and keeps the music audible on laptop and phone
+    # speakers; the kick and bass keep their punch above 90 Hz
     raw = run([FFMPEG, "-hide_banner", "-loglevel", "error", "-stream_loop", "-1", "-i", music,
-               "-t", f"{n / SR:.3f}", "-af", "highpass=f=140:poles=2", "-ac", 2, "-ar", SR, "-f", "f32le", "-"],
+               "-t", f"{n / SR:.3f}", "-af", "highpass=f=90:poles=2", "-ac", 2, "-ar", SR, "-f", "f32le", "-"],
               capture_output=True).stdout
     bed = np.frombuffer(raw, dtype=np.float32).reshape(-1, 2)[:n]
     bed = np.pad(bed, ((0, n - len(bed)), (0, 0)))
     import pyloudnorm
     bed = bed * 10 ** ((-16 - pyloudnorm.Meter(SR).integrated_loudness(bed)) / 20)
 
-    # ducking: music sits `music_level` dB under the voice while speaking, rises 6 dB in pauses
+    # ducking: the music sits `music_level` dB under the voice while it speaks (from a quarter second before each sentence), rises
+    # 4 dB in the short breaths between sentences and 8 dB in longer pauses and slide changes, so the energy comes back between ideas
     hop = SR // 100
     speaking = np.zeros(n // hop + 1)
     for t, a, *_ in clips:
-        speaking[int((t - 0.25) * 100): int((t + len(a) / TTS_SR + 0.35) * 100)] = 1
-    target = np.where(speaking > 0, -music_level, -music_level + 6.0)
+        speaking[max(0, int((t - 0.25) * 100)): int((t + len(a) / TTS_SR + 0.3) * 100)] = 1
+    quiet = np.zeros_like(speaking)                                   # how long each silent stretch lasts
+    i = 0
+    while i < len(speaking):
+        if speaking[i]: i += 1; continue
+        j = i
+        while j < len(speaking) and not speaking[j]: j += 1
+        quiet[i:j] = (j - i) / 100; i = j
+    target = np.where(speaking > 0, -music_level, np.where(quiet >= 1.0, -music_level + 8.0, -music_level + 4.0))
     g, cur = np.empty_like(target), target[0]
-    for i, x in enumerate(target):                                    # smooth: 0.3 s down, 0.9 s up
-        cur += (x - cur) * (1 - np.exp(-1 / (100 * (0.3 if x < cur else 0.9))))
+    for i, x in enumerate(target):                                    # smooth: 0.25 s down, 0.7 s up
+        cur += (x - cur) * (1 - np.exp(-1 / (100 * (0.25 if x < cur else 0.7))))
         g[i] = cur
     gain = 10 ** (np.interp(np.arange(n) / hop, np.arange(len(g)), g) / 20)
-    gain *= np.clip(np.arange(n) / (2.0 * SR), 0, 1)                  # 2 s music fade-in
+    gain *= np.clip(np.arange(n) / (1.2 * SR), 0, 1)                  # a short music fade-in
+    # while the voice speaks, pull the music's 1-4 kHz back a further ~6 dB: that is where the consonants that make speech clear live,
+    # so busy music (hats, claps, chord stabs) can be lively without covering a word. A zero-phase band subtracted = a clean dip.
+    from scipy.signal import butter, sosfiltfilt
+    presence = sosfiltfilt(butter(2, [1000, 4000], "bandpass", fs=SR, output="sos"), bed, axis=0).astype(np.float32)
+    sp = np.interp(np.arange(n) / hop, np.arange(len(speaking)), np.convolve(speaking, np.ones(20) / 20, "same"))
+    bed = bed - (0.5 * sp)[:, None] * presence
     out = voice[:, None] + bed * gain[:, None]
     sf.write(work / "mix_raw.wav", out, SR, subtype="FLOAT")
     loudnorm(work / "mix_raw.wav", final, pre="alimiter=limit=0.8:level=false", post=fade)
@@ -710,13 +777,30 @@ def join_voice(base, pitch=0.0, pace=1.0):
 
 
 def split_voice(spec):
-    """(base voice, semitones, pace) of a voice spec."""
+    """(base voice, semitones, pace) of a voice spec. The base is a Kokoro voice ('af_heart') or an ElevenLabs one ('el:<voice id>')."""
     base, *rest = str(spec).split("|")
-    return base, float(rest[0]) if rest else 0.0, float(rest[1]) if len(rest) > 1 else 1.0
+    return base, float(rest[0]) if rest and rest[0] else 0.0, float(rest[1]) if len(rest) > 1 and rest[1] else 1.0
+
+
+def voice_tone(spec):
+    """The tone a sentence is said in ('excited', ...), carried as a fourth part of the voice spec: 'base|semitones|pace|excited+warm'."""
+    parts = str(spec).split("|")
+    return [t for t in parts[3].split("+") if t] if len(parts) > 3 else []
+
+
+def with_delivery(spec, pace=1.0, tone=()):
+    """A voice spec for one sentence said at `pace` times the voice's own pace, in `tone`. Kokoro can't act on a tone, so its clips
+    ignore it (and are shared with the same sentence said plainly)."""
+    base, st, p = split_voice(spec)
+    p = round(p * float(pace or 1.0), 4)
+    tone = [t for t in (tone or ()) if t] if cloudvoice.online(base) else []
+    if tone: return f"{base}|{st:g}|{p:g}|{'+'.join(tone)}"
+    return join_voice(base, st, p)
 
 
 def voice_spec(text):
     """What a person calls a voice ('Puppy', 'Puck', 'am_puck', 'bella') -> its voice spec, or None if there is no such voice."""
+    if (text or "").strip().startswith(cloudvoice.PREFIXES): return text.strip()   # an online voice: ElevenLabs by id, Google and Groq by name
     t = re.sub(r"\s+", " ", (text or "").strip().lower())
     if not t: return None
     for pid, (name, _d, base, st, pace) in CHARACTER_VOICES.items():
@@ -742,7 +826,7 @@ STEPS = [("voice", "Recording the voiceover", 0.14), ("layout", "Timing the anim
          ("frames", "Animating the slides", 0.72), ("audio", "Mixing the sound", 0.08), ("finish", "Finishing up", 0.03)]
 
 
-def convert(html, out=None, voice="af_heart", speed=0.90, music="gentle-pulse", music_volume="balanced",
+def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAULT, music_volume="balanced",
             scenes_limit=None, workers=None, progress=None, quality="1440p", preview_seconds=None, cancel=None,
             nice=0, pausable=False, hold=0.0):
     """Convert one module. `progress(fraction, label)` is called as work advances. Returns a summary dict.
@@ -790,11 +874,17 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music="gentle-pulse", 
     tts_cache = CACHE / "tts"
     times = None
 
-    acts_tl = []
+    acts_tl, fell_back = [], []
 
     def timeline_for(subset):
-        nonlocal times
-        audio = synthesize(subset, voice, speed, tts_cache, voice_progress, pron, timings=cued)
+        nonlocal times, voice
+        try: audio = synthesize(subset, voice, speed, tts_cache, voice_progress, pron, timings=cued)
+        except Exception as e:                                          # an online voice out of credits, bad key, offline: carry on with Kokoro
+            from html2mp4 import config
+            if not isinstance(e, cloudvoice.VoiceServiceError) or not cloudvoice.online(voice): raise
+            log(f"{e} Using the voice on this computer ({config.KOKORO_DEFAULT}) instead.")
+            voice = config.KOKORO_DEFAULT; fell_back.append(str(e))
+            audio = synthesize(subset, voice, speed, tts_cache, voice_progress, pron, timings=cued)
         times = word_times(subset, voice, speed, tts_cache, pron) if cued else None
         spans, actors = measure_page(html, [s["id"] for s in subset], times)
         acts_tl.clear()
@@ -825,7 +915,8 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music="gentle-pulse", 
          "-metadata", f"title={title}", "-movflags", "+faststart", out])
     report(1.0, "Done")
     log(f"done in {time.time() - t0:.0f}s → {out}  ({total:.1f}s, captions: {srt.name}, {vtt.name})")
-    return {"mp4": out, "srt": srt, "vtt": vtt, "title": title, "duration": total, "seconds": time.time() - t0}
+    return {"mp4": out, "srt": srt, "vtt": vtt, "title": title, "duration": total, "seconds": time.time() - t0,
+            "voice_note": f"{fell_back[0]} The voice on this computer was used instead." if fell_back else ""}
 
 
 # ---------------------------------------------------------------- main
@@ -836,7 +927,7 @@ def main():
     ap.add_argument("-o", "--out", type=pathlib.Path, help="output .mp4 (default: next to the HTML)")
     ap.add_argument("--voice", default="af_heart", help=f"Kokoro voice ({', '.join(VOICES)}, ...)")
     ap.add_argument("--speed", type=float, default=0.90, help="narration speed (default 0.90)")
-    ap.add_argument("--music", default="gentle-pulse", help=f"background music: {', '.join(music_beds.STYLES)} (built-in, default gentle-pulse), path to any audio file, or none")
+    ap.add_argument("--music", default=music_beds.DEFAULT, help=f"background music: {', '.join(music_beds.STYLES)} (built-in, default {music_beds.DEFAULT}), path to any audio file, or none")
     ap.add_argument("--music-volume", default="balanced",
                     help=f"music loudness under the voice: {', '.join(MUSIC_VOLUMES)} (default balanced), or dB below the voice")
     ap.add_argument("--quality", default="1440p", choices=list(QUALITIES), help="output resolution (default 1440p, sharpest)")

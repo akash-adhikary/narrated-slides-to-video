@@ -258,5 +258,142 @@ document.querySelectorAll("#hdSeg button").forEach(b => b.addEventListener("clic
   try{ await api("/api/settings/hold", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({value: b.dataset.v})}); toast("Saved. It applies from now on, no redesign needed."); }
   catch(err){ toast(err.message); }
 }));
+/* ---------- voice: default narrator, ElevenLabs key and model ---------- */
+const voiceUI = {audio: null};
+function showVoice(v){
+  const k = v.elevenlabs_key, el = $("#elKeyStatus");
+  el.className = "key-status" + (k.set ? " ok" : "");
+  el.innerHTML = !k.set ? "No ElevenLabs key yet. Paste one below for the most natural voices. Until then the voice on this computer is used."
+    : k.source === "settings" ? `Saved key <code>${esc(k.masked)}</code>`
+    : `Using <code>ELEVENLABS_API_KEY</code> from this computer's environment (<code>${esc(k.masked)}</code>).`;
+  $("#elKeyRemove").hidden = !(k.set && k.source === "settings");
+  $("#elKeyTest").hidden = !k.set;
+  const sel = $("#nvSelect"); sel.innerHTML = "";
+  const groups = {};
+  v.voices.forEach(x => { (groups[x.engine] = groups[x.engine] || []).push(x); });
+  Object.entries(groups).forEach(([engine, list]) => {
+    const g = document.createElement("optgroup"); g.label = engine;
+    list.forEach(x => { const o = document.createElement("option"); o.value = x.id; o.textContent = `${x.name}${x.desc ? " · " + x.desc : ""}`; g.append(o); });
+    sel.append(g);
+  });
+  sel.value = v.narrator;
+  const el11 = v.narrator.startsWith("el:");
+  $("#nvNote").textContent = v.fallback ? "ElevenLabs isn't available right now (see the key below), so the voice on this computer is being used."
+    : el11 ? "An ElevenLabs voice: lifelike, with natural inflection. Each sentence is voiced once, then kept."
+    : k.set ? "A voice on this computer (Kokoro): free and offline. Choose an ElevenLabs voice above for a more natural delivery."
+    : "A voice on this computer (Kokoro): free and offline. Add an ElevenLabs key below for more natural, expressive voices.";
+  const seg = $("#elModel"); seg.innerHTML = "";
+  v.models.forEach(m => { const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = m.id;
+    b.textContent = m.name; b.setAttribute("aria-checked", m.id === v.model); b.title = m.desc; seg.append(b);
+    b.addEventListener("click", () => saveVoice({model: m.id}, "Saved. New sentences use this model.")); });
+  $("#elModelNote").textContent = (v.models.find(m => m.id === v.model) || {}).desc || "";
+  $("#elModelRow").hidden = $("#elModelNote").hidden = !k.set;
+  const g = v.google_key, gs = $("#ggKeyStatus");
+  gs.className = "key-status" + (g.set ? " ok" : "");
+  gs.innerHTML = !g.set ? "No Google key yet. Paste one below to use Google's Gemini voices."
+    : g.source === "settings" ? `Saved key <code>${esc(g.masked)}</code>`
+    : `Using <code>GEMINI_API_KEY</code> from this computer's environment (<code>${esc(g.masked)}</code>).`;
+  $("#ggKeyRemove").hidden = !(g.set && g.source === "settings");
+  $("#ggKeyTest").hidden = !g.set;
+  const gseg = $("#ggModel"); gseg.innerHTML = "";
+  v.google_models.forEach(m => { const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = m.id;
+    b.textContent = m.name; b.setAttribute("aria-checked", m.id === v.google_model); b.title = m.desc; gseg.append(b);
+    b.addEventListener("click", () => saveVoice({google_model: m.id}, "Saved. New sentences use this model.")); });
+  $("#ggModelNote").textContent = (v.google_models.find(m => m.id === v.google_model) || {}).desc || "";
+  $("#ggModelRow").hidden = $("#ggModelNote").hidden = !g.set;
+  if (v.narrator.startsWith("gg:") && !v.fallback) $("#nvNote").textContent = "A Google (Gemini) voice: natural and directable. Each sentence is voiced once, then kept.";
+  const q = v.groq_key, qs = $("#gqKeyStatus");
+  qs.className = "key-status" + (q.set ? " ok" : "");
+  qs.innerHTML = !q.set ? "No Groq key yet. Paste one below to use Groq's Orpheus voices."
+    : q.source === "settings" ? `Saved key <code>${esc(q.masked)}</code>`
+    : `Using <code>GROQ_API_KEY</code> from this computer's environment (<code>${esc(q.masked)}</code>).`;
+  $("#gqKeyRemove").hidden = !(q.set && q.source === "settings");
+  $("#gqKeyTest").hidden = !q.set;
+  if (v.narrator.startsWith("gq:") && !v.fallback) $("#nvNote").textContent = "A Groq (Orpheus) voice: expressive, acts on tone markers. Each sentence is voiced once, then kept.";
+  $("#voiceOrder").hidden = [k.set, g.set, q.set].filter(Boolean).length < 2;
+}
+async function saveVoice(body, msg){
+  try{ showVoice(await api("/api/settings/voice", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})); toast(msg); }
+  catch(err){ toast(err.message); }
+}
+$("#nvSelect").addEventListener("change", e => saveVoice({voice: e.target.value}, "Default narrator saved"));
+$("#nvListen").addEventListener("click", () => {
+  if (voiceUI.audio && !voiceUI.audio.paused) { voiceUI.audio.pause(); $("#nvListen").textContent = "Listen"; return; }
+  const a = voiceUI.audio = new Audio(`/api/voice-sample/${encodeURIComponent($("#nvSelect").value)}?speed=0.9`);
+  $("#nvListen").textContent = "Loading…";
+  a.addEventListener("playing", () => { $("#nvListen").textContent = "Stop"; });
+  a.addEventListener("ended", () => { $("#nvListen").textContent = "Listen"; });
+  a.addEventListener("error", async () => { $("#nvListen").textContent = "Listen";
+    try{ const r = await fetch(a.src); const j = await r.json(); toast(j.detail || "Couldn't play that voice"); }catch(e){ toast("Couldn't play that voice"); } });
+  a.play().catch(() => {});
+});
+$("#elKeyForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const key = $("#elKeyInput").value.trim();
+  if(!key){ toast("Paste a key first"); return; }
+  $("#elKeySave").disabled = true; $("#elKeySave").textContent = "Verifying…";
+  try{
+    const r = await api("/api/settings/elevenlabs-key", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key})});
+    showVoice(r); $("#elKeyInput").value = "";
+    const a = r.account || {};
+    toast(a.limit ? `Key saved. ${Math.max(0, a.limit - a.used).toLocaleString()} of ${a.limit.toLocaleString()} characters left this month.` : "Key saved and verified");
+  }catch(err){ toast(err.message); }
+  finally{ $("#elKeySave").disabled = false; $("#elKeySave").textContent = "Save and verify"; }
+});
+$("#elKeyTest").addEventListener("click", async () => {
+  $("#elKeyTest").textContent = "Testing…";
+  try{ const r = await api("/api/settings/elevenlabs-key/test", {method: "POST"}); const a = r.account || {};
+       toast(a.limit ? `Connected. ${Math.max(0, a.limit - a.used).toLocaleString()} of ${a.limit.toLocaleString()} characters left this month.` : "Connected to ElevenLabs"); }
+  catch(err){ toast(err.message); }
+  finally{ $("#elKeyTest").textContent = "Test connection"; }
+});
+$("#ggKeyForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const key = $("#ggKeyInput").value.trim();
+  if(!key){ toast("Paste a key first"); return; }
+  $("#ggKeySave").disabled = true; $("#ggKeySave").textContent = "Verifying…";
+  try{
+    const r = await api("/api/settings/google-key", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key})});
+    showVoice(r); $("#ggKeyInput").value = ""; toast("Key saved and verified. Google's voices are in the list above.");
+  }catch(err){ toast(err.message); }
+  finally{ $("#ggKeySave").disabled = false; $("#ggKeySave").textContent = "Save and verify"; }
+});
+$("#ggKeyTest").addEventListener("click", async () => {
+  $("#ggKeyTest").textContent = "Testing…";
+  try{ await api("/api/settings/google-key/test", {method: "POST"}); toast("Connected to Google"); }
+  catch(err){ toast(err.message); }
+  finally{ $("#ggKeyTest").textContent = "Test connection"; }
+});
+$("#ggKeyRemove").addEventListener("click", async () => {
+  if(!confirm("Remove the saved Google key from this computer?")) return;
+  showVoice(await api("/api/settings/google-key", {method: "DELETE"})); toast("Saved key removed");
+});
+$("#gqKeyForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const key = $("#gqKeyInput").value.trim();
+  if(!key){ toast("Paste a key first"); return; }
+  $("#gqKeySave").disabled = true; $("#gqKeySave").textContent = "Verifying…";
+  try{
+    const r = await api("/api/settings/groq-key", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key})});
+    showVoice(r); $("#gqKeyInput").value = "";
+    toast(r.account && r.account.voice_model === false ? "Key saved. This key doesn't list the Orpheus voice yet; accept its terms in Groq's playground." : "Key saved and verified. Groq's voices are in the list above.");
+  }catch(err){ toast(err.message); }
+  finally{ $("#gqKeySave").disabled = false; $("#gqKeySave").textContent = "Save and verify"; }
+});
+$("#gqKeyTest").addEventListener("click", async () => {
+  $("#gqKeyTest").textContent = "Testing…";
+  try{ await api("/api/settings/groq-key/test", {method: "POST"}); toast("Connected to Groq"); }
+  catch(err){ toast(err.message); }
+  finally{ $("#gqKeyTest").textContent = "Test connection"; }
+});
+$("#gqKeyRemove").addEventListener("click", async () => {
+  if(!confirm("Remove the saved Groq key from this computer?")) return;
+  showVoice(await api("/api/settings/groq-key", {method: "DELETE"})); toast("Saved key removed");
+});
+$("#elKeyRemove").addEventListener("click", async () => {
+  if(!confirm("Remove the saved ElevenLabs key from this computer? The voice on this computer will be used instead.")) return;
+  showVoice(await api("/api/settings/elevenlabs-key", {method: "DELETE"})); toast("Saved key removed");
+});
+
 const loadWithGloss = pageHooks.settings;
-pageHooks.settings = async () => { await loadWithGloss(); const s = await api("/api/settings"); showQuality(s.design_quality); showMotion(s.motion || "lively"); showHold(s.hold || "standard"); };
+pageHooks.settings = async () => { await loadWithGloss(); const s = await api("/api/settings"); showQuality(s.design_quality); showMotion(s.motion || "lively"); showHold(s.hold || "standard"); showVoice(s.voice); };

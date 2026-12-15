@@ -1,0 +1,130 @@
+"""Google's Gemini voices: natural, directable narration through the Gemini API (a key from Google AI Studio).
+
+A voice spec 'gg:<voice name>' (for example 'gg:Zephyr') is spoken by Gemini. Gemini is told how to read each sentence in plain words
+(a warm, upbeat presenter; plus the sentence's own tone, such as excited), which is what makes its delivery human. It returns no word
+timings, so they are estimated from the sentence's letters (only cue-timed reveals use them). The key lives in Settings
+(config.google_key) or GEMINI_API_KEY / GOOGLE_API_KEY.
+"""
+import base64, os, re, time, urllib.error
+
+import numpy as np
+
+from html2mp4.cloudvoice import VoiceServiceError, fetch
+
+API = "https://generativelanguage.googleapis.com/v1beta"
+SR = 24000
+
+MODELS = {   # id -> (name, description), best first: the first one a key can use is its default
+    "gemini-3.8-flash-tts":         ("Flash 3.8", "Newest and quick; acts on tone tags such as [excited]"),
+    "gemini-3.8-flash-lite-tts":    ("Lite 3.8", "Quickest and cheapest, a little plainer"),
+    "gemini-3.1-flash-tts-preview": ("Flash 3.1", "Earlier preview of the 3.x voices"),
+    "gemini-2.5-flash-preview-tts": ("Flash 2.5", "Follows a written reading style; slower than 3.8"),
+    "gemini-2.5-pro-preview-tts":   ("Pro 2.5", "Rich delivery, follows a written reading style (slower)"),
+}
+DEFAULT_MODEL = "gemini-3.8-flash-tts"
+
+VOICES = {   # Gemini's prebuilt voices, with Google's own one-word character
+    "Zephyr": "Bright", "Puck": "Upbeat", "Laomedeia": "Upbeat", "Sadachbia": "Lively", "Fenrir": "Excitable", "Aoede": "Breezy",
+    "Autonoe": "Bright", "Leda": "Youthful", "Achird": "Friendly", "Sulafat": "Warm", "Callirrhoe": "Easy-going", "Umbriel": "Easy-going",
+    "Kore": "Firm", "Charon": "Informative", "Iapetus": "Clear", "Erinome": "Clear", "Algieba": "Smooth", "Despina": "Smooth",
+    "Vindemiatrix": "Gentle", "Achernar": "Soft", "Schedar": "Even", "Gacrux": "Mature", "Pulcherrima": "Forward",
+    "Zubenelgenubi": "Casual", "Sadaltager": "Knowledgeable", "Rasalgethi": "Informative", "Orus": "Firm", "Alnilam": "Firm",
+    "Enceladus": "Breathy", "Algenib": "Gravelly",
+}
+FEMALE = {"Zephyr", "Laomedeia", "Aoede", "Autonoe", "Leda", "Sulafat", "Callirrhoe", "Kore", "Erinome", "Despina", "Vindemiatrix",
+          "Achernar", "Gacrux", "Pulcherrima"}
+DEFAULT_VOICE = "Zephyr"
+STYLE = "Read this aloud as a warm, upbeat presenter in a friendly explainer video, naturally, like you're talking to one person"
+
+
+class GoogleVoiceError(VoiceServiceError):
+    """Gemini couldn't voice a sentence."""
+
+
+def key():
+    from html2mp4 import config
+    return config.google_key() or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or None
+
+
+def voices():
+    return [{"id": n, "name": n, "desc": f"{d} · {'female' if n in FEMALE else 'male'}"} for n, d in VOICES.items()]
+
+
+def _request(path, body=None, api_key=None, timeout=90):
+    k = api_key or key()
+    if not k: raise GoogleVoiceError("No Google (Gemini) API key is set. Add one in Settings → Voice.", fatal=True)
+    try:
+        return fetch(f"{API}{path}", body, {"x-goog-api-key": k}, timeout)
+    except urllib.error.HTTPError as e:
+        try: err = __import__("json").loads(e.read()).get("error", {})
+        except Exception: err = {}                                         # noqa: BLE001
+        msg, status = err.get("message", ""), err.get("status", "")
+        if e.code in (400, 401, 403) and ("API key" in msg or status in ("PERMISSION_DENIED", "UNAUTHENTICATED")):
+            raise GoogleVoiceError("Google didn't accept the API key. Check it in Settings → Voice (a key from aistudio.google.com).", fatal=True)
+        if e.code == 429:
+            wait = re.search(r"retry in ([\d.]+)s", msg)
+            daily = "per day" in msg.lower() or "PerDay" in msg
+            raise GoogleVoiceError("Google's free allowance for today is used up." if daily else "Google asked to slow down (too many requests a minute).",
+                                   fatal=daily) from _Wait(float(wait.group(1)) if wait else 20.0)
+        if e.code == 404: raise GoogleVoiceError(f"This Google key can't use that voice model ({msg[:120]}).", fatal=True)
+        raise GoogleVoiceError(f"Google returned an error ({e.code}{': ' + msg[:160] if msg else ''}).", fatal=e.code in (401, 403))
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise GoogleVoiceError(f"Couldn't reach Google ({getattr(e, 'reason', e)}). Check the internet connection.")
+
+
+class _Wait(Exception):
+    def __init__(self, seconds): super().__init__(seconds); self.seconds = seconds
+
+
+def account(api_key=None):
+    """{'ok': True, 'models': [the voice models this key can use]} for a working key."""
+    got = _request("/models?pageSize=200", api_key=api_key, timeout=20).get("models", [])
+    tts = [m["name"].split("/")[-1] for m in got if "tts" in m.get("name", "")]
+    return {"ok": True, "models": tts}
+
+
+def prompt(text, tone=(), pace=1.0, model=DEFAULT_MODEL):
+    """What Gemini is sent. The 2.5 models follow a written reading style ("Read this aloud as ...: text"); the newer ones read such a
+    style out loud, but act on tags in square brackets, as ElevenLabs' v3 does."""
+    if not model.startswith("gemini-2.5"):
+        tags = list(tone or ()) + (["slowly"] if pace < 0.95 else ["quickly"] if pace > 1.05 else [])
+        return (" ".join(f"[{t}]" for t in tags) + " " + text).strip()
+    how = STYLE
+    if tone: how += f", sounding {' and '.join(tone)}"
+    if pace < 0.95: how += ", a little slower than usual"
+    elif pace > 1.05: how += ", a little quicker than usual"
+    return f"{how}:\n{text}"
+
+
+def synthesize(text, voice, model=None, pace=1.0, tone=()):
+    """(audio as float32 at 24 kHz, [(word, estimated seconds), ...]) for one sentence."""
+    model = model or DEFAULT_MODEL
+    body = {"contents": [{"parts": [{"text": prompt(text, tone, pace, model)}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"],
+                                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
+    for attempt in range(5):
+        try:
+            r = _request(f"/models/{model}:generateContent", body)
+            break
+        except GoogleVoiceError as e:
+            if e.fatal or attempt == 4: raise
+            wait = e.__cause__.seconds if isinstance(e.__cause__, _Wait) else 2.0 * (attempt + 1)
+            time.sleep(min(65.0, wait + 1))
+    try: data = next(p["inlineData"]["data"] for p in r["candidates"][0]["content"]["parts"] if "inlineData" in p)
+    except (KeyError, IndexError, StopIteration):
+        raise GoogleVoiceError("Google returned no sound for a sentence (it may have been blocked as unsafe).")
+    audio = np.frombuffer(base64.b64decode(data), "<i2").astype(np.float32) / 32768.0
+    return audio, estimate_words(text, audio)
+
+
+def estimate_words(text, audio, sr=SR):
+    """Word start times spread over the spoken part of the clip by letter count, with a little extra after punctuation."""
+    words = text.split()
+    loud = np.where(np.abs(audio) > 0.01)[0]
+    if not words or not len(loud): return []
+    start, end = loud[0] / sr, loud[-1] / sr
+    weights = [len(re.sub(r"\W", "", w)) + 1 + (3 if re.search(r"[,.;:!?]$", w) else 0) for w in words]
+    total, acc, out = sum(weights), 0, []
+    for w, k in zip(words, weights):
+        out.append((w, start + (end - start) * acc / total)); acc += k
+    return out

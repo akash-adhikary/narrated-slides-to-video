@@ -182,7 +182,8 @@ Note: three cards, left to right</pre>
   <!-- 2. voice -->
   <section class="card locked" id="cardVoice" aria-labelledby="h2x">
     <div class="card-h"><span class="num">2</span><h2 id="h2x">Narrator</h2><p>Press play to hear each voice</p></div>
-    <div class="grid" id="voices" role="radiogroup" aria-label="Narrator voice"></div>
+    <div class="gtabs" id="voiceTabs" role="tablist" aria-label="Voice service"></div>
+    <div class="grid scroll" id="voices" role="radiogroup" aria-label="Narrator voice"></div>
     <div class="row">
       <div class="row-label">Pace<small>How quickly the narrator speaks</small></div>
       <div class="seg" id="pace" role="radiogroup" aria-label="Pace">
@@ -196,7 +197,8 @@ Note: three cards, left to right</pre>
   <!-- 3. music -->
   <section class="card locked" id="cardMusic" aria-labelledby="h3x">
     <div class="card-h"><span class="num">3</span><h2 id="h3x">Background music</h2><p>Plays softly and dips whenever the narrator speaks</p></div>
-    <div class="grid" id="music" role="radiogroup" aria-label="Background music"></div>
+    <div class="gtabs" id="musicTabs" role="tablist" aria-label="Music style"></div>
+    <div class="grid scroll" id="music" role="radiogroup" aria-label="Background music"></div>
     <div class="row" id="volRow">
       <div class="row-label">Music volume<small>How noticeable the music is under the voice</small></div>
       <div class="seg" id="vol" role="radiogroup" aria-label="Music volume">
@@ -289,6 +291,64 @@ Note: three cards, left to right</pre>
       When you design slides from a script, the script text is sent to Anthropic. Making videos stays entirely on this computer.</p>
   </section>
 
+  <section class="card" id="cardNarrator" aria-labelledby="hVoice">
+    <div class="card-h"><h2 id="hVoice">Voice</h2><p>Who narrates your videos and the Studio voice in the player</p></div>
+    <div class="row">
+      <div class="row-label">Default narrator<small>Used for new videos and the player's Studio voice</small></div>
+      <div class="voice-pick"><select id="nvSelect" aria-label="Default narrator voice"></select>
+        <button class="btn-ghost" type="button" id="nvListen">Listen</button></div>
+    </div>
+    <p class="fine" id="nvNote"></p>
+    <div class="row" id="elModelRow">
+      <div class="row-label">ElevenLabs model<small>How the ElevenLabs voice performs</small></div>
+      <div class="seg" id="elModel" role="radiogroup" aria-label="ElevenLabs model"></div>
+    </div>
+    <p class="fine" id="elModelNote"></p>
+    <div class="row" id="ggModelRow">
+      <div class="row-label">Google model<small>How the Google voice performs</small></div>
+      <div class="seg" id="ggModel" role="radiogroup" aria-label="Google model"></div>
+    </div>
+    <p class="fine" id="ggModelNote"></p>
+    <h3 class="sub-h">ElevenLabs API key</h3>
+    <div class="key-status" id="elKeyStatus">Checking…</div>
+    <form class="key-form" id="elKeyForm" autocomplete="off">
+      <input type="password" id="elKeyInput" placeholder="Paste your ElevenLabs API key" spellcheck="false" aria-label="ElevenLabs API key">
+      <button class="btn sm" id="elKeySave" type="submit">Save and verify</button>
+    </form>
+    <div class="key-actions"><button class="link" id="elKeyTest" type="button">Test connection</button><button class="link" id="elKeyRemove" type="button">Remove saved key</button>
+      <a class="link" href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">Get a key</a></div>
+    <h3 class="sub-h">Google (Gemini) API key</h3>
+    <div class="key-status" id="ggKeyStatus">Checking…</div>
+    <form class="key-form" id="ggKeyForm" autocomplete="off">
+      <input type="password" id="ggKeyInput" placeholder="Paste your Gemini API key (AQ.… or AIza…)" spellcheck="false" aria-label="Google Gemini API key">
+      <button class="btn sm" id="ggKeySave" type="submit">Save and verify</button>
+    </form>
+    <div class="key-actions"><button class="link" id="ggKeyTest" type="button">Test connection</button><button class="link" id="ggKeyRemove" type="button">Remove saved key</button>
+      <a class="link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a key</a></div>
+    <p class="fine">Google's voices are told how to read each line (a warm, upbeat presenter, plus any tone you write such as <code>[excited]</code>),
+      which makes them sound natural. The free allowance is small (a few requests a minute and a limited number a day), so a long module may
+      wait between sentences or run out for the day; a key on a billed Google Cloud project has no such wait.</p>
+    <h3 class="sub-h">Groq API key</h3>
+    <div class="key-status" id="gqKeyStatus">Checking…</div>
+    <form class="key-form" id="gqKeyForm" autocomplete="off">
+      <input type="password" id="gqKeyInput" placeholder="Paste your Groq API key (gsk_…)" spellcheck="false" aria-label="Groq API key">
+      <button class="btn sm" id="gqKeySave" type="submit">Save and verify</button>
+    </form>
+    <div class="key-actions"><button class="link" id="gqKeyTest" type="button">Test connection</button><button class="link" id="gqKeyRemove" type="button">Remove saved key</button>
+      <a class="link" href="https://console.groq.com/keys" target="_blank" rel="noopener">Get a key</a></div>
+    <p class="fine">Groq speaks with Canopy Labs' Orpheus: six expressive English voices that act on tone markers such as <code>[excited]</code>.
+      The first time, accept the Orpheus terms once in Groq's playground. Long sentences are voiced in parts and joined.</p>
+    <p class="fine">The keys are stored on this computer only, like the Anthropic key. When a module is voiced with ElevenLabs or Google, its narration text is
+      sent to that service; each sentence is voiced once and kept, so replaying or re-rendering costs nothing. If ElevenLabs can't be reached
+      or credits run out, the voice on this computer (Kokoro) is used instead, so a video is never stuck.
+      ElevenLabs' free plan is for trying things out (non-commercial, with attribution); videos you publish need a paid plan's licence.</p>
+    <p class="fine" id="voiceOrder">With more than one key, the default narrator is ElevenLabs, then Google, then Groq, then the voice on this computer; choose any voice above to change it.</p>
+    <p class="fine"><b>Direct the delivery in your script</b>: <code>[pause]</code> or <code>[pause 2s]</code> for a moment of silence,
+      <code>[slow]</code> / <code>[fast]</code> for pace, and a tone such as <code>[excited]</code>, <code>[curious]</code>, <code>[warm]</code>
+      or <code>[whispers]</code>. They are never shown or read aloud. Pauses already follow the writing: a question, an exclamation or a
+      trailing “…” gets a longer beat.</p>
+  </section>
+
   <section class="card" aria-labelledby="hQual">
     <div class="card-h"><h2 id="hQual">Design quality</h2><p>How much care Claude takes when designing slides</p></div>
     <div class="seg" id="dqSeg" role="radiogroup" aria-label="Design quality">
@@ -336,10 +396,11 @@ Note: three cards, left to right</pre>
     <div class="md-drop" id="mdDrop">
       <input type="file" id="mdFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg,video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm" multiple hidden>
       <label for="mdFile" class="btn-2">Upload images or clips</label>
-      <input type="file" id="mdImportFile" accept=".zip,application/zip" hidden><label for="mdImportFile" class="link" title="A character file someone exported with “Export this character as a file”">Import a character</label><span>or drop them here: mascots, logos, icons, office photos (PNG, JPG, WebP, GIF, SVG) and short video clips (MP4, MOV, WebM; up to a minute).</span>
+      <input type="file" id="mdImportFile" accept=".zip,application/zip" hidden><label for="mdImportFile" class="link" title="A character file someone exported with “Export this character as a file”">Import a character</label><button type="button" class="link" id="mdMap" title="A real map with your places pinned, from OpenStreetMap">Add a map</button><span>or drop them here: mascots, logos, icons, office photos (PNG, JPG, WebP, GIF, SVG) and short video clips (MP4, MOV, WebM; up to a minute).</span>
     </div>
     <div class="md-grid" id="mdGrid"></div>
-    <p class="fine">Put an image on a slide with an <code>Image:</code> line in the script (or <b>Insert image</b> above the script), or just ask the assistant. Open an image to cut out its background, make a character talk, crop it, convert it or download it as PNG, JPG, WebP or GIF. A clip plays silently on its slide from when the slide appears; a clip of a character speaking can become a talking character. Edits make a new item; the original stays.</p>
+    <p class="fine">Real photos (founders, offices, rooms) are shown like shared snapshots, and a map like a screenshot, so the video feels made by people.
+      For a map, write a <code>Map:</code> line in the script (<code>Map: Mountain View, California · Bangalore, India</code>; an address pins the exact spot) or use <b>Add a map</b>. Put an image on a slide with an <code>Image:</code> line in the script (or <b>Insert image</b> above the script), or just ask the assistant. Open an image to cut out its background, make a character talk, crop it, convert it or download it as PNG, JPG, WebP or GIF. A clip plays silently on its slide from when the slide appears; a clip of a character speaking can become a talking character. Edits make a new item; the original stays.</p>
   </section>
 
   <section class="card" aria-labelledby="hBrand">

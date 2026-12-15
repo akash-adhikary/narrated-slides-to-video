@@ -10,7 +10,7 @@ from the script.
 """
 import base64, concurrent.futures, dataclasses, html, re, threading, time
 
-from html2mp4 import ai, compose, config, verify
+from html2mp4 import ai, compose, config, script, verify
 
 MAX_FIX_ROUNDS = 2
 MAX_PARALLEL = 4                 # simultaneous Claude calls when slides are designed or fixed side by side
@@ -85,7 +85,16 @@ only pictures you can use: `<img data-asset="ID" alt="what it shows" class="..."
 - Never draw your own version of a library image, and never use an ID that isn't listed.
 - Size images with CSS width or height only, so they keep their proportions; never stretch them. Keep them clear of text: put a
   character beside the content (a column of its own, or a corner), not behind it. A transparent cut-out can stand on the slide
-  background; an opaque photo sits in a card or panel with rounded corners.
+  background.
+- Real photos (kind "photo": founders, people, offices, rooms, events) must feel like real snapshots a colleague shared, not stock art
+  or a corporate card: show them big (a third of the slide or more), as a print with a white border (about 3 percent of its width, a
+  little deeper at the bottom), turned slightly (between -3 and 3 degrees, not all the same way), with a soft natural shadow. Two or
+  three photos may overlap a little, like prints laid on a desk. Label one with a short caption only if the script names who or where
+  it is (in the body font, small, on the print's bottom border or a strip of "tape"). Never put filters, gradients, glows, colour
+  overlays or text over a photo, never crop off a face or the top of a head, and never lay one in a rounded glossy card.
+- A map (kind "map") is a real street map with its places already pinned and labelled: show it large, framed like a screenshot (rounded
+  corners, thin light border, soft shadow; a slight tilt is fine), appearing with the sentence that names the places. Never cover its pins,
+  labels or the credit in its bottom-right corner, and never draw your own pins, routes or labels on it.
 - An image marked "talks" is a character whose mouth moves while the narrator speaks: use it as the presenter (beside the text,
   facing the content). It can take data-c like any element; don't add data-fx="pop" to it, a gentle entrance reads better.
 - A character from the media library can be on a slide: one marked "speaks as NAME". The script tells you when it speaks or acts here.
@@ -392,7 +401,14 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
     only = [i for i in (only or ids) if i in ids]
     slides = {k: dict(v) for k, v in (previous or {}).items() if k in ids}
     run = Run(progress, activity, thought)
-    from html2mp4 import media
+    from html2mp4 import maps, media
+    for sid, s in zip(slide_ids(module), module.slides):              # a `Map:` line becomes a real map in the media library, then an image
+        if sid not in only: continue
+        for line in getattr(s, "maps", []):
+            run.say(0.02, f"Making the map: {line}")
+            try: it = maps.ensure(line)
+            except maps.MapError as e: raise script.ScriptError(f"Slide “{s.title}”: {e}")
+            if it["name"] not in s.images: s.images.append(it["name"])
     brand_text = _brand_text(brand, glossary)
     library = media.catalog_text()
     if library: brand_text += "\nMedia library (the only images you may use, by ID):\n" + library + "\n"

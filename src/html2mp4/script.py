@@ -9,6 +9,7 @@
     Note: use three icons                  <- optional design hint for the slide designer
     Hold: 3                                <- optional: seconds the finished slide stays up after its last sentence
     Image: Spotter dog (talking)           <- optional: an image from the media library to show on this slide
+    Map: Mountain View, California · Bangalore, India   <- optional: a real map with these places pinned
     Say: Feedback is how teams get better. <- one narration step; elements can appear with it
     Say: Done well, it builds trust.
     Voice: Spotter = Puck                  <- optional: a second speaker (a mascot or character) and the voice it speaks with
@@ -43,9 +44,11 @@ class Slide:
     timing: str = ""                                        # the author's intended window, e.g. "0:30 to 1:30"
     hold: float | None = None                               # extra seconds the finished slide stays up (None: the Studio's pacing setting)
     images: list = dataclasses.field(default_factory=list)  # names of media-library images this slide should show ("Image:")
+    maps: list = dataclasses.field(default_factory=list)    # places to show on a real map ("Map: Mountain View, California · Bangalore, India"), one map per line
     speakers: list = dataclasses.field(default_factory=list)  # who says each sentence of `say` ("" = the narrator)
     acts: list = dataclasses.field(default_factory=list)      # what a character does between sentences: {"at": sentence index it comes before, "who": name, "do": text}
     shown: list = dataclasses.field(default_factory=list)     # indices of sentences a character says that are also printed on the slide (a speech bubble)
+    delivery: dict = dataclasses.field(default_factory=dict)  # how a sentence is delivered, by index: "pause=1.2;before=0.6;pace=0.85;tone=excited" (see delivery())
 
     def speaker(self, i): return self.speakers[i] if i < len(self.speakers) else ""
 
@@ -65,6 +68,7 @@ class Module:
     intro_speakers: list = dataclasses.field(default_factory=list)
     intro_acts: list = dataclasses.field(default_factory=list)
     intro_shown: list = dataclasses.field(default_factory=list)
+    intro_delivery: dict = dataclasses.field(default_factory=dict)
 
     @property
     def sentences(self): return len(self.intro) + sum(len(s.say) for s in self.slides)
@@ -75,7 +79,7 @@ class Module:
     def to_dict(self): return dataclasses.asdict(self)
 
 
-MARKER = re.compile(r"^(title|subtitle|say|show|note|hold|image)\s*:\s*(.*)$", re.I)
+MARKER = re.compile(r"^(title|subtitle|say|show|note|hold|image|map)\s*:\s*(.*)$", re.I)
 MAX_HOLD = 30.0
 
 
@@ -201,7 +205,7 @@ ABBREVIATIONS = ("e.g.", "i.e.", "vs.", "etc.", "mr.", "mrs.", "ms.", "dr.", "in
 def split_sentences(text):
     """Split a paragraph into sentences without breaking inside quotes or after abbreviations."""
     text = " ".join(text.split())
-    pieces = re.split(r"(?<=[.!?])(?<![0-9]\.)([\"”’')]?)\s+(?=[A-Z“\"‘(])", text)
+    pieces = re.split(r"(?<=[.!?])(?<![0-9]\.)([\"”’')]?)\s+(?=[A-Z“\"‘(\[])", text)
     # re.split with one group alternates text, captured closing mark, text, ...
     parts, i = [], 0
     while i < len(pieces):
@@ -267,6 +271,9 @@ def parse(text, title=None, subtitle=None):
             elif kind == "image":
                 if not value: raise ScriptError(f"Line {n}: 'Image:' needs the name of an image from the media library.")
                 slide.images += [p for p in SPLIT_SHOW.split(value) if p]; last = None
+            elif kind == "map":
+                if not value.strip(" ."): raise ScriptError(f"Line {n}: 'Map:' needs a place, like “Map: Mountain View, California”.")
+                slide.maps.append(value.strip()); last = None
             elif kind == "show":
                 slide.show += [p for p in SPLIT_SHOW.split(value) if p]; last = ("show", slide)
             else:
@@ -295,11 +302,83 @@ def parse(text, title=None, subtitle=None):
 
 
 def _even(m):
-    """Every sentence has a speaker entry ("" = the narrator), and a module with nobody else speaking has none at all."""
+    """Every sentence has a speaker entry ("" = the narrator), and a module with nobody else speaking has none at all.
+    Delivery markers ([pause], [slow], [excited] ...) are taken out of every sentence and kept beside it."""
+    for s in m.slides: s.say, s.delivery = _deliveries(s.say)
+    m.intro, m.intro_delivery = _deliveries(m.intro)
     for s in m.slides:
         s.speakers = (s.speakers + [""] * len(s.say))[:len(s.say)] if any(s.speakers) else []
         for a in s.acts: a["at"] = min(a["at"], len(s.say))
     m.intro_speakers = (m.intro_speakers + [""] * len(m.intro))[:len(m.intro)] if any(m.intro_speakers) else []
+
+
+# ---------------------------------------------------------------- delivery: pauses, pace and tone written into a sentence
+
+PAUSES = {"pause": 1.0, "beat": 0.6, "short pause": 0.6, "long pause": 1.8, "breath": 0.4}
+PACES = {"slow": 0.86, "slowly": 0.86, "slower": 0.78, "fast": 1.1, "quick": 1.1, "quickly": 1.1, "faster": 1.18}
+TONES = ("excited", "curious", "warm", "cheerful", "happy", "playful", "serious", "calm", "confident", "thoughtful", "surprised",
+         "whispers", "whispering", "laughs", "laughing", "chuckles", "sighs", "sarcastic", "mischievously", "enthusiastic", "energetic",
+         "friendly", "dramatic", "emphatic", "reassuring", "amazed", "impressed", "proud", "sincere", "gentle", "upbeat", "smiling")
+TAG = re.compile(r"\[\s*([^\[\]]{1,40}?)\s*\]")
+PAUSE_TAG = re.compile(r"^(pause|beat|short pause|long pause|breath)(?:\s+(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?)?)?$", re.I)
+MAX_PAUSE = 10.0
+
+
+def _marker(word):
+    """('pause', seconds) | ('pace', factor) | ('tone', word) for a known delivery marker, else None (the brackets are kept as text)."""
+    w = " ".join(word.lower().split())
+    m = PAUSE_TAG.match(w)
+    if m: return "pause", min(MAX_PAUSE, float(m.group(2)) if m.group(2) else PAUSES[m.group(1)])
+    if w in PACES: return "pace", PACES[w]
+    if w in TONES: return "tone", w
+    return None
+
+
+def delivery(text):
+    """(the sentence without its delivery markers, its delivery as a string or "").
+    [pause] / [pause 2s] / [beat] / [long pause] at the start of a sentence wait before it, anywhere else after it; [slow] / [fast] change
+    its pace; a tone such as [excited] or [whispers] tells the voice how to say it (voices that can act on it do). Other bracketed text
+    is left as it is."""
+    before = after = 0.0; pace = 1.0; tones = []; out = text
+
+    def take(m):
+        nonlocal before, after, pace
+        kind = _marker(m.group(1))
+        if kind is None: return m.group(0)
+        if kind[0] == "pause":
+            if not text[:m.start()].strip(): before += kind[1]
+            else: after += kind[1]
+        elif kind[0] == "pace": pace *= kind[1]
+        else: tones.append(kind[1])
+        return " "
+    out = TAG.sub(take, text)
+    out = re.sub(r"\s+([,.!?;:…])", r"\1", " ".join(out.split()))
+    parts = ([f"before={before:g}"] if before else []) + ([f"pause={after:g}"] if after else []) + \
+            ([f"pace={pace:g}"] if abs(pace - 1) > 1e-9 else []) + ([f"tone={','.join(dict.fromkeys(tones))}"] if tones else [])
+    return out, ";".join(parts)
+
+
+def parse_delivery(spec):
+    """A delivery string -> {"before": s, "pause": s, "pace": x, "tone": [words]} (only what it sets)."""
+    out = {}
+    for part in (spec or "").split(";"):
+        k, _, v = part.partition("=")
+        k = k.strip()
+        try:
+            if k in ("before", "pause"): out[k] = max(0.0, min(MAX_PAUSE, float(v)))
+            elif k == "pace": out[k] = max(0.6, min(1.5, float(v)))
+            elif k == "tone": out[k] = [t for t in v.split(",") if t in TONES]
+        except ValueError: pass
+    return out
+
+
+def _deliveries(say):
+    clean, spec = [], {}
+    for i, t in enumerate(say):
+        c, d = delivery(t)
+        clean.append(c or t)
+        if d: spec[i] = d
+    return clean, spec
 
 
 def _parse_scenes(text, title, subtitle):
@@ -328,7 +407,10 @@ def _parse_scenes(text, title, subtitle):
             slide.hold = parse_hold(mk.group(2), n); in_screen = False; continue
         if mk and mk.group(1).lower() == "image":
             slide.images += [p for p in SPLIT_SHOW.split(mk.group(2)) if p]; in_screen = False; continue
-        if in_screen and not slide.say and line.endswith((":",)) is False and len(line) < 200 and not re.search(r"[.!?]\s+[A-Z]", line):
+        if mk and mk.group(1).lower() == "map":
+            if not mk.group(2).strip(" ."): raise ScriptError(f"Line {n}: 'Map:' needs a place, like “Map: Mountain View, California”.")
+            slide.maps.append(mk.group(2).strip()); in_screen = False; continue
+        if in_screen and not slide.say and line.endswith((":",)) is False and len(line) < 200 and not re.search(r"[.!?]\s+[A-Z\[]", line) and not TAG.match(line):
             slide.screen = f"{slide.screen} {line}".strip(); continue      # a wrapped On screen: description
         in_screen = False
         who, kind = quoted or ("", "say")                               # inside a quote that opened on an earlier line, it is still that character

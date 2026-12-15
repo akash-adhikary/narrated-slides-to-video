@@ -25,17 +25,17 @@ function tile(group, id, name, desc, previewUrl, extra=""){
   el.className = "tile"; el.setAttribute("role","radio"); el.tabIndex = 0; el.dataset.id = id;
   el.innerHTML = `<div class="tile-text"><div class="tile-name">${esc(name)}${extra}</div><div class="tile-desc">${esc(desc)}</div></div>` +
     (previewUrl ? `<button class="play" aria-label="Preview ${esc(name)}">${playSvg}</button>` : "");
-  el.addEventListener("click", e => { if(e.target.closest(".play")) return; select(group, id); });
-  el.addEventListener("keydown", e => { if(e.key === " " || e.key === "Enter"){ e.preventDefault(); select(group, id); } });
+  el.addEventListener("click", e => { if(e.target.closest(".play")) return; select(group, id, true); });
+  el.addEventListener("keydown", e => { if(e.key === " " || e.key === "Enter"){ e.preventDefault(); select(group, id, true); } });
   const p = el.querySelector(".play");
   if(p) p.addEventListener("click", () => preview(p, typeof previewUrl === "function" ? previewUrl() : previewUrl));
   return el;
 }
-function select(group, id){
-  state[group] = id;
+function select(group, id, byUser){
+  state[group] = id; if(byUser) state[group + "Chosen"] = true;
   document.querySelectorAll(`#${group === "voice" ? "voices" : "music"} .tile`).forEach(t => t.setAttribute("aria-checked", t.dataset.id === id));
   $("#volRow").classList.toggle("off", state.music === "none");
-  summary();
+  markGroups(); summary();
 }
 function seg(sel, key, after){
   document.querySelectorAll(`${sel} button`).forEach(b => b.addEventListener("click", () => {
@@ -47,15 +47,52 @@ function seg(sel, key, after){
 seg("#vol", "volume");
 seg("#qual", "quality", () => { $("#qualHint").textContent = state.quality === "1440p"
   ? "Sharpest text, still a small web-friendly file" : "Full HD, quicker to make and a little smaller"; });
+/* Many voices and tracks: shown one group at a time (ElevenLabs / Google / this computer; upbeat / calm), each list scrolling within a
+   fixed height, so the card stays short. The group holding the current choice is marked. */
+function groups(tabsSel, gridSel, items, make, active){
+  const tabs = $(tabsSel), grid = $(gridSel); tabs.innerHTML = ""; grid.innerHTML = "";
+  const names = [...new Set(items.map(x => x.group).filter(g => g !== "always"))];
+  tabs.hidden = names.length < 2;
+  const show = name => {
+    tabs.querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", b.dataset.g === name));
+    grid.querySelectorAll(".tile").forEach(t => t.hidden = t.dataset.group !== name && !(t.dataset.group === "always"));
+    grid.scrollTop = 0;
+  };
+  names.forEach(name => {
+    const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.g = name;
+    b.innerHTML = `${esc(name)} <span class="n">${items.filter(x => x.group === name).length}</span>`;
+    b.addEventListener("click", () => show(name)); tabs.append(b);
+  });
+  items.forEach(x => { const t = make(x); t.dataset.group = x.group; grid.append(t); });
+  show(names.includes(active) ? active : names[0]);
+}
+function markGroups(){
+  [["#voiceTabs", "#voices", state.voice], ["#musicTabs", "#music", state.music]].forEach(([tabs, grid, id]) => {
+    const g = document.querySelector(`${grid} .tile[data-id="${CSS.escape(id)}"]`)?.dataset.group;
+    document.querySelectorAll(`${tabs} button`).forEach(b => b.classList.toggle("has-choice", b.dataset.g === g));
+  });
+}
 async function loadOptions(){
   const o = state.options = await api("/api/options");
   $("#outDir").textContent = o.output.replace(/^\/Users\/[^/]+/, "~");
   $("#libWhere").textContent = "Saved in " + o.output.replace(/^\/Users\/[^/]+/, "~");
-  o.voices.forEach((v, i) => $("#voices").append(tile("voice", v.id, v.name, v.desc, () => `/api/voice-sample/${v.id}?speed=${state.speed}`, i === 0 ? `<span class="badge">Recommended</span>` : "")));
-  $("#music").append(tile("music", "none", "No music", "Voice only", null));
-  o.music.forEach(m => $("#music").append(tile("music", m.id, m.name, m.desc, `/api/music-preview/${m.id}`, m.id === "gentle-pulse" ? `<span class="badge">Default</span>` : "")));
+  const keep = (list, id) => list.some(x => x.id === id);
+  if(!state.voiceChosen || !keep(o.voices, state.voice)) state.voice = o.default_voice || state.voice;
+  if(!state.musicChosen || !(keep(o.music, state.music) || state.music === "none" || state.music.startsWith("upload:"))) state.music = o.default_music || state.music;
+  const engineName = e => e.startsWith("Kokoro") ? "On this computer" : e.replace(" (Gemini)", "");
+  const vg = v => engineName(v.engine || "Kokoro");
+  groups("#voiceTabs", "#voices", o.voices.map(v => ({...v, group: vg(v)})),
+    v => tile("voice", v.id, v.name, v.desc, () => `/api/voice-sample/${encodeURIComponent(v.id)}?speed=${state.speed}`, v.id === o.default_voice ? `<span class="badge">Default</span>` : ""),
+    vg(o.voices.find(v => v.id === state.voice) || o.voices[0]));
+  const own = document.querySelector('#music .tile[data-id^="upload:"]');
+  const tracks = [{id: "none", name: "No music", desc: "Voice only", group: "always"}, ...o.music];
+  groups("#musicTabs", "#music", tracks,
+    m => tile("music", m.id, m.name, m.desc, m.id === "none" ? null : `/api/music-preview/${m.id}`, m.id === o.default_music ? `<span class="badge">Default</span>` : ""),
+    (o.music.find(m => m.id === state.music) || o.music[0]).group);
+  if(own) $("#music").append(own);
   select("voice", state.voice); select("music", state.music);
 }
+pageHooks.create = () => { if(state.options) loadOptions().catch(() => {}); };      // voices change when a key is added in Settings
 seg("#pace", "speed", stopAudio);
 $("#ownInput").addEventListener("change", async e => {
   const f = e.target.files[0]; if(!f) return;
@@ -63,8 +100,8 @@ $("#ownInput").addEventListener("change", async e => {
   try{
     const r = await api("/api/music-upload", {method:"POST", body:fd});
     document.querySelector('#music .tile[data-id^="upload:"]')?.remove();
-    $("#music").append(tile("music", r.music_id, "Your track", r.name, null));
-    select("music", r.music_id); toast("Your track will play under the narration");
+    const t = tile("music", r.music_id, "Your track", r.name, null); t.dataset.group = "always"; $("#music").append(t);
+    select("music", r.music_id, true); toast("Your track will play under the narration");
   }catch(err){ toast(err.message); }
   e.target.value = "";
 });

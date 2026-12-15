@@ -216,3 +216,121 @@ def reset_brand():
     data = load(); data["brand"] = default_brand(); save(data)
     (CONFIG_DIR / "reference.html").unlink(missing_ok=True)
     return data["brand"]
+
+
+# ---------------------------------------------------------------- voice
+
+KOKORO_DEFAULT = "af_heart"          # the voice on this computer, used when ElevenLabs isn't set up (or fails)
+
+
+def elevenlabs_key(): return load().get("elevenlabs_api_key") or None
+
+
+def elevenlabs_key_status():
+    saved = load().get("elevenlabs_api_key")
+    key, source = (saved, "settings") if saved else (os.environ.get("ELEVENLABS_API_KEY"), "environment")
+    if not key: return {"set": False, "source": None, "masked": None}
+    return {"set": True, "source": source, "masked": f"{key[:4]}…{key[-4:]}" if len(key) > 12 else "set"}
+
+
+def set_elevenlabs_key(key):
+    data = load(); data["elevenlabs_api_key"] = key.strip(); save(data)
+
+
+def clear_elevenlabs_key():
+    data = load(); data.pop("elevenlabs_api_key", None); save(data)
+
+
+def elevenlabs_model():
+    from html2mp4 import elevenlabs
+    m = load().get("elevenlabs_model")
+    return m if m in elevenlabs.MODELS else elevenlabs.DEFAULT_MODEL
+
+
+def set_elevenlabs_model(model):
+    from html2mp4 import elevenlabs
+    if model not in elevenlabs.MODELS: raise ValueError(f"model must be one of: {', '.join(elevenlabs.MODELS)}")
+    data = load(); data["elevenlabs_model"] = model; save(data)
+
+
+def chosen_voice():
+    """The narrator voice chosen in Settings, or None (then: ElevenLabs' default voice when a key is set, else Kokoro)."""
+    return load().get("narrator_voice") or None
+
+
+def narrator_voice():
+    """The voice the narrator speaks with by default. An online voice needs its service's key: without one, the next service that has
+    a key (ElevenLabs, then Google, then Groq), else Kokoro."""
+    from html2mp4 import elevenlabs, googlevoice, groqvoice
+    v = chosen_voice()
+    keys = {"el:": bool(elevenlabs.key()), "gg:": bool(googlevoice.key()), "gq:": bool(groqvoice.key())}
+    if v and (keys.get(v[:3], True)): return v
+    for prefix, mod in (("el:", elevenlabs), ("gg:", googlevoice), ("gq:", groqvoice)):
+        if keys[prefix]: return f"{prefix}{mod.DEFAULT_VOICE}"
+    return KOKORO_DEFAULT
+
+
+def groq_key(): return load().get("groq_api_key") or None
+
+
+def groq_key_status():
+    saved = load().get("groq_api_key")
+    key, source = (saved, "settings") if saved else (os.environ.get("GROQ_API_KEY"), "environment")
+    if not key: return {"set": False, "source": None, "masked": None}
+    return {"set": True, "source": source, "masked": f"{key[:4]}…{key[-4:]}" if len(key) > 12 else "set"}
+
+
+def set_groq_key(key):
+    data = load(); data["groq_api_key"] = key.strip(); save(data)
+
+
+def clear_groq_key():
+    data = load(); data.pop("groq_api_key", None); save(data)
+
+
+def set_narrator_voice(voice):
+    data = load(); data["narrator_voice"] = voice; save(data)
+
+
+def google_key(): return load().get("google_api_key") or None
+
+
+def google_key_status():
+    saved = load().get("google_api_key")
+    env = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    key, source = (saved, "settings") if saved else (env, "environment")
+    if not key: return {"set": False, "source": None, "masked": None}
+    return {"set": True, "source": source, "masked": f"{key[:4]}…{key[-4:]}" if len(key) > 12 else "set"}
+
+
+def set_google_key(key, models=()):
+    """Save the key, and the voice models it can use (the first known one becomes the model, unless one was chosen)."""
+    from html2mp4 import googlevoice
+    data = load(); data["google_api_key"] = key.strip()
+    if models: data["google_models"] = list(models)
+    if data.get("google_model") not in (models or googlevoice.MODELS):
+        data["google_model"] = next((m for m in googlevoice.MODELS if m in models), (list(models) or [googlevoice.DEFAULT_MODEL])[0])
+    save(data)
+
+
+def clear_google_key():
+    data = load()
+    for k in ("google_api_key", "google_models"): data.pop(k, None)
+    save(data)
+
+
+def google_models():
+    """The Gemini voice models to choose from: the ones the key reported, else the known ones."""
+    from html2mp4 import googlevoice
+    return load().get("google_models") or list(googlevoice.MODELS)
+
+
+def google_model():
+    from html2mp4 import googlevoice
+    m = load().get("google_model")
+    return m if m and (m in google_models() or m in googlevoice.MODELS) else googlevoice.DEFAULT_MODEL
+
+
+def set_google_model(model):
+    if model not in google_models(): raise ValueError(f"model must be one of: {', '.join(google_models())}")
+    data = load(); data["google_model"] = model; save(data)

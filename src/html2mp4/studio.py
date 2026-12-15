@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, compose, config, design, htmlimport, media, modulefile, music as music_beds, projects, review, script, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, htmlimport, media, modulefile, music as music_beds, projects, review, script, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -19,7 +19,14 @@ JOBS_FILE = HOME / "jobs.json"
 OUTPUT = pathlib.Path(os.environ.get("HTML2MP4_OUTPUT", pathlib.Path.home() / "Downloads" / "Narrated Videos"))
 WEB = pathlib.Path(__file__).with_name("web")
 SAMPLE_TEXT = "Hi there. I'll be narrating your module, clearly and at a comfortable pace."
+EL_SAMPLE = "Hi there! So, where do we go next? Let me show you, it's going to be fun."
 MUSIC_INFO = {
+    "bright-groove": ("Bright groove", "Upbeat and energetic: drums, bouncy bass, sunny chords"),
+    "upbeat-drive":  ("Upbeat drive", "Driving four-on-the-floor beat with lift"),
+    "happy-ukulele": ("Happy ukulele", "Cheerful strums, claps and glockenspiel: the classic explainer sound"),
+    "inspiring-piano": ("Inspiring piano", "Piano and strings that build to a gentle beat; motivating"),
+    "tech-pulse":    ("Tech pulse", "Modern synth arpeggio over a light pulse; product and tech"),
+    "lofi-study":    ("Lo-fi study", "Laid-back, swung beat with jazzy keys; focused learning"),
     "gentle-pulse": ("Gentle pulse", "Soft chords with a light, steady rhythm"),
     "calm-pad":     ("Calm pad", "Warm, ambient and unobtrusive"),
     "warm-keys":    ("Warm keys", "Mellow electric piano"),
@@ -109,7 +116,7 @@ def worker(lane):
                               cancel=cancels.setdefault(jid, threading.Event()),
                               nice=0 if preview else 10, pausable=not preview,   # full videos yield to previews
                               hold=config.hold_seconds())
-            job.update(status="done", progress=1.0, label="Done", finished=time.time(),
+            job.update(status="done", progress=1.0, label="Done", finished=time.time(), voice_note=res.get("voice_note", ""),
                        duration=res["duration"], files={k: str(res[k]) for k in ("mp4", "srt", "vtt")})
         except cli.Cancelled:
             job.update(status="cancelled", label="Cancelled", finished=time.time())
@@ -148,10 +155,28 @@ def warm_up():
 def index(): return (WEB / "index.html").read_text()
 
 
+def voice_options():
+    """The narrator voices to choose from: ElevenLabs' (when a key is set) first, then the ones on this computer."""
+    out = []
+    if elevenlabs.key():
+        out += [{"id": f"el:{v['id']}", "name": v["name"], "desc": v["desc"], "engine": "ElevenLabs"} for v in elevenlabs.voices()]
+    if googlevoice.key():
+        out += [{"id": f"gg:{v['id']}", "name": v["name"], "desc": v["desc"], "engine": "Google (Gemini)"} for v in googlevoice.voices()]
+    if groqvoice.key():
+        out += [{"id": f"gq:{v['id']}", "name": v["name"], "desc": v["desc"], "engine": "Groq"} for v in groqvoice.voices()]
+    out += [{"id": k, "name": n, "desc": d, "engine": "Kokoro (on this computer)"} for k, (n, d) in cli.VOICES.items()]
+    return out
+
+
+def known_voice(voice):
+    return (voice in cli.VOICES or (voice.startswith("el:") and re.fullmatch(r"el:[A-Za-z0-9]{8,40}", voice) is not None)
+            or (voice.startswith("gg:") and voice[3:] in googlevoice.VOICES) or (voice.startswith("gq:") and voice[3:] in groqvoice.VOICES))
+
+
 @app.get("/api/options")
 def options():
-    return {"voices": [{"id": k, "name": n, "desc": d} for k, (n, d) in cli.VOICES.items()],
-            "music": [{"id": k, "name": n, "desc": d} for k, (n, d) in MUSIC_INFO.items()],
+    return {"voices": voice_options(), "default_voice": config.narrator_voice(), "default_music": music_beds.DEFAULT,
+            "music": [{"id": k, "name": n, "desc": d, "group": music_beds.GROUP.get(k, "Upbeat & lively")} for k, (n, d) in MUSIC_INFO.items()],
             "preview_seconds": PREVIEW_SECONDS,
             "output": str(OUTPUT)}
 
@@ -203,14 +228,17 @@ def character_voices():
 
 @app.get("/api/voice-sample/{voice}")
 def voice_sample(voice: str, speed: float = 0.9):
-    spec = None if voice in cli.VOICES else cli.voice_spec(voice)               # a narrator voice, or a character voice ("puppy", "puck+4", ...)
-    if voice not in cli.VOICES and (spec is None or voice not in cli.CHARACTER_VOICES): raise HTTPException(404)
-    voice = spec or voice; text = SAMPLE_TEXT if voice in cli.VOICES else CHARACTER_SAMPLE
-    dst = PREVIEWS / f"voice-{voice.replace('|', '@')}-{speed}.m4a"
+    spec = None if known_voice(voice) else cli.voice_spec(voice)               # a narrator voice, or a character voice ("puppy", "puck+4", ...)
+    if not known_voice(voice) and (spec is None or voice not in cli.CHARACTER_VOICES): raise HTTPException(404)
+    voice = spec or voice; text = SAMPLE_TEXT if known_voice(voice) else CHARACTER_SAMPLE
+    if cloudvoice.online(voice): text = EL_SAMPLE
+    tag = cli.clip_path(text, voice, speed, cli.CACHE / "tts").stem
+    dst = PREVIEWS / f"voice-{tag}.m4a"
     if not dst.exists():
-        [[a]] = cli.synthesize([{"chunks": [text]}], voice, speed, cli.CACHE / "tts")
+        try: [[a]] = cli.synthesize([{"chunks": [text]}], voice, speed, cli.CACHE / "tts")
+        except cloudvoice.VoiceServiceError as e: raise HTTPException(502, str(e))
         import soundfile as sf
-        tmp = PREVIEWS / f"voice-{voice.replace('|', '@')}-{speed}-{threading.get_ident()}.wav"; PREVIEWS.mkdir(parents=True, exist_ok=True)
+        tmp = PREVIEWS / f"voice-{tag}-{threading.get_ident()}.wav"; PREVIEWS.mkdir(parents=True, exist_ok=True)
         sf.write(tmp, a, cli.TTS_SR); to_m4a(tmp, dst); tmp.unlink()
     return FileResponse(dst, media_type="audio/mp4")
 
@@ -225,9 +253,9 @@ def music_preview(style: str):
 
 class JobRequest(BaseModel):
     upload_id: str
-    voice: str = "af_heart"
+    voice: str = ""                                   # "" = the default narrator voice from Settings
     speed: float = 0.9
-    music: str = "gentle-pulse"
+    music: str = music_beds.DEFAULT
     music_volume: str = "balanced"
     quality: str = "1440p"
 
@@ -241,7 +269,10 @@ def create_job(req: JobRequest, kind: str = "video"):
     folder = UPLOADS / re.sub(r"\W", "", req.upload_id)
     htmls = list(folder.glob("*.htm*"))
     if not htmls: raise HTTPException(404, "That upload has expired — please choose the file again.")
-    if req.voice not in cli.VOICES: raise HTTPException(400, "Unknown voice.")
+    req.voice = req.voice or config.narrator_voice()
+    if not known_voice(req.voice): raise HTTPException(400, "Unknown voice.")
+    if {"el:": elevenlabs, "gg:": googlevoice, "gq:": groqvoice}.get(req.voice[:3], None) and not {"el:": elevenlabs, "gg:": googlevoice, "gq:": groqvoice}[req.voice[:3]].key():
+        req.voice = config.KOKORO_DEFAULT
     if req.music_volume not in cli.MUSIC_VOLUMES or req.quality not in cli.QUALITIES:
         raise HTTPException(400, "Unknown music volume or quality.")
     if req.music.startswith("upload:"):
@@ -352,10 +383,119 @@ def verify_key(key=None):
         raise HTTPException(400, "No API key is set. Paste one in Settings.")
 
 
+class KeyIn(BaseModel):
+    key: str
+
+
 @app.get("/api/settings")
 def get_settings():
     return {"api_key": config.api_key_status(), "brand": config.brand(), "fonts": config.available_fonts(),
-            "design_quality": config.design_quality(), "motion": config.motion(), "hold": config.hold()}
+            "design_quality": config.design_quality(), "motion": config.motion(), "hold": config.hold(), "voice": voice_settings()}
+
+
+def voice_settings():
+    return {"elevenlabs_key": config.elevenlabs_key_status(), "narrator": config.narrator_voice(), "chosen": config.chosen_voice(),
+            "model": config.elevenlabs_model(), "models": [{"id": k, "name": n, "desc": d} for k, (n, d) in elevenlabs.MODELS.items()],
+            "voices": voice_options(), "fallback": EL_DOWN.get("voice") == config.narrator_voice(),
+            "google_key": config.google_key_status(), "google_model": config.google_model(), "groq_key": config.groq_key_status(),
+            "google_models": [{"id": m, "name": googlevoice.MODELS.get(m, (m.replace("-preview-tts", "").replace("gemini-", "Gemini "),))[0],
+                               "desc": googlevoice.MODELS.get(m, ("", "A Gemini voice model"))[1]} for m in config.google_models()]}
+
+
+@app.put("/api/settings/google-key")
+def put_google_key(body: KeyIn):
+    key = body.key.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]{30,200}", key): raise HTTPException(400, "That doesn't look like a Gemini API key (get one at aistudio.google.com → API keys; it starts with AIza or AQ.).")
+    try: acct = googlevoice.account(key)
+    except googlevoice.GoogleVoiceError as e: raise HTTPException(400, str(e))
+    if not acct["models"]: raise HTTPException(400, "That key works, but it can't use any of Google's voice models.")
+    config.set_google_key(key, acct["models"]); EL_DOWN.clear()
+    return voice_settings() | {"account": acct}
+
+
+@app.post("/api/settings/google-key/test")
+def test_google_key():
+    if not googlevoice.key(): raise HTTPException(400, "No Google key is set yet. Paste one above.")
+    try: acct = googlevoice.account()
+    except googlevoice.GoogleVoiceError as e: raise HTTPException(400, str(e))
+    EL_DOWN.clear()
+    return {"ok": True, "account": acct}
+
+
+@app.put("/api/settings/groq-key")
+def put_groq_key(body: KeyIn):
+    key = body.key.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]{30,200}", key): raise HTTPException(400, "That doesn't look like a Groq API key (console.groq.com → API keys; it starts with gsk_).")
+    try: acct = groqvoice.account(key)
+    except groqvoice.GroqVoiceError as e: raise HTTPException(400, str(e))
+    config.set_groq_key(key); EL_DOWN.clear()
+    return voice_settings() | {"account": acct}
+
+
+@app.post("/api/settings/groq-key/test")
+def test_groq_key():
+    if not groqvoice.key(): raise HTTPException(400, "No Groq key is set yet. Paste one above.")
+    try: acct = groqvoice.account()
+    except groqvoice.GroqVoiceError as e: raise HTTPException(400, str(e))
+    EL_DOWN.clear()
+    return {"ok": True, "account": acct}
+
+
+@app.delete("/api/settings/groq-key")
+def delete_groq_key():
+    config.clear_groq_key()
+    return voice_settings()
+
+
+@app.delete("/api/settings/google-key")
+def delete_google_key():
+    config.clear_google_key()
+    return voice_settings()
+
+
+@app.put("/api/settings/elevenlabs-key")
+def put_elevenlabs_key(body: KeyIn):
+    key = body.key.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{20,120}", key): raise HTTPException(400, "That doesn't look like an ElevenLabs API key (Profile → API keys at elevenlabs.io).")
+    try: acct = elevenlabs.account(key)
+    except elevenlabs.ElevenLabsError as e: raise HTTPException(400, str(e))
+    config.set_elevenlabs_key(key); elevenlabs._VOICES["list"] = None; EL_DOWN.clear()
+    return voice_settings() | {"account": acct}
+
+
+@app.post("/api/settings/elevenlabs-key/test")
+def test_elevenlabs_key():
+    if not elevenlabs.key(): raise HTTPException(400, "No ElevenLabs key is set yet. Paste one above.")
+    try: acct = elevenlabs.account()
+    except elevenlabs.ElevenLabsError as e: raise HTTPException(400, str(e))
+    EL_DOWN.clear()
+    return {"ok": True, "account": acct}
+
+
+@app.delete("/api/settings/elevenlabs-key")
+def delete_elevenlabs_key():
+    config.clear_elevenlabs_key(); elevenlabs._VOICES["list"] = None
+    return voice_settings()
+
+
+@app.put("/api/settings/voice")
+def put_voice(body: dict):
+    """The default narrator voice and the ElevenLabs model."""
+    if "voice" in body:
+        v = str(body["voice"] or "")
+        if v and not known_voice(v): raise HTTPException(400, "Unknown voice.")
+        if v.startswith("el:") and not elevenlabs.key(): raise HTTPException(400, "Add an ElevenLabs API key first.")
+        if v.startswith("gg:") and not googlevoice.key(): raise HTTPException(400, "Add a Google (Gemini) API key first.")
+        if v.startswith("gq:") and not groqvoice.key(): raise HTTPException(400, "Add a Groq API key first.")
+        config.set_narrator_voice(v or None)
+    if "model" in body:
+        try: config.set_elevenlabs_model(str(body["model"]))
+        except ValueError as e: raise HTTPException(400, str(e))
+    if "google_model" in body:
+        try: config.set_google_model(str(body["google_model"]))
+        except ValueError as e: raise HTTPException(400, str(e))
+    EL_DOWN.clear()
+    return voice_settings()
 
 
 @app.put("/api/settings/hold")
@@ -378,10 +518,6 @@ def put_design_quality(body: dict):
     try: config.set_design_quality(body.get("value", ""))
     except ValueError as e: raise HTTPException(400, str(e))
     return {"design_quality": config.design_quality()}
-
-
-class KeyIn(BaseModel):
-    key: str
 
 
 @app.put("/api/settings/api-key")
@@ -958,6 +1094,19 @@ def media_bundle(iid: str):
     return Response(data, media_type="application/zip", headers={"Content-Disposition": attachment(name), "Cache-Control": "no-store"})
 
 
+class MapIn(BaseModel):
+    places: str
+
+
+@app.post("/api/media/map")
+def add_map(body: MapIn):
+    """A real map of one or more places (“Mountain View, California · Bangalore, India”), pinned and labelled, added to the library."""
+    from html2mp4 import maps
+    try: it = maps.ensure(body.places[:300])
+    except maps.MapError as e: raise HTTPException(422, str(e))
+    return {"item": media_view(it)}
+
+
 @app.post("/api/media/import")
 def import_character(file: UploadFile = File(...)):
     """Bring in a character file made by Export this character, here or on another computer."""
@@ -1082,7 +1231,17 @@ def describe_media(iid: str):
 
 
 narrations = {}                       # id -> progress of a voice being made (only while it is being made)
-NARRATION_VOICE, NARRATION_SPEED = "af_heart", 0.90
+NARRATION_SPEED = 0.90
+
+
+def narration_voice():
+    """The voice the review player's Studio voice speaks with: the default narrator, unless ElevenLabs just failed for good (then Kokoro,
+    until the Studio restarts or the voice settings change)."""
+    v = config.narrator_voice()
+    return config.KOKORO_DEFAULT if cloudvoice.online(v) and EL_DOWN.get("voice") == v else v
+
+
+EL_DOWN = {}
 
 
 def narration_plan(pid, v):
@@ -1094,7 +1253,7 @@ def narration_plan(pid, v):
     scenes = cli.load_scenes(page)
     pron = config.glossary().get("pronunciations", {})
     cache = cli.CACHE / "tts"
-    files = [[cli.clip_path(c, cli.chunk_voice(sc, ci, NARRATION_VOICE), NARRATION_SPEED, cache, pron) for ci, c in enumerate(sc["chunks"])] for sc in scenes]
+    files = [[cli.clip_path(c, cli.chunk_voice(sc, ci, narration_voice()), NARRATION_SPEED, cache, pron) for ci, c in enumerate(sc["chunks"])] for sc in scenes]
     return scenes, pron, cache, files
 
 
@@ -1103,7 +1262,7 @@ def narration_ready(pid, v, scenes, pron, cache, files):
     q = f"?v={v}" if v else ""
     return {"status": "done", "progress": 1.0, "label": "Ready", "error": "",
             "urls": [[f"/api/projects/{pid}/narration/audio/{si}/{ci}{q}" for ci in range(len(row))] for si, row in enumerate(files)],
-            "times": cli.word_times(scenes, NARRATION_VOICE, NARRATION_SPEED, cache, pron)}
+            "times": cli.word_times(scenes, narration_voice(), NARRATION_SPEED, cache, pron)}
 
 
 @app.post("/api/projects/{pid}/narration")
@@ -1114,7 +1273,7 @@ def make_narration(pid: str, v: int | None = None):
     ready = narration_ready(pid, v, scenes, pron, cache, files)
     if ready: return {"id": None, "ready": ready}
     jid = uuid.uuid4().hex[:10]
-    total = cli.pending(scenes, NARRATION_VOICE, NARRATION_SPEED, cache, pron, timings=True)
+    total = cli.pending(scenes, narration_voice(), NARRATION_SPEED, cache, pron, timings=True)
     job = narrations[jid] = {"status": "running", "progress": 0.0, "label": "Starting…", "error": "", "done": 0, "total": total}
 
     def work():
@@ -1125,8 +1284,13 @@ def make_narration(pid: str, v: int | None = None):
             def progress(f):
                 done = min(total, int(round(f * total)))
                 job.update(progress=round(f, 3), done=done, label=f"Making the voice: sentence {min(total, done + 1)} of {total}")
-            cli.synthesize(scenes, NARRATION_VOICE, NARRATION_SPEED, cache, progress=progress, pronounce=pron, timings=True, status=status)
-            job.update(narration_ready(pid, v, scenes, pron, cache, files) or {"status": "failed", "error": "The voice files could not be found afterwards."})
+            voice = narration_voice()
+            try: cli.synthesize(scenes, voice, NARRATION_SPEED, cache, progress=progress, pronounce=pron, timings=True, status=status)
+            except cloudvoice.VoiceServiceError as e:              # out of credits, bad key, offline: the voice on this computer instead
+                EL_DOWN["voice"] = voice; job["note"] = f"{e} Using the voice on this computer instead."
+                cli.synthesize(scenes, narration_voice(), NARRATION_SPEED, cache, progress=progress, pronounce=pron, timings=True, status=status)
+            _, _, _, files2 = narration_plan(pid, v)
+            job.update(narration_ready(pid, v, scenes, pron, cache, files2) or {"status": "failed", "error": "The voice files could not be found afterwards."})
         except Exception as e:  # noqa: BLE001
             job.update(status="failed", error=f"The studio voice couldn't be prepared ({type(e).__name__}: {e}).")
     threading.Thread(target=work, daemon=True).start()
@@ -1170,7 +1334,7 @@ def align_slides(old_text, new_text):
     ids that need designing. Adding or removing a slide in the middle therefore doesn't redesign the slides after it."""
     import difflib
     old, new = script.parse(old_text), script.parse(new_text)
-    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
+    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
     remap, changed = {}, []
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [key(x) for x in old.slides], [key(x) for x in new.slides], autojunk=False).get_opcodes():
         if op == "equal":
