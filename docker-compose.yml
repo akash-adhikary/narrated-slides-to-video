@@ -1,0 +1,23 @@
+# Run the Studio in Docker on this computer, as it runs on the server:
+#   docker compose up --build        then open http://localhost:8765
+# Everything it writes (modules, media, videos, settings, caches) stays in the "studio-data" volume.
+# API keys can be added in Settings, or passed here from an untracked .env file next to this one (never commit keys).
+services:
+  studio:
+    build: .
+    image: narrated-slides-studio:local
+    ports:
+      - "8765:8765"
+    environment:
+      PORT: "8765"
+      RENDER_CONCURRENCY: "1"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - studio-data:/data
+    shm_size: "1gb"            # Chromium needs more shared memory than Docker's 64 MB default
+    restart: unless-stopped
+
+volumes:
+  studio-data:

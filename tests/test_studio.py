@@ -366,3 +366,15 @@ def test_a_video_package_has_everything_and_opens_again_without_a_voice_service(
     assert client.post("/api/packages/open", files=files).status_code == 200                                    # the folder itself
     bad = client.post("/api/packages/open", files=[("files", ("x/notes.txt", b"hi", "text/plain"))])
     assert bad.status_code == 422 and "isn't a video package" in bad.json()["detail"]
+
+
+def test_the_image_prefetches_every_kokoro_voice_the_studio_offers():
+    from html2mp4 import cli, prefetch
+    assert set(prefetch.VOICES) == set(cli.VOICES) | {v[2] for v in cli.CHARACTER_VOICES.values()}
+
+
+def test_the_server_listens_where_the_container_says_and_has_a_health_check(monkeypatch):
+    import inspect
+    src = inspect.getsource(studio.main)
+    assert 'os.environ.get("HOST", "127.0.0.1")' in src and 'os.environ["PORT"]' in src         # local: 127.0.0.1 and a free port
+    assert TestClient(studio.app).get("/healthz").json() == {"ok": True}
