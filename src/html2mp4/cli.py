@@ -311,7 +311,8 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
         with _TTS_LOCK:
             if status: status("loading")
             extra = ({c: tuple(spoken(x, pronounce) for x in context.get(c, ("", ""))) for c in todo},) if cloudvoice.online(v) else ()
-            _synthesize_todo(todo, v, speed, key, lambda f, d=done, n=len(todo): progress((d + f * n) / max(1, total)), lambda t: spoken(t, pronounce), need, *extra)
+            try: _synthesize_todo(todo, v, speed, key, lambda f, d=done, n=len(todo): progress((d + f * n) / max(1, total)), lambda t: spoken(t, pronounce), need, *extra)
+            except cloudvoice.VoiceServiceError as e: e.voice = v; raise       # which voice ran out (the narrator's or a character's)
         done += len(todo)
     return [[sf.read(clip_path(c, chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0] for ci, c in enumerate(sc["chunks"])] for sc in scenes]
 
@@ -357,6 +358,18 @@ def _write_clip(path, a, words):
     start = max(0, idx[0] - pad)
     sf.write(path, a[start: idx[-1] + pad], TTS_SR)
     path.with_suffix(".json").write_text(json.dumps([(w, round(max(0.0, t - start / TTS_SR), 3)) for w, t in words]))
+
+
+def fallback_voice(spec):
+    """The voice to use when `spec`'s service can't voice (out of allowance, a bad key, offline): Groq, with a voice of the same
+    gender, when its key is saved and it isn't Groq that failed; else the voice on this computer of the same gender. A character's
+    pitch and pace carry over."""
+    from html2mp4 import compose, config, groqvoice
+    base, st, pace = split_voice(spec)
+    male = compose.voice_sex(base) == "male"
+    if not base.startswith("gq:") and groqvoice.key(): new = "gq:" + ("troy" if male else "hannah")
+    else: new = "am_michael" if male else config.KOKORO_DEFAULT
+    return join_voice(new, st, pace)
 
 
 def chunk_voice(scene, ci, voice):
@@ -812,7 +825,7 @@ STEPS = [("voice", "Recording the voiceover", 0.14), ("layout", "Timing the anim
 
 def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAULT, music_volume="balanced",
             scenes_limit=None, workers=None, progress=None, quality="1440p", preview_seconds=None, cancel=None,
-            nice=0, pausable=False, hold=0.0):
+            nice=0, pausable=False, hold=0.0, cast=None):
     """Convert one module. `progress(fraction, label)` is called as work advances. Returns a summary dict.
 
     music_volume: "subtle" | "balanced" | "present", or dB under the voice while it speaks.
@@ -847,6 +860,9 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
 
     text = html.read_text(encoding="utf-8")
     scenes = load_scenes(text)[:scenes_limit]
+    for sc in scenes:                                   # `cast`: {character: voice spec} chosen for this video, over the page's own
+        for ci, who in (sc.get("who") or {}).items():
+            if who in (cast or {}): sc.setdefault("voices", {})[ci] = cast[who]
     ids = [s["id"] for s in scenes]
     music_path = resolve_music(music)
     log(f"{html.name}: {len(scenes)} scene(s), {sum(len(s['chunks']) for s in scenes)} sentences")
@@ -862,13 +878,19 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
 
     def timeline_for(subset):
         nonlocal times, voice
-        try: audio = synthesize(subset, voice, speed, tts_cache, voice_progress, pron, timings=cued)
-        except Exception as e:                                          # an online voice out of credits, bad key, offline: carry on with Kokoro
-            from html2mp4 import config
-            if not isinstance(e, cloudvoice.VoiceServiceError) or not cloudvoice.online(voice): raise
-            log(f"{e} Using the voice on this computer ({config.KOKORO_DEFAULT}) instead.")
-            voice = config.KOKORO_DEFAULT; fell_back.append(str(e))
-            audio = synthesize(subset, voice, speed, tts_cache, voice_progress, pron, timings=cued)
+        for attempt in range(8):                    # an online voice out of allowance, a bad key, offline: that voice is replaced, and voicing carries on
+            try: audio = synthesize(subset, voice, speed, tts_cache, voice_progress, pron, timings=cued); break
+            except cloudvoice.VoiceServiceError as e:
+                failed = split_voice(getattr(e, "voice", voice))[0]
+                if not cloudvoice.online(failed) or attempt == 7: raise
+                new = split_voice(fallback_voice(failed))[0]
+                from html2mp4 import package
+                note = f"{e} {package.voice_label(new)[0].upper()}{package.voice_label(new)[1:]} was used instead."
+                log(note); fell_back.append(note)
+                if split_voice(voice)[0] == failed: voice = new + voice[len(failed):]
+                for sc in scenes:                   # a character with that voice too (its pitch, pace and tone stay)
+                    for ci, v in list((sc.get("voices") or {}).items()):
+                        if split_voice(v)[0] == failed: sc["voices"][ci] = new + v[len(failed):]
         times = word_times(subset, voice, speed, tts_cache, pron) if cued else None
         spans, actors = measure_page(html, [s["id"] for s in subset], times)
         acts_tl.clear()
@@ -902,7 +924,7 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
     used = [clip_path(c, chunk_voice(sc, ci, voice), speed, tts_cache, pron) for sc in scenes for ci, c in enumerate(sc["chunks"])]
     return {"mp4": out, "srt": srt, "vtt": vtt, "title": title, "duration": total, "seconds": time.time() - t0, "voice": voice,
             "narration": list(dict.fromkeys(str(f) for f in used if f.exists())),          # the voice clips it used (for the video's package)
-            "voice_note": f"{fell_back[0]} The voice on this computer was used instead." if fell_back else ""}
+            "voice_note": " ".join(dict.fromkeys(fell_back))}
 
 
 # ---------------------------------------------------------------- main

@@ -436,3 +436,31 @@ def test_google_voices_each_slide_as_one_passage(tmp_path, monkeypatch):
     assert [len(x) for x in out] == [3, 1] and all(len(a) > 20000 for x in out for a in x)
     asked.clear(); cli.synthesize(scenes, "gg:Zephyr", 0.9, tmp_path)
     assert asked == []                                                                 # kept: nothing voiced twice
+
+
+def test_a_voice_that_runs_out_falls_back_to_groq_of_the_same_gender_for_the_narrator_and_characters(monkeypatch, tmp_path):
+    from html2mp4 import googlevoice, groqvoice
+    monkeypatch.setattr(groqvoice, "key", lambda: "gsk_x")
+    calls, dead = [], {"gg:"}
+    def synth(scenes, voice, *a, **k):
+        used = [voice] + [v for sc in scenes for v in (sc.get("voices") or {}).values()]
+        calls.append(used)
+        for v in used:
+            if any(v.startswith(d) for d in dead):
+                e = googlevoice.GoogleVoiceError("Google's free allowance for today is used up.", fatal=True) if v.startswith("gg:") \
+                    else groqvoice.GroqVoiceError("Groq's free allowance for today is used up.", fatal=True)
+                e.voice = v; raise e
+        return [[np.zeros(2400, np.float32) for _ in sc["chunks"]] for sc in scenes]
+    monkeypatch.setattr(cli, "synthesize", synth)
+    monkeypatch.setattr(cli, "measure_page", lambda *a, **k: ([{}], [[]]))
+    monkeypatch.setattr(cli, "render_video", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("stop here")))
+    html = tmp_path / "m.html"
+    html.write_text('<title>T</title><div id="stage"><div id="s1"></div></div><script>var voices = {"Spotter": "gg:Puck|4|1.1"};\n'
+                    'var scenes = [\n  {id:\'s1\', who:{"1": "Spotter"}, chunks:["Hi.", "Woof, hello!"]}\n];</script>')
+    with pytest.raises(RuntimeError, match="stop here"):
+        cli.convert(html, tmp_path / "o.mp4", voice="gg:Zephyr", music="none")
+    assert calls[-1] == ["gq:hannah", "gq:troy|4|1.1"]                               # narrator and Spotter, each to Groq of their gender
+    calls.clear(); dead.add("gq:")
+    with pytest.raises(RuntimeError, match="stop here"):
+        cli.convert(html, tmp_path / "o.mp4", voice="gg:Zephyr", music="none")
+    assert calls[-1] == [config.KOKORO_DEFAULT, "am_michael|4|1.1"]                  # Groq out too: the voices on this computer

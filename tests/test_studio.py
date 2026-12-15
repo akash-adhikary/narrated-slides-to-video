@@ -334,7 +334,7 @@ def test_an_old_video_reopens_with_its_settings_and_the_same_video_is_never_made
     assert not client.post("/api/jobs", json=body).json().get("reused")                         # made in a fallback voice: not it
     r = client.post(f"/api/jobs/{first['id']}/reopen").json()
     assert r["upload"]["title"] == up["title"] and r["upload"]["upload_id"] != up["upload_id"]
-    assert r["settings"] == {"voice": "af_heart", "speed": 0.9, "music": "bright-groove", "music_volume": "subtle", "quality": "1080p"}
+    assert r["settings"] == {"voice": "af_heart", "speed": 0.9, "music": "bright-groove", "music_volume": "subtle", "quality": "1080p", "cast": {}}
     studio.jobs[first["id"]]["html_path"] = str(tmp_path / "gone.html")
     assert client.post(f"/api/jobs/{first['id']}/reopen").status_code == 410
     src = inspect.getsource(cli.render_video)
@@ -367,9 +367,47 @@ def test_a_video_package_has_everything_and_opens_again_without_a_voice_service(
     assert r.status_code == 200, r.text
     got = r.json()
     assert got["clips_added"] == 1 and (cli.CACHE / "tts" / clip.name).read_bytes() == b"RIFFfake"            # no voice service needed again
-    assert got["settings"] == {"voice": "gq:hannah", "speed": 0.9, "music": "tech-pulse", "music_volume": "subtle", "quality": "1080p"}
+    assert got["settings"] == {"voice": "gq:hannah", "speed": 0.9, "music": "tech-pulse", "music_volume": "subtle", "quality": "1080p", "cast": {}}
     assert got["project"] is None and got["upload"]["title"]                       # not made in the Studio: no module, but it can be made again
     files = [("files", (f"Example/{p.relative_to(folder)}", p.read_bytes(), "application/octet-stream")) for p in folder.rglob("*") if p.is_file()]
     assert client.post("/api/packages/open", files=files).status_code == 200                                    # the folder itself
     bad = client.post("/api/packages/open", files=[("files", ("x/notes.txt", b"hi", "text/plain"))])
     assert bad.status_code == 422 and "isn't a video package" in bad.json()["detail"]
+
+
+def test_a_preview_is_made_in_1080p_whatever_the_videos_quality(client, monkeypatch):
+    import pathlib
+    monkeypatch.setattr(studio, "save_jobs", lambda: None)
+    monkeypatch.setattr(studio.queues["preview"], "put", lambda j: None)
+    html = (pathlib.Path(studio.__file__).parents[2] / "examples" / "example.html").read_bytes()
+    up = client.post("/api/inspect", files={"file": ("example.html", html, "text/html")}).json()
+    pv = client.post("/api/preview", json={"upload_id": up["upload_id"], "voice": "af_heart", "music": "none", "quality": "1440p"}).json()
+    assert pv["kind"] == "preview" and pv["quality"] == "1080p"
+    studio.jobs.pop(pv["id"], None)
+
+
+def test_a_characters_voice_can_be_chosen_for_one_video(client, monkeypatch, tmp_path):
+    """The Create page lists who speaks besides the narrator, with the voice the module gives them; a voice chosen there is used for
+    that video only, counts as a different video, and an unknown voice is refused."""
+    import numpy as np
+    from html2mp4 import cli
+    page = ('<meta name="generator" content="html2mp4 0.3"><title>T</title><div id="stage"><div id="s1"></div></div><script>'
+            'var voices = {"Spotter": "am_puck|6|1.1", "Owl": "gq:daniel|2|1"};\nvar scenes = [\n'
+            '  {id:\'s1\', who:{"1": "Spotter", "2": "Spotter", "3": "Owl"}, chunks:["Hi.", "Woof!", "Ask me.", "Hoot."]}\n];</script>')
+    up = client.post("/api/inspect", files={"file": ("m.html", page.encode(), "text/html")}).json()
+    assert up["cast"] == [{"name": "Spotter", "lines": 2, "choice": "puppy", "pitch": "0", "sex": "male", "picture": None},
+                          {"name": "Owl", "lines": 1, "choice": "gq:daniel", "pitch": "+2", "sex": "male", "picture": None}]
+    monkeypatch.setattr(studio, "save_jobs", lambda: None); monkeypatch.setattr(studio.queues["video"], "put", lambda j: None)
+    body = {"upload_id": up["upload_id"], "voice": "af_heart", "music": "none"}
+    a = client.post("/api/jobs", json=body).json()
+    b = client.post("/api/jobs", json={**body, "cast": {"Spotter": "gq:troy +2"}}).json()
+    assert a["sig"] != b["sig"] and studio.jobs[b["id"]]["cast_specs"] == {"Spotter": "gq:troy|2|1"} and b["cast"] == {"Spotter": "gq:troy +2"}
+    assert client.post("/api/jobs", json={**body, "cast": {"Spotter": "nobody"}}).status_code == 400
+    for j in (a, b): studio.jobs.pop(j["id"], None)
+    seen = []                                                             # the video is voiced with the chosen voice; the others keep theirs
+    monkeypatch.setattr(cli, "synthesize", lambda scenes, voice, *x, **k: seen.append(dict(scenes[0]["voices"])) or [[np.zeros(2400, np.float32) for _ in sc["chunks"]] for sc in scenes])
+    monkeypatch.setattr(cli, "measure_page", lambda *x, **k: ([{}], [[]]))
+    monkeypatch.setattr(cli, "render_video", lambda *x, **k: (_ for _ in ()).throw(RuntimeError("stop")))
+    html = tmp_path / "m.html"; html.write_text(page)
+    with pytest.raises(RuntimeError): cli.convert(html, tmp_path / "o.mp4", voice="af_heart", music="none", cast={"Spotter": "gq:troy|2|1"})
+    assert seen[-1] == {1: "gq:troy|2|1", 2: "gq:troy|2|1", 3: "gq:daniel|2|1"}

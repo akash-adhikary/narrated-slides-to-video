@@ -3,7 +3,8 @@ const STEPS = ["Recording the voiceover","Timing the animations","Animating the 
 const SHORT = ["Voiceover","Timing","Animation","Sound mix","Finishing"];
 const state = { upload:null, voice:"af_heart", speed:0.9, music:"gentle-pulse", volume:"balanced", quality:"1440p", job:null, options:null, preview:null };
 const VOL = {subtle:"subtle", balanced:"balanced", present:"present"};
-const settingsKey = () => [state.upload?.upload_id, state.voice, state.speed, state.music, state.volume].join("|");
+const settingsKey = () => [state.upload?.upload_id, state.voice, state.speed, state.music, state.volume, JSON.stringify(sortedCast(state.cast))].join("|");
+const sortedCast = c => Object.keys(c || {}).sort().reduce((o, k) => (o[k] = c[k], o), {});
 const fileUrl = (id, kind, dl) => `/api/jobs/${id}/file/${kind}${dl ? "?download=1" : ""}`;
 
 /* ---------- audio previews ---------- */
@@ -53,7 +54,9 @@ function changedNote(){
   const diff = [last.voice !== state.voice && `voice: ${name(last.voice)} → <b>${esc(name(state.voice))}</b>`,
                 last.music !== state.music && `music: ${esc(mus(last.music))} → <b>${esc(mus(state.music))}</b>`,
                 last.volume !== state.volume && `music volume → <b>${esc(state.volume)}</b>`,
-                last.quality !== state.quality && `quality → <b>${esc(state.quality)}</b>`].filter(Boolean);
+                last.quality !== state.quality && `quality → <b>${esc(state.quality)}</b>`,
+                ...[...new Set([...Object.keys(last.cast || {}), ...Object.keys(state.cast || {})])].filter(n => (last.cast || {})[n] !== (state.cast || {})[n])
+                  .map(n => `${esc(n)}'s voice → <b>${esc(name((state.cast || {})[n] || "") || "their own")}</b>`)].filter(Boolean);
   const again = state.made[fullKey()];
   n.hidden = !diff.length && !again;
   n.innerHTML = again ? `You already made this version. <button class="link" type="button" id="showMade">Show it</button> (no voicing again)`
@@ -148,7 +151,7 @@ async function upload(f){
 
 // Show a module that's been read (an upload, or one designed on the Write page) and unlock the next steps.
 function showUpload(u){
-  state.upload = u;
+  state.upload = u; state.cast = {}; renderCast();
   $("#uploadErr").classList.remove("show");
   drop.style.display = "none"; $("#file").classList.add("show");
   $("#fileTitle").textContent = u.title;
@@ -176,7 +179,7 @@ function summary(){
 
 /* ---------- preview ---------- */
 const jobBody = () => ({upload_id: state.upload.upload_id, voice: state.voice, speed: state.speed, music: state.music,
-                        music_volume: state.volume, quality: state.quality});
+                        music_volume: state.volume, quality: state.quality, cast: state.cast || {}});
 const waitText = x => x.waiting_for ? `Waiting for “${x.waiting_for}” to finish first` : "Starting…";
 function describe(j){
   const o = state.options, v = o.voices.find(x => x.id === j.voice)?.name || j.voice;
@@ -272,9 +275,9 @@ function renderJob(j){
 function showResult(j){
   view("result"); $("#createChanged").hidden = true;
   if(state.upload && j.upload_id === state.upload.upload_id){
-    const k = [j.upload_id, j.voice_requested || j.voice, j.speed, j.music, j.music_volume].join("|") + "|" + j.quality;
+    const k = [j.upload_id, j.voice_requested || j.voice, j.speed, j.music, j.music_volume, JSON.stringify(sortedCast(j.cast))].join("|") + "|" + j.quality;
     if(!j.voice_note) state.made[k] = j;                                  // a video in a fallback voice isn't the one asked for
-    state.lastJob = {upload: j.upload_id, voice: j.voice_requested || j.voice, music: j.music, volume: j.music_volume, quality: j.quality};
+    state.lastJob = {upload: j.upload_id, voice: j.voice_requested || j.voice, music: j.music, volume: j.music_volume, quality: j.quality, cast: j.cast || {}};
   }
   const note = $("#resNote"); note.hidden = !j.voice_note;
   if(j.voice_note) note.innerHTML = `<b>Not the voice you chose.</b> ${esc(j.voice_note)} Choose the voice again later (or another one) and press Create video.`;
@@ -352,7 +355,8 @@ async function reopen(j){
     state.speed = st.speed;
     [["#vol", "volume", st.music_volume], ["#qual", "quality", st.quality]].forEach(([sel, key, v]) => {
       state[key] = v; document.querySelectorAll(`${sel} button`).forEach(b => b.setAttribute("aria-checked", b.dataset.v === v)); });
-    state.lastJob = {upload: r.upload.upload_id, voice: st.voice, music: st.music, volume: st.music_volume, quality: st.quality};
+    state.cast = st.cast || {}; renderCast();
+    state.lastJob = {upload: r.upload.upload_id, voice: st.voice, music: st.music, volume: st.music_volume, quality: st.quality, cast: state.cast};
     state.made[fullKey()] = j;
     view("result"); summary();
   }catch(err){ toast(err.message); }
@@ -373,6 +377,7 @@ async function openPackage(files){
     state.speed = st.speed;
     [["#vol", "volume", st.music_volume], ["#qual", "quality", st.quality]].forEach(([sel, key, v]) => {
       state[key] = v; document.querySelectorAll(`${sel} button`).forEach(b => b.setAttribute("aria-checked", b.dataset.v === v)); });
+    state.cast = st.cast || {}; renderCast();
     view("create"); summary();
     toast(`Opened “${r.name}”${r.clips_added ? ` with ${r.clips_added} voice clips` : ""}.${r.project ? " It's also in your modules on the Write page." : ""}`);
     $("#cardCreate").scrollIntoView({behavior: "smooth", block: "center"});
@@ -380,6 +385,60 @@ async function openPackage(files){
 }
 $("#pkgDir").addEventListener("change", e => { openPackage([...e.target.files]); e.target.value = ""; });
 $("#pkgZip").addEventListener("change", e => { openPackage([...e.target.files]); e.target.value = ""; });
+
+/* ---------- characters: each one's voice for this video (the narrator is chosen above) ---------- */
+state.cast = {};                                        // character -> voice chosen for this video, only where it differs from the module's own
+let castVoices = null;
+async function castVoiceList(){ if(!castVoices){ try{ castVoices = (await api("/api/voices/characters")).voices; }catch(e){ castVoices = []; } } return castVoices; }
+const castValue = (id, pitch, pitched) => id + (pitch && pitch !== "0" && !pitched ? " " + pitch : "");
+async function renderCast(){
+  const u = state.upload, cast = (u && u.cast) || [];
+  $("#castBox").hidden = !cast.length; if(!cast.length) return;
+  const list = await castVoiceList(), groups = [...new Set(list.map(v => v.group))];
+  $("#castRows").innerHTML = cast.map((c, i) => {
+    const own = castValue(c.choice, c.pitch, false), chosen = state.cast[c.name] || own;
+    const [id, lift] = (chosen.match(/^(\S+)(?: ([+-]\d{1,2}))?$/) || [, chosen, "0"]).slice(1);
+    const opts = groups.map(g => `<optgroup label="${esc(g)}">` + list.filter(v => v.group === g).map(v =>
+      `<option value="${esc(v.id)}" data-pitched="${v.pitched ? 1 : ""}" ${v.id === id ? "selected" : ""}>${esc(v.name)}: ${esc(v.description)}</option>`).join("") + `</optgroup>`).join("");
+    const known = list.some(v => v.id === id);
+    return `<div class="cast-row${state.cast[c.name] ? " changed" : ""}" data-i="${i}">
+      ${c.picture ? `<img class="cast-pic" src="/api/media/${encodeURIComponent(c.picture)}/preview" alt="">` : `<div class="cast-pic none">${esc(c.name[0])}</div>`}
+      <div class="cast-name"><b>${esc(c.name)}</b><small>${c.lines} line${c.lines === 1 ? "" : "s"}${c.sex ? " · " + c.sex : ""}</small></div>
+      <select class="cast-voice" aria-label="${esc(c.name)}'s voice">${known ? "" : `<option value="${esc(id)}" selected>${esc(id)} (this module's)</option>`}${opts}</select>
+      <select class="cast-pitch" aria-label="${esc(c.name)}'s pitch" title="Lift a voice to make it sound more like a character">
+        ${[["0", "Natural pitch"], ["+2", "A little higher"], ["+4", "Higher, playful"], ["+6", "Cartoon"], ["-2", "A little lower"]].map(([v, l]) => `<option value="${v}" ${v === (lift || "0") ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <button class="play" type="button" aria-label="Listen to ${esc(c.name)}'s voice">${playSvg}</button>
+      <div class="cast-foot">${state.cast[c.name] ? `<span>Changed for this video.</span><button class="link" type="button" data-cast="reset">Back to ${esc(c.name)}'s own</button>` : `<span>${esc(c.name)}'s own voice in this module.</span>`}
+        ${c.picture ? `<button class="link" type="button" data-cast="save" title="Use this voice for ${esc(c.name)} in every module from now on">Make it ${esc(c.name)}'s voice everywhere</button>` : ""}</div>
+    </div>`;
+  }).join("");
+  $("#castRows").querySelectorAll(".cast-row").forEach(row => {
+    const v = row.querySelector(".cast-voice"), p = row.querySelector(".cast-pitch");
+    const fix = () => { const o = v.selectedOptions[0]; p.disabled = !!(o && o.dataset.pitched); if(p.disabled) p.value = "0"; }; fix();
+  });
+}
+function castChoiceOf(row){
+  const v = row.querySelector(".cast-voice"), p = row.querySelector(".cast-pitch"), o = v.selectedOptions[0];
+  return castValue(v.value, p.value, !!(o && o.dataset.pitched));
+}
+$("#castRows").addEventListener("change", e => {
+  const row = e.target.closest(".cast-row"); if(!row) return;
+  const c = state.upload.cast[+row.dataset.i], val = castChoiceOf(row), own = castValue(c.choice, c.pitch, false);
+  if(val === own) delete state.cast[c.name]; else state.cast[c.name] = val;
+  renderCast(); summary(); afterChange();
+});
+$("#castRows").addEventListener("click", async e => {
+  const row = e.target.closest(".cast-row"); if(!row) return;
+  const c = state.upload.cast[+row.dataset.i];
+  if(e.target.closest(".play")){ const b = e.target.closest(".play"); preview(b, `/api/voice-sample/${encodeURIComponent(castChoiceOf(row))}`); return; }
+  const act = e.target.closest("[data-cast]")?.dataset.cast;
+  if(act === "reset"){ delete state.cast[c.name]; renderCast(); summary(); afterChange(); }
+  if(act === "save"){
+    try{ await post(`/api/media/${encodeURIComponent(c.picture)}`, {voice: castChoiceOf(row)}, "PATCH");
+      toast(`${c.name} now speaks with this voice in every module (new designs and updates; this video uses it already).`); }
+    catch(err){ toast(err.message); }
+  }
+});
 
 /* ---------- start ---------- */
 (async () => {

@@ -65,7 +65,7 @@ def write(folder, job, res, project=None, module_doc=None):
            "voice": job.get("voice_requested") or job["voice"], "voice_used": res.get("voice", job["voice"]),
            "voice_note": res.get("voice_note", ""), "speed": job["speed"], "music": job["music"], "music_file": music,
            "music_volume": job.get("music_volume", "balanced"), "quality": job.get("quality", "1440p"),
-           "pacing_hold": job.get("hold"), "project": project, "narration": clips}
+           "pacing_hold": job.get("hold"), "project": project, "narration": clips, "cast": job.get("cast") or {}}
     (folder / "video.json").write_text(json.dumps(how, indent=1), encoding="utf-8")
     d = int(how["duration"])
     rows = [(f"{stem}.mp4", f"the video ({d // 60}:{d % 60:02d})"), (f"{stem}.srt / .vtt", "captions, for your learning platform or video player"),
