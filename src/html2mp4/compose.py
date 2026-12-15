@@ -423,9 +423,18 @@ PLAYER_JS = r"""/*h2m:player-js*/
     if (tail.length) return runActs(my, si, tail, function(){ settle(my); });
     settle(my);
   }
+  // pauses that follow the writing (the video uses the same rule): longer after a question, an exclamation or a trailing thought;
+  // a [pause] written in the script sets its own length, and one at the start of a sentence waits before it
+  function dlOf(si, ci){ var o = {}, v = (scenes[si].dl || {})[ci]; (v || '').split(';').forEach(function(p){ var kv = p.split('='); if (kv[1] != null) o[kv[0]] = kv[1]; }); return o; }
+  function gapAfter(si, ci){
+    var d = dlOf(si, ci), t = (scenes[si].chunks[ci] || '').replace(/["”’')\s]+$/, '');
+    if (d.pause != null) return parseFloat(d.pause) || 0;
+    return /\?$/.test(t) ? 0.85 : /(\.\.\.|…|:|—|–)$/.test(t) ? 0.75 : /!$/.test(t) ? 0.55 : 0.45;
+  }
+  function beforeOf(si, ci){ return parseFloat(dlOf(si, ci).before) || 0; }
   function settle(my){
     var next = flat[pos + 1], leaving = next && next[0] !== flat[pos][0], h = scenes[flat[pos][0]].hold;
-    var gap = 450 + (leaving ? 700 + 1000 * (h != null ? h : (window.__h2mHold || 0)) : 0);     // a slide's own Hold: wins over the Studio's pacing
+    var gap = 1000 * gapAfter(flat[pos][0], flat[pos][1]) + (leaving ? 700 + 1000 * (h != null ? h : (window.__h2mHold || 0)) : 0);     // a slide's own Hold: wins over the Studio's pacing
     timers.push(setTimeout(function(){ if (token !== my || !playing) return; if (pos >= flat.length - 1) { pause(); return; } pos++; playStep(); }, gap / rate));
   }
   function armEstimate(text, my, factor){        // when no word timing is available: appear after about 0.42 s per word
@@ -500,8 +509,13 @@ PLAYER_JS = r"""/*h2m:player-js*/
     if (ci === 0) openSlide(si);
     runActs(my, si, list, function(){ begin(my); });
   }
-  function begin(my){
-    showStep(true);
+  function begin(my, waited){
+    var b = waited ? 0 : beforeOf(flat[pos][0], flat[pos][1]);
+    if (b) {                                         // a [pause] before the sentence: a new slide is already up while it waits
+      if (flat[pos][1] === 0) showStep(true);
+      timers.push(setTimeout(function(){ if (token === my) begin(my, flat[pos][1] === 0 ? 'shown' : true); }, b * 1000 / rate)); return;
+    }
+    if (waited !== 'shown') showStep(true);
     var text = flat[pos][2];
     if (mode === 'studio' && studio) return playStudio(my);
     if (window.speechSynthesis && voice) { armEstimate(text, my, 1.7); return speakBrowser(my); }
@@ -706,17 +720,20 @@ def _voice_of(name, spec):
 
 def scenes_js(module):
     """The narration as the page's script: `var voices` (the speakers other than the narrator and their voices, when there are any) and
-    `var scenes`, one entry per slide with its sentences verbatim, its own hold, and who says which sentence (`who`, by index)."""
+    `var scenes`, one entry per slide with its sentences verbatim, its own hold, who says which sentence (`who`, by index) and how a
+    sentence is delivered (`dl`, by index: pauses, pace and tone written into the script)."""
     ids = scene_ids(module)
     chunks = ([module.intro] if module.intro else []) + [s.say for s in module.slides]
     holds = ([None] if module.intro else []) + [s.hold for s in module.slides]
     whos = ([module.intro_speakers] if module.intro else []) + [s.speakers for s in module.slides]
+    dls = ([getattr(module, "intro_delivery", {})] if module.intro else []) + [getattr(s, "delivery", {}) for s in module.slides]
     voices = {k: _voice_of(k, v) for k, v in (module.voices or {}).items() if any(k in w for w in whos)}
-    def one(sid, c, h, w):
+    def one(sid, c, h, w, d):
         who = {str(i): x for i, x in enumerate(w) if x}
+        dl = {str(i): x for i, x in (d or {}).items() if x}
         return (f"  {{id:'{sid}', {f'hold:{h:g}, ' if h is not None else ''}{f'who:{json.dumps(who, ensure_ascii=False)}, ' if who else ''}"
-                f"chunks:{json.dumps(c, ensure_ascii=False)}}}")
-    body = ",\n".join(one(*x) for x in zip(ids, chunks, holds, whos))
+                f"{f'dl:{json.dumps(dl)}, ' if dl else ''}chunks:{json.dumps(c, ensure_ascii=False)}}}")
+    body = ",\n".join(one(*x) for x in zip(ids, chunks, holds, whos, dls))
     head = f"var voices = {json.dumps(voices, ensure_ascii=False)};\n" if voices else ""
     return (head + f"var scenes = [\n{body}\n];").replace("</", "<\\/")      # "</" escaped so it can't end the script block
 

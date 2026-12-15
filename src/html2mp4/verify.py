@@ -138,7 +138,7 @@ def stem(word):
 
 def vocabulary(module, extra=()):
     texts = [module.title, module.subtitle, *module.intro, *extra]
-    for s in module.slides: texts += [s.title, s.screen, s.note, *s.say, *s.show]
+    for s in module.slides: texts += [s.title, s.screen, s.note, *s.say, *s.show, *getattr(s, "maps", [])]   # a map's places are the author's words
     return {stem(w) for w in words_of(" ".join(texts))}
 
 

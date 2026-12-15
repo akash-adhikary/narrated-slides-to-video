@@ -14,7 +14,7 @@ import base64, html as _html, io, json, os, pathlib, re, threading, time
 from PIL import Image, ImageOps
 
 MEDIA = pathlib.Path(os.environ.get("HTML2MP4_MEDIA", pathlib.Path(os.environ.get("HTML2MP4_OUTPUT", pathlib.Path.home() / "Downloads" / "Narrated Videos")) / "Media"))
-KINDS = ("mascot", "logo", "icon", "photo", "background", "other")
+KINDS = ("mascot", "logo", "icon", "photo", "map", "background", "other")
 MAX_SIDE, MAX_UPLOAD, MAX_FRAMES = 2400, 25 * 1024 * 1024, 48
 SAM_MODEL = "facebook/sam-vit-base"
 _lock = threading.RLock()
@@ -511,7 +511,7 @@ SPRITE_CSS = """/*h2m:media*/
 #stage.speaking:not([data-speaker]) .slide.active .h2m-sprite.h2m-talk:not([data-speaker]){animation-name:h2m-sprite;animation-iteration-count:infinite}
 .h2m-sprite.h2m-char{animation-name:h2m-sprite-x;animation-iteration-count:infinite;background-position-y:0;position:relative}
 .h2m-sprite.h2m-char::after{content:"";position:absolute;inset:0;background-image:inherit;background-size:inherit;background-repeat:no-repeat;
-  background-position:0 100%;animation:inherit;animation-name:h2m-sprite-x;opacity:0;transition:opacity .16s ease}
+  background-position:0 100%;animation:inherit;animation-name:h2m-sprite-x;opacity:0;transition:opacity .24s ease}
 #stage.speaking:not([data-speaker]) .slide.active .h2m-sprite.h2m-char:not([data-speaker])::after{opacity:1}
 @keyframes h2m-sprite{to{background-position:100% 0}}
 @keyframes h2m-sprite-x{to{background-position-x:100%}}
@@ -1319,6 +1319,40 @@ def _busiest(src, a, b, n, fps):
     return at
 
 
+def _head(frames):
+    """Where the head is in each frame: the centre of the picture's top two-fifths, as (x, y) in fractions of the frame."""
+    import numpy as np
+    out = []
+    for f in frames:
+        a = np.asarray(f.convert("RGBA").getchannel("A")) > 128
+        top = a[: max(1, int(a.shape[0] * 0.4))]
+        ys, xs = np.nonzero(top)
+        out.append((xs.mean() / a.shape[1], ys.mean() / a.shape[0]) if len(xs) else (np.nan, np.nan))
+    return np.array(out)
+
+
+def _steadiest(src, spans, n, fps, rest):
+    """The start (in seconds) of `n` frames inside the `spans` where the character talks, chosen so the head stays near where it rests (`rest`:
+    (x, y) in fractions) and moves little: a talking loop whose head swings, or sits elsewhere than the idle loop's, makes the character jolt
+    whenever it starts or stops speaking. Among steady stretches, the one where the picture moves most (the mouth working) wins ties."""
+    import numpy as np
+    best, at = None, None
+    for a, b in spans:
+        fr = video_frames(src, a, b, fps, max_side=240)
+        if len(fr) < n: continue
+        head = _head(fr)
+        g = [np.asarray(f.convert("L"), np.float32) * (np.asarray(f.convert("RGBA").getchannel("A"), np.float32) / 255) for f in fr]
+        moves = np.array([np.abs(g[i + 1] - g[i]).mean() for i in range(len(g) - 1)] + [0.0])
+        for i in range(0, len(fr) - n + 1):
+            h = head[i:i + n]
+            if np.isnan(h).any(): continue
+            travel = float(np.ptp(h[:, 0]) + np.ptp(h[:, 1]))
+            away = float(np.hypot(*(h.mean(0) - np.asarray(rest))))
+            score = travel + 1.5 * away - 0.002 * float(moves[i:i + n].mean())
+            if best is None or score < best: best, at = score, a + i / fps
+    return at
+
+
 def video_character(src, params, name=None, status=None):
     """A talking character made from a clip of it speaking: the idle loop from where it is quiet, the talking loop from where it speaks (found
     from the clip's sound unless given as `idle`/`talk` [start, end]). Each loop plays forward then back, so it joins up smoothly. The picture is
@@ -1338,19 +1372,49 @@ def video_character(src, params, name=None, status=None):
     gap = lambda q: max(talk[0] - q[1], q[0] - talk[1], 0)
     idle = params.get("idle") or min((q for q in quiet if q[1] - q[0] >= 0.6), key=gap, default=_longest(quiet, 0, secs))
     if not idle or idle[1] - idle[0] < 0.4: idle = (max(0, talk[0] - 1.6), talk[0])
-    fps, per = int(params.get("fps", 12)), int(params.get("frames", 10))             # frames each way of a loop (few, so each can be sharp)
-    def loop(a, b, busiest=False):
-        n = min(per, max(4, int((b - a) * fps)))
-        a2 = _busiest(src, a, b, n, fps) if busiest and b - a > n / fps + 0.25 else max(a, (a + b) / 2 - n / fps / 2)
+    # 20 frames a second, 12 each way: smooth, and the sheet (22 frames a row) still fits WebP's width at full size
+    fps, per = int(params.get("fps", 20)), int(params.get("frames", 12))
+    def grab(a2, n):
         fr = video_frames(src, a2, a2 + (n + 1) / fps, fps)[:n]                    # (a frame of slack: a window off the clip's frame grid gives one fewer)
         return fr + fr[-2:0:-1]                                                    # forward, then back (without repeating the ends)
     if status: status("Making the idle and talking loops…")
-    idle_f, talk_f = loop(*idle), loop(*talk, busiest=True)
+    n_idle = min(per, max(4, int((idle[1] - idle[0]) * fps)))
+    idle_f = grab(max(idle[0], (idle[0] + idle[1]) / 2 - n_idle / fps / 2), n_idle)
+    import numpy as np
+    rest = np.nanmean(_head(idle_f), axis=0)
+    spans = [tuple(params["talk"])] if params.get("talk") else [tuple(x) for x in speech if x[1] - x[0] >= per / fps]
+    n_talk = min(per, max(4, int(max(b - a for a, b in spans) * fps))) if spans else per
+    start = _steadiest(src, spans, n_talk, fps, rest) if spans else None
+    if start is None: start = _busiest(src, talk[0], talk[1], n_talk, fps) if talk[1] - talk[0] > n_talk / fps + 0.25 else talk[0]
+    talk_f = grab(start, n_talk)
     k = min(len(idle_f), len(talk_f)); idle_f, talk_f = idle_f[:k], talk_f[:k]
     data, fw, fh = _sprite_rows([idle_f, talk_f])
     return _store(data, "webp", fw, fh, True, name or f"{src['name']} (character)", params.get("kind") or "mascot", src.get("description", ""),
                   src["id"], f"character from {src['name']}", {"frames": k, "fps": fps, "mode": "character", "rows": 2},
                   {**({"speaker": params["speaker"]} if params.get("speaker") else {}), **({"crop": src["crop"], "frame": src["frame"]} if src.get("crop") else {})})
+
+
+def remake_character(item_id, params=None, status=None):
+    """Make a character's idle and talking loops again from the clip it came from (after the loop-making improved), keeping the item itself:
+    its name, voice, actions and every module that uses it. Returns the updated item."""
+    it = get(item_id)
+    if not it or (it.get("animated") or {}).get("mode") != "character": raise MediaError("That isn't a talking character.")
+    src = get(it.get("parent") or "")
+    if not src or src.get("format") != "webm": raise MediaError("This character wasn't made from a video clip, so its loops can't be made again.")
+    fresh = video_character(src, {**(params or {}), "kind": it.get("kind")}, name=f"{it['name']} (remade)", status=status)
+    with _lock:
+        items = listing()
+        new = next(x for x in items if x["id"] == fresh["id"])
+        old = next(x for x in items if x["id"] == item_id)
+        data = (MEDIA / new["file"]).read_bytes()
+        (MEDIA / old["file"]).write_bytes(data)
+        (MEDIA / new["file"]).unlink(missing_ok=True)
+        old.update(w=new["w"], h=new["h"], bytes=len(data), animated=new["animated"], updated=time.time())
+        items = [x for x in items if x["id"] != new["id"]]
+        _save(items)
+    for d in (MEDIA / ".previews",):
+        for f in d.glob(f"{item_id}*") if d.exists() else []: f.unlink(missing_ok=True)
+    return get(item_id)
 
 
 # ---------------------------------------------------------------- sharing a character: one small file

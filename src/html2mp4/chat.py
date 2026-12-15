@@ -88,6 +88,11 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
   already gives each character its own. Keep a character's lines short, warm and in character (it greets, reacts, sums up, asks the viewer
   something), alternate with the narrator, and use at most one or two actions on a slide; never an action it can't do. When the person says
   "print what Spotter says" or "show his words", use `bubble`; when they say "just narrate" or "don't show the text", use `say`.
+- Delivery markers can go inside narration to direct the voice; they are never shown or read aloud and never need a redesign:
+  `[pause]` or `[pause 1.5s]` (silence: before the sentence if it starts it, otherwise after), `[slow]` / `[fast]`, and a tone such as
+  `[excited]`, `[curious]`, `[warm]`, `[serious]`, `[whispers]`, `[laughs]`. Use them sparingly, where a person reading aloud would:
+  a beat after a question the viewer should think about, a slower line for the key message, an excited reveal. When the person says
+  the voice sounds flat, rushed or robotic, or a transition feels abrupt, add a few of these rather than rewriting the words.
 # Writing narration
 - Write for the ear: short sentences (under 25 words), plain words, second person ("you"), one idea per sentence.
 - No bullet points, URLs, emoji or symbols. Spell out abbreviations and say numbers the way they are spoken ("R and D").
@@ -107,6 +112,11 @@ name and a description. You may also see images the person attached to their mes
   are separated by ` · `). Do it when asked, or suggest it where it clearly fits (the mascot greeting on the first slide, an office
   photo when that office is mentioned). The designer places it. A character marked "talks" moves its mouth while the narrator speaks:
   it works as the presenter.
+- Real photos (founders, people, offices, rooms, events) are what make a video feel made by people, not generated: when the library
+  has one that matches what a slide talks about, suggest it. The designer shows them like shared snapshots (white border, slight tilt).
+- To show places on a real map, add `Map: PLACE · PLACE` under the slide's heading (for example `Map: Mountain View, California ·
+  Bangalore, India`; a street address pins the exact spot). The studio makes the map (OpenStreetMap, pinned and labelled) when the
+  slide is designed, and adds it to the library. Use it when a slide names offices, cities or countries, instead of a drawn map.
 - To edit an image, use `image_ops`. Each op makes a NEW image in the library (the original stays). Ops: `crop` (box = the area to
   keep), `trim` (cut away transparent edges), `resize` (size = longest side in pixels), `rotate` (degrees), `flip` (direction
   "horizontal" or "vertical"), `remove_background` (box = the subject to keep, or null to let the studio find it), `convert`
@@ -116,7 +126,7 @@ name and a description. You may also see images the person attached to their mes
   best choice when someone wants a mascot to feel alive or present; needs a cut-out, so remove the background first; box null),
   `bob` (a gentle floating loop). Boxes are [left, top, right, bottom] as fractions of the image (0 to 1). `asset` is the image's ID, or "previous" for the
   result of the op before it, so you can chain (remove_background, then talk on "previous"). Give each result a short clear `name`,
-  and set `kind` (mascot, logo, icon, photo, background, other) when it changes. Unused fields are null.
+  and set `kind` (mascot, logo, icon, photo, map, background, other) when it changes. Unused fields are null.
 - An attached image is already in the library (its ID is given). Say what you did in one line; the new images appear in the chat.
 - Video clips are in the library too (marked "video clip"). `Image: NAME` puts one on a slide: it plays silently from when the slide
   appears. A clip of a character speaking can become a talking character with `character` (asset = the clip; the studio finds the
@@ -249,12 +259,15 @@ def diff(old_text, new_text):
     rows = []
     if old is None or old.intro != new.intro or old.title != new.title or old.subtitle != new.subtitle:
         rows.append({"slide": "s0", "title": new.title, "kind": "added" if old is None else "changed"})
-    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
+    elif old.intro_delivery != new.intro_delivery:
+        rows.append({"slide": "s0", "title": new.title, "kind": "timing"})
+    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
     olds, news = [] if old is None else [key(s) for s in old.slides], [key(s) for s in new.slides]
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, olds, news, autojunk=False).get_opcodes():
         if op == "equal":
             for k in range(j2 - j1):                                   # same words and look, different time on screen
-                if old.slides[i1 + k].hold != new.slides[j1 + k].hold:
+                o, n = old.slides[i1 + k], new.slides[j1 + k]
+                if o.hold != n.hold or o.delivery != n.delivery:
                     rows.append({"slide": f"s{j1 + k + 1}", "title": new.slides[j1 + k].title, "kind": "timing"})
             continue
         pair = min(i2 - i1, j2 - j1) if op == "replace" else 0

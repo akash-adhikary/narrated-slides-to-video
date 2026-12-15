@@ -37,6 +37,24 @@ idle loop, the speaking part its talking loop, with the background removed on th
 speaker's lines (see [A second speaker](#a-second-speaker-a-mascot-that-talks)). A clip made with an AI video tool (for example a
 mascot animated from its picture) is a good source.
 
+**Real photos feel real.** Photos of your founders, offices, rooms and events (kind *photo*) are shown like snapshots a colleague
+shared: large, with a white print border, a slight tilt and a soft shadow, two or three overlapping like prints on a desk, with a
+short caption only when the script names who or where. No filters, glossy cards or text over them. This, more than anything, makes a
+video feel made by people rather than generated.
+
+**Maps.** A `Map:` line under a slide's heading shows real places on a real map, pinned and labelled:
+
+```
+## Where we work
+Map: Mountain View, California · Bangalore, India · London, United Kingdom
+Say: Our headquarters is in Mountain View, California.
+```
+
+The places are found on OpenStreetMap and the map is drawn from its map tiles (credited in its corner, as OpenStreetMap asks) when
+the slide is designed; it lands in the media library as a *map*, so other slides and modules can use it too. A street address pins
+the exact spot; a name the map doesn't know ("ThoughtSpot, Mountain View, California") is pinned at the town and keeps your label.
+**Add a map** in the media library makes one without a script. The place names are sent to OpenStreetMap to find them.
+
 **Remove background** no longer needs a box when the picture has a plain backdrop: the subject is found by itself, and the backdrop
 is never mistaken for the subject.
 
@@ -136,6 +154,34 @@ quickly, give it more time in either of two ways:
 
 If the graphic would simply be better appearing earlier in the sentence, that is a change to how the slide looks: ask for it in the
 chat or in "Ask for a change".
+
+### Pauses, pace and tone
+
+The narrator reads like a person: a question, an exclamation or a trailing thought (“…”, a colon) gets a longer beat after it than
+a plain statement, so “Where do we go next?” lands before the answer. To direct the delivery yourself, write a marker in square
+brackets inside the narration. Markers are never shown on the slides or read aloud, and changing them never redesigns anything.
+
+| Marker | What it does |
+| --- | --- |
+| `[pause]`, `[pause 2s]` | A moment of silence: at the start of a sentence, before it; anywhere else, after it. Also `[beat]` (short) and `[long pause]`. |
+| `[slow]`, `[slower]`, `[fast]` | Say this sentence more slowly or quickly. |
+| `[excited]`, `[curious]`, `[warm]`, `[serious]`, `[whispers]`, `[laughs]`… | The tone of this sentence. ElevenLabs voices act on it (fully with the Expressive model); the voice on this computer ignores it. |
+
+    And where are we going? [pause 1.5s]
+    [excited] We're building the future of how businesses make decisions.
+
+Square brackets that aren't a marker, like `[sic]`, stay in the text as written.
+
+### Voices
+
+**Settings > Voice** chooses the default narrator. With an ElevenLabs API key saved there, an ElevenLabs voice (Jessica: bright,
+warm and upbeat) narrates by default, with natural inflection; each sentence is sent with the sentences around it, so the delivery
+flows like one read-through. The model can be **Natural** (most lifelike), **Expressive** (most emotional range, acts on tone
+markers) or **Fast** (half the credits). A Gemini API key (Google AI Studio) adds Google's 30 voices; with Flash 3.8 they act on
+tone markers too. A Groq key adds Canopy Labs' Orpheus voices (six expressive English voices; accept their terms once in Groq's playground).
+With several keys saved, the default narrator is ElevenLabs, then Google, then Groq, then the voice on this computer. Without a key, or if ElevenLabs can't be reached or the month's credits run out, the voice
+on this computer (Kokoro) is used, so a video is never stuck. Each sentence is voiced once and kept, so replaying, re-rendering or
+changing the music costs nothing; editing a sentence voices only that sentence again.
 
 ### A character that talks and acts (Spotter)
 

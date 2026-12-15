@@ -1,0 +1,366 @@
+"""Natural delivery: pauses, pace and tone written into a script; ElevenLabs voices with a Kokoro fallback; the upbeat music beds."""
+import base64, json
+
+import numpy as np
+import pytest
+
+from html2mp4 import cli, compose, config, elevenlabs, music, script
+
+
+@pytest.fixture(autouse=True)
+def own_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path / "cfg")
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "cfg" / "settings.json")
+    for k in ("ELEVENLABS_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"): monkeypatch.delenv(k, raising=False)
+    elevenlabs._VOICES["list"] = None
+
+
+# ---------------------------------------------------------------- markers
+
+def test_delivery_markers_are_taken_out_of_the_sentence():
+    assert script.delivery("Where do we go next? [pause 1.5s]") == ("Where do we go next?", "pause=1.5")
+    assert script.delivery("[pause] Next.") == ("Next.", "before=1")
+    assert script.delivery("[excited] Here we go!") == ("Here we go!", "tone=excited")
+    assert script.delivery("[slow] Take a breath [beat] and look.") == ("Take a breath and look.", "pause=0.6;pace=0.86")
+    assert script.delivery("[long pause] Ok.")[1] == "before=1.8"
+    assert script.delivery("[pause 99s] Ok.")[1] == "before=10"                    # capped
+    assert script.delivery("Data [sic] stays [Q3] as written.") == ("Data [sic] stays [Q3] as written.", "")   # unknown brackets are text
+    assert script.parse_delivery("before=0.5;pause=2;pace=0.86;tone=excited,bogus") == {"before": 0.5, "pause": 2.0, "pace": 0.86, "tone": ["excited"]}
+
+
+def test_a_marker_between_sentences_starts_the_next_one():
+    assert script.split_sentences("So far so good. [pause] Where do we go next? [excited] Let us see!") == \
+        ["So far so good.", "[pause] Where do we go next?", "[excited] Let us see!"]
+
+
+def test_both_script_formats_keep_delivery_beside_clean_sentences():
+    m = script.parse("Title: T\nSay: [warm] Welcome.\n## A\nSay: Where do we go next? [pause 2s]\nSay: [excited] Spotter knows!\n")
+    assert m.intro == ["Welcome."] and m.intro_delivery == {0: "tone=warm"}
+    assert m.slides[0].say == ["Where do we go next?", "Spotter knows!"] and m.slides[0].delivery == {0: "pause=2", 1: "tone=excited"}
+    s = script.parse("T\nScene 1: Start\nOn screen: a map\nWhere do we go next? [pause] [slow] Let's find out.\n")
+    assert s.slides[0].say == ["Where do we go next?", "Let's find out."] and s.slides[0].delivery == {1: "before=1;pace=0.86"}
+
+
+def test_a_delivery_only_edit_does_not_redesign():
+    from html2mp4 import studio
+    old = "Title: T\n## A\nSay: Where do we go next?\nSay: Here.\n"
+    new = "Title: T\n## A\nSay: Where do we go next? [pause 2s]\nSay: [excited] Here.\n"
+    assert studio.changed_slides(old, new) == []
+
+
+# ---------------------------------------------------------------- page and timeline
+
+def page_for(text):
+    m = script.parse(text)
+    return m, f'<div id="stage"><div id="s0"></div><div id="s1"></div></div><script>{compose.scenes_js(m)}</script>'
+
+
+def test_the_page_carries_delivery_and_the_renderer_reads_it():
+    m, page = page_for("Title: T\nSay: Hi.\n## A\nSay: Where next? [pause 2s]\nSay: [excited] [slow] Here!\n")
+    assert 'dl:{"0": "pause=2", "1": "pace=0.86;tone=excited"}' in compose.scenes_js(m)
+    sc = cli.load_scenes(page)
+    assert sc[1]["chunks"] == ["Where next?", "Here!"] and sc[1]["delivery"] == {0: {"pause": 2.0}, 1: {"pace": 0.86, "tone": ["excited"]}}
+    assert "delivery" not in sc[0]
+
+
+def test_pauses_follow_the_writing():
+    sc = {"chunks": ["A statement.", "A question?", "Wow!", "And then…", "Next: this", "Told."], "delivery": {5: {"pause": 2.0}}}
+    assert [cli.gap_after(sc, i) for i in range(6)] == [cli.CHUNK_GAP, 0.85, 0.55, 0.75, cli.CHUNK_GAP, 2.0]
+    assert cli.gap_after({"chunks": ['He said "why?"']}, 0) == 0.85                 # a closing quote doesn't hide the question
+
+
+def test_the_timeline_waits_where_the_script_says():
+    sr = cli.TTS_SR
+    one = np.zeros(sr, np.float32)                                                  # every sentence lasts 1 s
+    scenes = [{"id": "s1", "chunks": ["Where next?", "Here."], "delivery": {1: {"before": 1.5}}}]
+    events, clips, total = cli.build_timeline(scenes, [[one, one]], [{}])
+    t0, t1 = clips[0][0], clips[1][0]
+    assert abs((t1 - t0) - (1 + 0.85 + 1.5)) < 1e-6                               # question beat + the written pause
+    plain = [{"id": "s1", "chunks": ["Statement.", "Here."]}]
+    _, c2, _ = cli.build_timeline(plain, [[one, one]], [{}])
+    assert abs((c2[1][0] - c2[0][0]) - (1 + cli.CHUNK_GAP)) < 1e-6                 # unchanged for plain sentences
+
+
+def test_the_player_mirrors_the_pause_rule():
+    js = compose.PLAYER_JS
+    assert "function gapAfter(si, ci)" in js and "0.85" in js and "beforeOf(" in js
+
+
+def test_pace_and_tone_reach_the_voice():
+    sc = {"chunks": ["a", "b", "c"], "delivery": {1: {"pace": 0.86, "tone": ["excited"]}, 2: {"tone": ["warm"]}}}
+    assert cli.chunk_voice(sc, 0, "af_heart") == "af_heart"
+    assert cli.chunk_voice(sc, 1, "af_heart") == "af_heart|0|0.86"                  # Kokoro: pace only, the tone can't be acted on
+    assert cli.chunk_voice(sc, 2, "af_heart") == "af_heart"
+    assert cli.chunk_voice(sc, 1, "el:abcdefgh12") == "el:abcdefgh12|0|0.86|excited"
+    assert cli.voice_tone("el:abcdefgh12|0|0.86|excited") == ["excited"] and cli.split_voice("el:abcdefgh12|0|0.86|excited") == ("el:abcdefgh12", 0.0, 0.86)
+
+
+# ---------------------------------------------------------------- ElevenLabs
+
+def fake_response(text, sr=24000):
+    n = int(0.5 * sr)
+    pcm = (np.sin(np.linspace(0, 400, n)) * 12000).astype("<i2").tobytes()
+    chars = list(text)
+    return {"audio_base64": base64.b64encode(pcm).decode(), "alignment": {"characters": chars,
+            "character_start_times_seconds": [0.1 + 0.02 * i for i in range(len(chars))],
+            "character_end_times_seconds": [0.12 + 0.02 * i for i in range(len(chars))]}}
+
+
+def test_elevenlabs_voices_a_sentence_with_word_times_and_context(monkeypatch, tmp_path):
+    config.set_elevenlabs_key("k" * 32)
+    sent = []
+    def fake(path, body=None, api_key=None, timeout=60):
+        sent.append((path, body)); return fake_response(body["text"])
+    monkeypatch.setattr(elevenlabs, "_request", fake)
+    scenes = [{"chunks": ["Hello there.", "Where do we go next?"], "delivery": {1: {"tone": ["curious"]}}}]
+    audio = cli.synthesize(scenes, "el:voiceid1234", 0.9, tmp_path, timings=True)
+    assert len(audio[0]) == 2 and len(audio[0][0]) > 1000
+    (p1, b1), (p2, b2) = sent
+    assert p1.startswith("/v1/text-to-speech/voiceid1234/with-timestamps") and b1["model_id"] == elevenlabs.DEFAULT_MODEL
+    assert b1["next_text"] == "Where do we go next?" and b2["previous_text"] == "Hello there."    # the delivery flows
+    assert b1["voice_settings"]["speed"] == 1.0                                       # the Studio's 0.9 is ElevenLabs' natural 1.0
+    times = cli.word_times(scenes, "el:voiceid1234", 0.9, tmp_path)
+    assert [w for w, _ in times[0][1]] == ["where", "do", "we", "go", "next"]
+    assert cli.pending(scenes, "el:voiceid1234", 0.9, tmp_path, timings=True) == 0   # cached: no second request
+    config.set_elevenlabs_model("eleven_v3")                                         # another model is another clip
+    assert cli.pending(scenes, "el:voiceid1234", 0.9, tmp_path) == 2
+
+
+def test_v3_hears_the_tone_and_tags_are_not_words(monkeypatch):
+    sent = []
+    monkeypatch.setattr(elevenlabs, "_request", lambda path, body=None, **k: sent.append(body) or fake_response(body["text"]))
+    _, words = elevenlabs.synthesize("Let's go!", "v", "eleven_v3", 1.0, ["excited"])
+    assert sent[0]["text"] == "[excited] Let's go!" and "previous_text" not in sent[0]
+    assert [w for w, _ in words] == ["Let's", "go!"]
+    _, _ = elevenlabs.synthesize("Let's go!", "v", "eleven_multilingual_v2", 1.0, ["excited"])
+    assert sent[1]["text"] == "Let's go!" and sent[1]["voice_settings"]["style"] > 0.3      # other models: a livelier style instead
+
+
+def test_a_failing_elevenlabs_falls_back_to_kokoro(monkeypatch, tmp_path):
+    seen = []
+    def synth(scenes, voice, *a, **k):
+        seen.append(voice)
+        if voice.startswith("el:"): raise elevenlabs.ElevenLabsError("Your ElevenLabs credits for this month are used up.", fatal=True)
+        return [[np.zeros(2400, np.float32) for _ in sc["chunks"]] for sc in scenes]
+    monkeypatch.setattr(cli, "synthesize", synth)
+    monkeypatch.setattr(cli, "measure_page", lambda *a, **k: ([{}], [[]]))
+    monkeypatch.setattr(cli, "render_video", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("stop here")))
+    html = tmp_path / "m.html"
+    html.write_text('<title>T</title><div id="stage"><div id="s1"></div></div><script>var scenes = [\n  {id:\'s1\', chunks:["Hi."]}\n];</script>')
+    with pytest.raises(RuntimeError, match="stop here"):
+        cli.convert(html, tmp_path / "o.mp4", voice="el:voiceid1234", music="none")
+    assert seen == ["el:voiceid1234", config.KOKORO_DEFAULT]
+
+
+def test_the_default_narrator_is_elevenlabs_once_a_key_is_set():
+    assert config.narrator_voice() == config.KOKORO_DEFAULT
+    config.set_elevenlabs_key("k" * 32)
+    assert config.narrator_voice() == f"el:{elevenlabs.DEFAULT_VOICE}"
+    config.set_narrator_voice("am_michael")
+    assert config.narrator_voice() == "am_michael"                                   # a chosen Kokoro voice stays chosen
+    config.set_narrator_voice("el:someothervoice1")
+    config.clear_elevenlabs_key()
+    assert config.narrator_voice() == config.KOKORO_DEFAULT                          # no key: never an ElevenLabs voice
+
+
+def test_settings_save_a_verified_key_and_choose_voice_and_model(monkeypatch):
+    from fastapi.testclient import TestClient
+    from html2mp4 import studio
+    client = TestClient(studio.app)
+    monkeypatch.setattr(elevenlabs, "account", lambda key=None: {"ok": True, "used": 100, "limit": 10000, "tier": "free"})
+    monkeypatch.setattr(elevenlabs, "_request", lambda *a, **k: {"voices": [{"voice_id": "custom123456", "name": "Mark", "labels": {}}]})
+    v = client.get("/api/settings").json()["voice"]
+    assert v["narrator"] == "af_heart" and not v["elevenlabs_key"]["set"] and all(x["engine"].startswith("Kokoro") for x in v["voices"])
+    assert client.put("/api/settings/elevenlabs-key", json={"key": "short"}).status_code == 400
+    r = client.put("/api/settings/elevenlabs-key", json={"key": "sk_" + "a" * 40}).json()
+    assert r["elevenlabs_key"]["set"] and r["narrator"] == f"el:{elevenlabs.DEFAULT_VOICE}" and r["account"]["limit"] == 10000
+    assert "sk_aaaa" not in json.dumps(r)                                            # the key is never sent back
+    ids = [x["id"] for x in r["voices"]]
+    assert ids[0].startswith("el:") and "el:custom123456" in ids and "af_heart" in ids
+    r = client.put("/api/settings/voice", json={"voice": "el:custom123456", "model": "eleven_v3"}).json()
+    assert r["narrator"] == "el:custom123456" and r["model"] == "eleven_v3"
+    assert client.put("/api/settings/voice", json={"model": "nope"}).status_code == 400
+    o = client.get("/api/options").json()
+    assert o["default_voice"] == "el:custom123456" and o["default_music"] == music.DEFAULT
+    r = client.delete("/api/settings/elevenlabs-key").json()
+    assert r["narrator"] == "af_heart"
+
+
+# ---------------------------------------------------------------- music
+
+def test_upbeat_beds_are_offered_first_and_are_the_default():
+    from html2mp4 import studio
+    assert music.DEFAULT == "bright-groove" and music.STYLES[:2] == ("bright-groove", "upbeat-drive")
+    assert set(music.STYLES) <= set(studio.MUSIC_INFO) and "gentle-pulse" in music.STYLES   # the calm beds are still there
+
+
+def test_the_music_dips_under_the_voice_and_lifts_between_ideas(tmp_path):
+    sr = cli.SR
+    bed = tmp_path / "bed.wav"
+    import soundfile as sf
+    t = np.arange(12 * sr) / sr
+    sf.write(bed, np.stack([np.sin(2 * np.pi * 2000 * t), np.sin(2 * np.pi * 2000 * t)], 1) * 0.3, sr)     # a bright tone, in the speech band
+    voice = (np.sin(np.linspace(0, 2 * np.pi * 220 * 2, 2 * cli.TTS_SR)) * 0.3).astype(np.float32)
+    clips = [(1.0, voice, "a"), (3.4, voice, "b"), (8.0, voice, "c")]                # a short breath, then a long pause
+    work = tmp_path / "w"; work.mkdir()
+    out = cli.master_audio(clips, 11.0, bed, 12.0, work)
+    raw, _ = sf.read(work / "mix_raw.wav")
+    v, _ = sf.read(work / "voice.wav")
+    n = min(len(raw), len(v))
+    music_only = raw[:n, 0] - v[:n]
+    rms = lambda a, b: np.sqrt(np.mean(music_only[int(a * sr):int(b * sr)] ** 2))
+    speaking, long_pause = rms(1.5, 2.5), rms(6.0, 7.5)
+    assert 20 * np.log10(long_pause / speaking) > 12                                 # ducked + the speech-band dip, back up between ideas
+    assert out.exists()
+
+
+def test_the_assistant_lists_a_delivery_edit_as_timing():
+    from html2mp4 import chat
+    old = "Title: T\nSay: Hi.\n## A\nSay: Where next?\n"
+    assert chat.diff(old, "Title: T\nSay: Hi.\n## A\nSay: Where next? [pause 2s]\n") == [{"slide": "s1", "title": "A", "kind": "timing"}]
+    assert chat.diff(old, "Title: T\nSay: [warm] Hi.\n## A\nSay: Where next?\n") == [{"slide": "s0", "title": "T", "kind": "timing"}]
+
+
+# ---------------------------------------------------------------- Google (Gemini)
+
+def gemini_response(seconds=0.6):
+    from html2mp4 import googlevoice
+    n = int(seconds * googlevoice.SR)
+    pcm = (np.sin(np.linspace(0, 500, n)) * 9000).astype("<i2").tobytes()
+    return {"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "audio/L16;rate=24000", "data": base64.b64encode(pcm).decode()}}]}}]}
+
+
+def test_google_voices_a_sentence_told_how_to_read_it(monkeypatch, tmp_path):
+    from html2mp4 import googlevoice
+    config.set_google_key("A" * 39, ["gemini-2.5-flash-preview-tts"])                 # a key that only has the 2.5 model
+    sent = []
+    monkeypatch.setattr(googlevoice, "_request", lambda path, body=None, **k: sent.append((path, body)) or gemini_response())
+    scenes = [{"chunks": ["Hello there.", "Where do we go next?"], "delivery": {1: {"tone": ["curious"], "pace": 0.86}}}]
+    audio = cli.synthesize(scenes, "gg:Zephyr", 0.9, tmp_path, timings=True)
+    assert len(audio[0]) == 2 and len(audio[0][1]) > 1000
+    (p1, b1), (p2, b2) = sent
+    assert p1 == "/models/gemini-2.5-flash-preview-tts:generateContent"
+    assert b1["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Zephyr"
+    said = b2["contents"][0]["parts"][0]["text"]
+    assert said.endswith(":\nWhere do we go next?") and "curious" in said and "slower" in said
+    words = cli.word_times(scenes, "gg:Zephyr", 0.9, tmp_path)[0][1]
+    assert [w for w, _ in words] == ["where", "do", "we", "go", "next"] and words == sorted(words, key=lambda x: x[1])
+    assert cli.pending(scenes, "gg:Zephyr", 0.9, tmp_path, timings=True) == 0
+
+
+def test_google_waits_when_asked_to_slow_down(monkeypatch):
+    from html2mp4 import googlevoice
+    calls, slept = [], []
+    def req(path, body=None, **k):
+        calls.append(1)
+        if len(calls) == 1: raise googlevoice.GoogleVoiceError("slow down") from googlevoice._Wait(7.0)
+        return gemini_response()
+    monkeypatch.setattr(googlevoice, "_request", req)
+    monkeypatch.setattr(googlevoice.time, "sleep", slept.append)
+    googlevoice.synthesize("Hi.", "Puck")
+    assert len(calls) == 2 and slept == [8.0]
+
+
+def test_a_failing_google_voice_falls_back_too(monkeypatch, tmp_path):
+    from html2mp4 import googlevoice
+    seen = []
+    def synth(scenes, voice, *a, **k):
+        seen.append(voice)
+        if voice.startswith("gg:"): raise googlevoice.GoogleVoiceError("Google's free allowance for today is used up.", fatal=True)
+        return [[np.zeros(2400, np.float32) for _ in sc["chunks"]] for sc in scenes]
+    monkeypatch.setattr(cli, "synthesize", synth)
+    monkeypatch.setattr(cli, "measure_page", lambda *a, **k: ([{}], [[]]))
+    monkeypatch.setattr(cli, "render_video", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("stop here")))
+    html = tmp_path / "m.html"
+    html.write_text('<title>T</title><div id="stage"><div id="s1"></div></div><script>var scenes = [\n  {id:\'s1\', chunks:["Hi."]}\n];</script>')
+    with pytest.raises(RuntimeError, match="stop here"):
+        cli.convert(html, tmp_path / "o.mp4", voice="gg:Zephyr", music="none")
+    assert seen == ["gg:Zephyr", config.KOKORO_DEFAULT]
+
+
+def test_narrator_order_is_elevenlabs_then_google_then_kokoro():
+    from html2mp4 import googlevoice
+    config.set_google_key("A" * 39)
+    assert config.narrator_voice() == f"gg:{googlevoice.DEFAULT_VOICE}"
+    config.set_elevenlabs_key("k" * 32)
+    assert config.narrator_voice() == f"el:{elevenlabs.DEFAULT_VOICE}"
+    config.set_narrator_voice("gg:Puck")
+    assert config.narrator_voice() == "gg:Puck"
+    config.clear_google_key()
+    assert config.narrator_voice() == f"el:{elevenlabs.DEFAULT_VOICE}"
+
+
+def test_settings_save_a_verified_google_key(monkeypatch):
+    from fastapi.testclient import TestClient
+    from html2mp4 import googlevoice, studio
+    client = TestClient(studio.app)
+    monkeypatch.setattr(googlevoice, "account", lambda key=None: {"ok": True, "models": ["gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"]})
+    assert client.put("/api/settings/google-key", json={"key": "nope"}).status_code == 400
+    r = client.put("/api/settings/google-key", json={"key": "AIza" + "b" * 35}).json()
+    assert r["google_key"]["set"] and r["narrator"] == "gg:Zephyr" and r["google_model"] == "gemini-2.5-flash-preview-tts"
+    assert "bbbbbbbb" not in json.dumps(r) and any(v["id"] == "gg:Puck" for v in r["voices"])
+    assert client.put("/api/settings/google-key", json={"key": "AQ.Ab8R" + "c" * 40 + "_xW6sCPVCQ"}).status_code == 200   # the newer key format
+    r = client.put("/api/settings/voice", json={"voice": "gg:Puck", "google_model": "gemini-2.5-pro-preview-tts"}).json()
+    assert r["narrator"] == "gg:Puck" and r["google_model"] == "gemini-2.5-pro-preview-tts"
+    assert client.put("/api/settings/voice", json={"voice": "gg:NotAVoice"}).status_code == 400
+    assert client.delete("/api/settings/google-key").json()["narrator"] == "af_heart"
+
+
+def test_newer_gemini_models_get_tags_not_instructions():
+    from html2mp4 import googlevoice
+    assert googlevoice.prompt("Go!", ["excited"], 1.0, "gemini-3.8-flash-tts") == "[excited] Go!"
+    assert googlevoice.prompt("Go.", (), 0.86, "gemini-3.8-flash-tts") == "[slowly] Go."
+    assert googlevoice.prompt("Go.", (), 1.0, "gemini-3.8-flash-tts") == "Go."
+    assert googlevoice.prompt("Go!", ["excited"], 1.0, "gemini-2.5-flash-preview-tts").startswith("Read this aloud")
+    config.set_google_key("A" * 39, ["gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts"])
+    assert config.google_model() == "gemini-3.8-flash-tts"                            # the best model the key has
+
+
+# ---------------------------------------------------------------- Groq (Orpheus)
+
+def wav_bytes(seconds=0.5, sr=24000):
+    import io, soundfile as sf
+    b = io.BytesIO(); sf.write(b, (np.sin(np.linspace(0, 300, int(seconds * sr))) * 0.3).astype(np.float32), sr, format="WAV"); return b.getvalue()
+
+
+def test_groq_voices_a_sentence_with_directions_and_splits_long_ones(monkeypatch, tmp_path):
+    from html2mp4 import groqvoice
+    config.set_groq_key("gsk_" + "a" * 40)
+    sent = []
+    monkeypatch.setattr(groqvoice, "_request", lambda path, body=None, **k: sent.append((path, body)) or wav_bytes(sr=48000))
+    scenes = [{"chunks": ["Where do we go next?"], "delivery": {0: {"tone": ["cheerful"], "pace": 0.86}}}]
+    audio = cli.synthesize(scenes, "gq:hannah", 0.9, tmp_path, timings=True)
+    (path, body), = sent
+    assert path == "/audio/speech" and body == {"model": groqvoice.MODEL, "voice": "hannah", "input": "[cheerful] [slowly] Where do we go next?", "response_format": "wav"}
+    assert abs(len(audio[0][0]) / cli.TTS_SR - 0.5) < 0.1                          # resampled from 48 kHz
+    assert [w for w, _ in cli.word_times(scenes, "gq:hannah", 0.9, tmp_path)[0][0]] == ["where", "do", "we", "go", "next"]
+    sent.clear()
+    long = "Today, ThoughtSpot is a global AI company, headquartered in Mountain View, California, with a major engineering hub in Bangalore, India, and teams across the US, UK, Germany, Japan, Australia, and Canada."
+    groqvoice.synthesize(long, "troy")
+    assert len(sent) == 2 and all(len(b["input"]) <= 200 for _, b in sent) and " ".join(b["input"] for _, b in sent) == long
+
+
+def test_groq_explains_the_one_time_terms(monkeypatch):
+    import io, urllib.error
+    from html2mp4 import groqvoice
+    config.set_groq_key("gsk_" + "a" * 40)
+    def boom(*a, **k):
+        raise urllib.error.HTTPError("u", 400, "bad", {}, io.BytesIO(json.dumps({"error": {"message": "The model requires terms acceptance", "code": "model_terms_required"}}).encode()))
+    monkeypatch.setattr(groqvoice.urllib.request, "urlopen", boom)
+    with pytest.raises(groqvoice.GroqVoiceError, match="accept") as e: groqvoice.synthesize("Hi.", "hannah")
+    assert e.value.fatal
+
+
+def test_settings_save_a_verified_groq_key_and_narrator_order(monkeypatch):
+    from fastapi.testclient import TestClient
+    from html2mp4 import groqvoice, studio
+    client = TestClient(studio.app)
+    monkeypatch.setattr(groqvoice, "account", lambda key=None: {"ok": True, "voice_model": True})
+    assert client.put("/api/settings/groq-key", json={"key": "nope"}).status_code == 400
+    r = client.put("/api/settings/groq-key", json={"key": "gsk_" + "z" * 48}).json()
+    assert r["groq_key"]["set"] and r["narrator"] == "gq:hannah" and "zzzzzzzz" not in json.dumps(r)
+    assert [v["id"] for v in r["voices"] if v["engine"] == "Groq"][:2] == ["gq:hannah", "gq:autumn"]
+    config.set_google_key("A" * 39)
+    assert config.narrator_voice().startswith("gg:")                                 # Google comes before Groq
+    assert client.put("/api/settings/voice", json={"voice": "gq:troy"}).json()["narrator"] == "gq:troy"
+    assert client.delete("/api/settings/groq-key").json()["narrator"].startswith("gg:")

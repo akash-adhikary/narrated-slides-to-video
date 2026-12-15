@@ -34,6 +34,7 @@ dependencies = [
     "uvicorn>=0.29",
     "python-multipart>=0.0.9",
     "anthropic>=2.6",
+    "certifi>=2024.2",                     # trusted certificates for the voice services (python.org Python has none)
     "fonttools>=4.50",
     "pypdf>=5",
     "pillow>=10",
