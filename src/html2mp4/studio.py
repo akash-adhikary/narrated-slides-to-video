@@ -19,6 +19,14 @@ JOBS_FILE = HOME / "jobs.json"
 OUTPUT = pathlib.Path(os.environ.get("HTML2MP4_OUTPUT", pathlib.Path.home() / "Downloads" / "Narrated Videos"))
 
 
+BASE_PATH = os.environ.get("HTML2MP4_BASE_PATH", "").rstrip("/")      # e.g. /studio, behind https://bizapps.thoughtspot.dev/studio/
+
+
+def url(path):
+    """A link to one of the Studio's own addresses, for JSON: under the base path when the Studio is served under one (see basepath.py)."""
+    return BASE_PATH + path
+
+
 def uploads_dir():
     """Staged modules and music: the signed-in person's own folder in the hosted Studio, else UPLOADS."""
     return workspace.folder("uploads", UPLOADS)
@@ -1353,7 +1361,7 @@ media_jobs = {}                       # id -> an edit running in the background 
 
 
 def media_view(it):
-    view = {**it, "url": f"/api/media/{it['id']}/file", "preview": f"/api/media/{it['id']}/preview", "video": it["format"] in media.VIDEO_FORMATS}
+    view = {**it, "url": url(f"/api/media/{it['id']}/file"), "preview": url(f"/api/media/{it['id']}/preview"), "video": it["format"] in media.VIDEO_FORMATS}
     if (it.get("animated") or {}).get("mode") == "character":
         view["actor"] = {"clips": {k: {"clip": c, "seconds": (media.get(c) or {}).get("seconds", 0)} for k, c in (it.get("actions") or {}).items() if media.get(c)},
                          "motions": list(media.MOTIONS)}
@@ -1566,7 +1574,7 @@ def narration_ready(pid, v, scenes, pron, cache, files):
     if not all(f.exists() and f.with_suffix(".json").exists() for row in files for f in row): return None
     q = f"?v={v}" if v else ""
     return {"status": "done", "progress": 1.0, "label": "Ready", "error": "",
-            "urls": [[f"/api/projects/{pid}/narration/audio/{si}/{ci}{q}" for ci in range(len(row))] for si, row in enumerate(files)],
+            "urls": [[url(f"/api/projects/{pid}/narration/audio/{si}/{ci}{q}") for ci in range(len(row))] for si, row in enumerate(files)],
             "times": cli.word_times(scenes, narration_voice(), NARRATION_SPEED, cache, pron)}
 
 
@@ -1983,7 +1991,9 @@ def main():
     print(f"\n  html2mp4 Studio is running at {url}\n  Videos are saved to {OUTPUT}\n  Keep this window open while you work. Press Ctrl+C to quit.\n", flush=True)
     if not os.environ.get("HTML2MP4_NO_BROWSER"):
         threading.Timer(1.2, webbrowser.open, [url]).start()
-    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="*")
+    from html2mp4.basepath import BasePath
+    served = BasePath(app, BASE_PATH) if BASE_PATH else app               # under a path such as /studio (HTML2MP4_BASE_PATH)
+    uvicorn.run(served, host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="*")
 
 
 if __name__ == "__main__":

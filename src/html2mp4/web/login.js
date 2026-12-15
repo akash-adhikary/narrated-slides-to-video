@@ -10,7 +10,7 @@
   }
   function err(el, msg){ el.textContent = msg; el.hidden = !msg; }
   function showChange(){ $("#signIn").hidden = true; $("#change").hidden = false; $("#current").focus(); }
-  const next = () => location.replace("/");
+  const next = () => location.replace("./");                 // the Studio's home, wherever it is served (a site root or a path)
 
   fetch("/api/auth/me").then(r => r.json()).then(m => {
     if(m.user && m.user.must_change) showChange();
