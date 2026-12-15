@@ -469,7 +469,7 @@ def create_job(req: JobRequest, kind: str = "video"):
     sig = video_signature(text, req, music_arg)
     if kind == "video":                                     # this exact video was made already (and is still there): show it, nothing to redo
         for other in sorted(jobs.values(), key=lambda o: -o["created"]):
-            if workspace.mine(other) and other.get("sig") == sig and other["status"] == "done" and not other.get("voice_note") and all(pathlib.Path(f).exists() for f in (other.get("files") or {"x": "/nonexistent"}).values()):
+            if workspace.mine(other) and other.get("kind") != "preview" and other.get("sig") == sig and other["status"] == "done" and not other.get("voice_note") and all(pathlib.Path(f).exists() for f in (other.get("files") or {"x": "/nonexistent"}).values()):
                 return {**public(other), "reused": True}
     words = sum(len(c.split()) for s in cli.load_scenes(text) for c in s["chunks"])
     jid = uuid.uuid4().hex[:10]
