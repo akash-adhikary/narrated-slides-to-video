@@ -446,6 +446,20 @@ def _parse_scenes(text, title, subtitle):
     return m
 
 
+MAP_WORD = re.compile(r"\b((?:mind|site|process|journey|story|value|customer|concept|impact|org)\s+)?maps?\b", re.I)
+
+
+def hints(module):
+    """Gentle advice about a script that parses fine but is likely to come out other than the author meant. [{slide, message}]."""
+    out = []
+    for i, s in enumerate(module.slides):
+        asks = any(m for m in MAP_WORD.finditer(f"{s.note} {s.screen}") if not m.group(1))
+        if asks and not s.maps:                       # a map is only drawn from a real place list; otherwise the designer sketches its own
+            out.append({"slide": f"s{i + 1}", "message": f"Slide “{s.title}” asks for a map, but has no Map: line, so the designer will draw its own sketch. "
+                                                         "For a real map, add one under the heading, such as “Map: Mountain View, California · London, United Kingdom”."})
+    return out
+
+
 EXAMPLE = """Title: Giving Feedback That Lands
 Subtitle: Manager Essentials · Module 2
 Say: Welcome to module two of Manager Essentials.

@@ -53,7 +53,8 @@ Say: Our headquarters is in Mountain View, California.
 The places are found on OpenStreetMap and the map is drawn from its map tiles (credited in its corner, as OpenStreetMap asks) when
 the slide is designed; it lands in the media library as a *map*, so other slides and modules can use it too. A street address pins
 the exact spot; a name the map doesn't know ("ThoughtSpot, Mountain View, California") is pinned at the town and keeps your label.
-**Add a map** in the media library makes one without a script. The place names are sent to OpenStreetMap to find them.
+If a slide's `Note:` (or `On screen:`) asks for a map but there is no `Map:` line, the Write page says so under the script, because
+without it the designer sketches a map of its own. **Add a map** in the media library makes one without a script. The place names are sent to OpenStreetMap to find them.
 
 **Remove background** no longer needs a box when the picture has a plain backdrop: the subject is found by itself, and the backdrop
 is never mistaken for the subject.

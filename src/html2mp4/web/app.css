@@ -348,6 +348,8 @@
 .script-area:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .script-status{min-height:22px;margin-top:10px;font-size:13.5px;color:var(--muted)}
 .script-status.ok{color:var(--ok)} .script-status.err{color:var(--err)}
+.script-hints{margin-top:6px;font-size:13px;color:#a15c00;background:#fff3e0;border-radius:10px;padding:8px 12px}
+.script-hints p+p{margin-top:4px}
 .w-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
 .w-alt{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;font-size:13px;color:var(--muted);flex-wrap:wrap}
 .w-alt .text-btn{margin-top:0}

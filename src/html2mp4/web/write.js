@@ -25,15 +25,20 @@ document.addEventListener("visibilitychange", () => { if(document.visibilityStat
 /* ---------- the script box ---------- */
 const box = $("#wScript");
 box.addEventListener("input", () => { clearTimeout(W.parseTimer); W.parseTimer = setTimeout(parseNow, 450); draft.set(box.value); updateButtons(); });
+function showHints(list){                                                  // advice about a script that is valid but may not come out as meant
+  const el = $("#wHints"); el.hidden = !(list && list.length);
+  el.innerHTML = (list || []).map(h => `<p>${esc(h.message)}</p>`).join("");
+}
 async function parseNow(){
   const text = box.value;
-  if(!text.trim()){ W.outline = null; $("#wStats").textContent = ""; $("#wStatus").textContent = ""; $("#wStatus").className = "script-status"; updateButtons(); return; }
+  if(!text.trim()){ W.outline = null; $("#wStats").textContent = ""; showHints([]); $("#wStatus").textContent = ""; $("#wStatus").className = "script-status"; updateButtons(); return; }
   try{
     const o = W.outline = await post("/api/write/parse", {script: text});
     $("#wStats").textContent = `${o.slides.length} slides · ${o.sentences} sentences · about ${Math.max(1, Math.round(o.seconds / 60))} min`;
     $("#wStatus").className = "script-status ok"; $("#wStatus").textContent = `“${o.title}”: ready to design.`;
+    showHints(o.hints);
   }catch(err){
-    W.outline = null; $("#wStats").textContent = "";
+    W.outline = null; $("#wStats").textContent = ""; showHints([]);
     const fresh = /no slides/i.test(err.message);                          // a new module is just its title: not an error yet
     $("#wStatus").className = "script-status" + (fresh ? "" : " err");
     $("#wStatus").textContent = fresh ? "Nothing to design yet. Write your first slide, or ask the assistant to write the script." : err.message;

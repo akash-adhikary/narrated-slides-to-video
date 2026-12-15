@@ -616,7 +616,7 @@ design_lock = threading.Lock()            # one design at a time: each uses the 
 def outline(m):
     return {"title": m.title, "subtitle": m.subtitle, "sentences": m.sentences, "words": m.words,
             "seconds": round(m.words / 2.2 + m.sentences * 0.45 + len(m.slides) * 0.9 + 2.2),
-            "intro": m.intro, "slides": [dataclasses.asdict(x) | {"id": f"s{i + 1}"} for i, x in enumerate(m.slides)]}
+            "intro": m.intro, "slides": [dataclasses.asdict(x) | {"id": f"s{i + 1}"} for i, x in enumerate(m.slides)], "hints": script.hints(m)}
 
 
 def parse_or_422(text, title=None, subtitle=None):
