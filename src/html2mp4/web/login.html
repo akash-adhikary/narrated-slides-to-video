@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Narrated Slides Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316161a'/%3E%3Cpath d='M13 10.5v11l9-5.5z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="auth-body">
+<main class="auth-main">
+  <div class="auth-brand"><div class="mark"><svg viewBox="0 0 10 12"><path d="M0 0v12l10-6z"/></svg></div><div class="brand">Narrated Slides <span>Studio</span></div></div>
+
+  <section class="card auth-card" id="signIn">
+    <h1>Sign in</h1>
+    <p class="auth-sub">Use the username and password your admin gave you.</p>
+    <form id="signInForm" class="auth-form" autocomplete="on">
+      <label>Username<input id="username" name="username" autocomplete="username" required autofocus></label>
+      <label>Password<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+      <p class="auth-err" id="signInErr" role="alert" hidden></p>
+      <button class="btn" type="submit" id="signInGo">Sign in</button>
+    </form>
+  </section>
+
+  <section class="card auth-card" id="change" hidden>
+    <h1>Choose a new password</h1>
+    <p class="auth-sub" id="changeSub">Your password was set by an admin. Choose your own to continue.</p>
+    <form id="changeForm" class="auth-form" autocomplete="off">
+      <label>Current password<input id="current" type="password" autocomplete="current-password" required></label>
+      <label>New password <small>at least 10 characters</small><input id="newPw" type="password" autocomplete="new-password" minlength="10" required></label>
+      <label>New password again<input id="newPw2" type="password" autocomplete="new-password" minlength="10" required></label>
+      <p class="auth-err" id="changeErr" role="alert" hidden></p>
+      <button class="btn" type="submit" id="changeGo">Save and continue</button>
+    </form>
+  </section>
+
+  <p class="auth-foot">An internal tool for making narrated training videos. Ask your admin for an account.</p>
+</main>
+<script src="/static/login.js"></script>
+</body>
+</html>

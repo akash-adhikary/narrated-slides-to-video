@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin · Narrated Slides Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316161a'/%3E%3Cpath d='M13 10.5v11l9-5.5z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top" id="top">
+  <div class="top-in">
+    <div class="mark"><svg viewBox="0 0 10 12"><path d="M0 0v12l10-6z"/></svg></div>
+    <div class="brand">Narrated Slides <span>Studio</span></div>
+    <nav class="tabs" aria-label="Sections"><a href="/#write">Write</a><a href="/#create">Create video</a><a href="/#settings">Settings</a><a href="/admin" aria-current="page">Admin</a></nav>
+    <span class="user-chip" id="userChip"></span>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <div class="card-h"><h2>People</h2><p id="userCount"></p></div>
+    <p class="admin-sub">Everyone here can sign in to the Studio. Admins also manage people, the team's API keys and settings.</p>
+    <form class="admin-add" id="addForm" autocomplete="off">
+      <input id="newName" placeholder="Username, e.g. stella.carvalho" aria-label="Username" required>
+      <label class="admin-check"><input type="checkbox" id="newAdmin"> Admin</label>
+      <button class="btn-2 sm" type="submit">Add person</button>
+    </form>
+    <div class="admin-temp" id="tempBox" hidden role="status">
+      <div><b id="tempWho"></b> can sign in with this temporary password. It's shown only once: send it to them privately. They choose their own at first sign-in.</div>
+      <div class="admin-temp-pw"><code id="tempPw"></code><button class="link" type="button" id="tempCopy">Copy</button><button class="link" type="button" id="tempClose">Done</button></div>
+    </div>
+    <table class="admin-table">
+      <thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead>
+      <tbody id="userRows"><tr><td colspan="5">Loading…</td></tr></tbody>
+    </table>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/static/common.js"></script>
+<script src="/static/admin.js"></script>
+</body>
+</html>

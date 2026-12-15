@@ -11,6 +11,9 @@ services:
     environment:
       PORT: "8765"
       RENDER_CONCURRENCY: "1"
+      # Sign-in, as on the server. Put ADMIN_USERNAME and ADMIN_INITIAL_PASSWORD in .env (never here), then:
+      # HTML2MP4_LOGIN: "1"
+      # HTML2MP4_COOKIE_SECURE: "0"     # only for plain http other than localhost
     env_file:
       - path: .env
         required: false

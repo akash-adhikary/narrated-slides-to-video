@@ -854,3 +854,39 @@ body[data-viewing] .script-editor{opacity:.8}
 .use-bar.mid i{background:#d99a00}.use-bar.low i{background:var(--err)}
 .use-row small{color:var(--muted);font-size:12.5px;line-height:1.5}
 #hUsage + p .link{margin-left:8px;font-size:13px}
+
+/* signing in (hosted Studio only): the sign-in page, the signed-in name in the header, and the admin page */
+.auth-body{display:grid;place-items:center;min-height:100vh}
+.auth-main{width:min(420px,92vw);padding:48px 0}
+.auth-brand{display:flex;align-items:center;gap:12px;justify-content:center;margin-bottom:22px}
+.auth-card h1{font:600 24px var(--display);letter-spacing:-.02em;margin:0 0 6px}
+.auth-sub{color:var(--muted);font-size:14px;margin:0 0 20px}
+.auth-form{display:flex;flex-direction:column;gap:14px}
+.auth-form label{display:flex;flex-direction:column;gap:7px;font-size:13px;font-weight:600;color:var(--ink-2)}
+.auth-form label small{font-weight:400;color:var(--muted)}
+.auth-form input{height:44px;border:1px solid var(--line);border-radius:12px;padding:0 14px;background:var(--surface-2);font:15px var(--font);color:var(--ink)}
+.auth-form input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.auth-form .btn{margin-top:6px;width:100%}
+.auth-err{margin:0;padding:9px 12px;border-radius:10px;background:var(--err-soft);color:var(--err);font-size:13.5px}
+.auth-foot{text-align:center;color:var(--muted);font-size:12.5px;margin-top:18px}
+.user-chip{display:inline-flex;align-items:center;gap:10px;margin-left:auto;font-size:13px}
+.user-chip .who{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-weight:600}
+body[data-signed-in] .top-in .top-link{margin-left:0}
+.admin-only-note{margin:0 0 16px;padding:11px 14px;border-radius:12px;background:var(--accent-soft);color:var(--ink-2);font-size:14px}
+.admin-sub{color:var(--muted);font-size:14px;margin:-8px 0 18px}
+.admin-add{display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap}
+.admin-add input:not([type=checkbox]){flex:1;min-width:220px;height:42px;border:1px solid var(--line);border-radius:12px;padding:0 14px;background:var(--surface-2);font:14px var(--font);color:var(--ink)}
+.admin-check{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--ink-2)}
+.admin-add .btn-2.sm{height:42px}
+.admin-temp{display:flex;flex-direction:column;gap:10px;margin-bottom:16px;padding:14px;border-radius:12px;background:var(--ok-soft);font-size:14px}
+.admin-temp-pw{display:flex;align-items:center;gap:14px}
+.admin-temp-pw code{font:600 16px ui-monospace,SFMono-Regular,Menlo,monospace;padding:6px 10px;border-radius:8px;background:var(--surface);user-select:all}
+.admin-table{width:100%;border-collapse:collapse;font-size:14px}
+.admin-table th{text-align:left;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:8px 10px;border-bottom:1px solid var(--line)}
+.admin-table td{padding:11px 10px;border-bottom:1px solid var(--line-2);vertical-align:middle}
+.admin-table .you{color:var(--accent);font-weight:600;margin-left:4px}
+.admin-acts{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap}
+.admin-acts .danger{color:var(--err)}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.off{background:var(--err-soft);color:var(--err)}.pill.wait{background:var(--accent-soft);color:var(--accent)}
+@media (max-width:900px){ .user-chip .who{display:none} }

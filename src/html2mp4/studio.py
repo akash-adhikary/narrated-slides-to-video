@@ -6,12 +6,12 @@ Videos are saved to ~/Downloads/Narrated Videos (override with HTML2MP4_OUTPUT).
 import dataclasses, json, os, pathlib, queue, re, shutil, socket, subprocess, sys, threading, time, uuid, webbrowser
 
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, media, modulefile, music as music_beds, package, projects, review, script, tones, verify
+from html2mp4 import auth, chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, media, modulefile, music as music_beds, package, projects, review, script, tones, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -43,6 +43,136 @@ async def revalidate_static(request, call_next):
     if request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+@app.middleware("http")
+async def sign_in_gate(request, call_next):
+    """In login mode (HTML2MP4_LOGIN=1, the hosted Studio) every request passes auth.gate: signed in, the Studio's request header
+    on writes, a new password chosen when one is due, admin rights for admin pages and Settings changes. Off: nothing changes."""
+    if not auth.enabled(): return await call_next(request)
+    from starlette.concurrency import run_in_threadpool
+    path = request.url.path
+    status, who = await run_in_threadpool(auth.gate, path, request.method, request.cookies.get(auth.COOKIE), request.headers)
+    if status:
+        if path.startswith("/api/") or request.method not in auth.SAFE:
+            return JSONResponse({"detail": who, "signin": status == 401, "password_change": who == "Choose a new password first."}, status_code=status)
+        not_admin = status == 403 and who == "Only an admin can do that."
+        return RedirectResponse("/" if not_admin else "/login", status_code=303)       # signed out, or a new password due: the sign-in page
+    request.state.user = who
+    return await call_next(request)
+
+
+# ---------------------------------------------------------------- signing in (login mode only)
+
+def _login_only():
+    if not auth.enabled(): raise HTTPException(404)
+
+
+def _client_ip(request):
+    fwd = request.headers.get("x-forwarded-for", "")
+    return fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "")
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    _login_only()
+    user = getattr(request.state, "user", None)
+    if user and not user["must_change"]: return RedirectResponse("/", status_code=303)
+    return HTMLResponse((WEB / "login.html").read_text(), headers={"Cache-Control": "no-store"})
+
+
+class LoginIn(BaseModel):
+    username: str = ""
+    password: str = ""
+
+
+def _set_session(response, token):
+    response.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_SECONDS, httponly=True, secure=auth.secure_cookie(), samesite="lax", path="/")
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginIn, request: Request):
+    _login_only()
+    try: token, user = auth.login(body.username, body.password, _client_ip(request))
+    except auth.TooMany as e: raise HTTPException(429, str(e))
+    except auth.AuthError as e: raise HTTPException(401, str(e))
+    response = JSONResponse({"user": user})
+    _set_session(response, token)
+    return response
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    _login_only()
+    auth.logout(request.cookies.get(auth.COOKIE))
+    response = JSONResponse({"ok": True}); response.delete_cookie(auth.COOKIE, path="/")
+    return response
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    """Who is signed in. On a laptop (no login) the Studio has no users: {"enabled": false}."""
+    if not auth.enabled(): return {"enabled": False, "user": None}
+    return {"enabled": True, "user": getattr(request.state, "user", None)}
+
+
+class PasswordIn(BaseModel):
+    current: str = ""
+    new: str = ""
+
+
+@app.post("/api/auth/password")
+def auth_password(body: PasswordIn, request: Request):
+    _login_only()
+    user = request.state.user
+    try: return {"user": auth.change_password(user["id"], body.current, body.new, keep_token=request.cookies.get(auth.COOKIE))}
+    except auth.AuthError as e: raise HTTPException(400, str(e))
+
+
+# ---------------------------------------------------------------- the admin page (login mode, admins only: see auth.gate)
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page():
+    _login_only()
+    return HTMLResponse((WEB / "admin.html").read_text(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/admin/users")
+def admin_users():
+    _login_only()
+    return {"users": auth.users()}
+
+
+class NewUserIn(BaseModel):
+    username: str
+    admin: bool = False
+
+
+@app.post("/api/admin/users")
+def admin_add_user(body: NewUserIn):
+    _login_only()
+    try: user, temp = auth.add_user(body.username, body.admin)
+    except auth.AuthError as e: raise HTTPException(400, str(e))
+    return {"user": user, "temporary_password": temp}
+
+
+@app.post("/api/admin/users/{uid}/reset")
+def admin_reset_password(uid: int):
+    _login_only()
+    try: return {"temporary_password": auth.reset_password(uid)}
+    except auth.AuthError as e: raise HTTPException(404, str(e))
+
+
+class UserChangeIn(BaseModel):
+    disabled: bool | None = None
+    admin: bool | None = None
+
+
+@app.patch("/api/admin/users/{uid}")
+def admin_update_user(uid: int, body: UserChangeIn, request: Request):
+    _login_only()
+    try: return {"user": auth.update_user(uid, request.state.user["id"], disabled=body.disabled, is_admin=body.admin)}
+    except auth.AuthError as e: raise HTTPException(400, str(e))
 jobs: dict[str, dict] = {}
 # two lanes so a quick preview never waits behind a full video; each lane does one job at a time
 queues: dict[str, "queue.Queue[str]"] = {"video": queue.Queue(), "preview": queue.Queue()}
@@ -1783,6 +1913,9 @@ def free_port(start=8765):
 
 def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    if auth.enabled():
+        made = auth.bootstrap()
+        print(f"  Sign-in is on. {'First admin created: ' + made + ' (must choose a new password at first sign-in).' if made else ''}", flush=True)
     load_jobs()
     for lane in queues: threading.Thread(target=worker, args=(lane,), daemon=True).start()
     threading.Thread(target=warm_up, daemon=True).start()
