@@ -880,13 +880,7 @@ body[data-viewing] .script-editor{opacity:.8}
 .admin-temp{display:flex;flex-direction:column;gap:10px;margin-bottom:16px;padding:14px;border-radius:12px;background:var(--ok-soft);font-size:14px}
 .admin-temp-pw{display:flex;align-items:center;gap:14px}
 .admin-temp-pw code{font:600 16px ui-monospace,SFMono-Regular,Menlo,monospace;padding:6px 10px;border-radius:8px;background:var(--surface);user-select:all}
-.admin-table{width:100%;border-collapse:collapse;font-size:14px}
-.admin-table th{text-align:left;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:8px 10px;border-bottom:1px solid var(--line)}
-.admin-table td{padding:11px 10px;border-bottom:1px solid var(--line-2);vertical-align:middle}
-.admin-table .you{color:var(--accent);font-weight:600;margin-left:4px}
-.admin-acts{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap}
-.admin-acts .danger{color:var(--err)}
-.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600}
+.pill{display:inline-block;white-space:nowrap;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600}
 .pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.off{background:var(--err-soft);color:var(--err)}.pill.wait{background:var(--accent-soft);color:var(--accent)}
 /* the signed-in header has more in it (Admin, the name, Sign out): all on one line, the name as an initial, a quiet Sign out */
 .top .tabs a,.top .top-link,.top .brand,.user-chip .link{white-space:nowrap}
@@ -916,3 +910,19 @@ body[data-signed-in] #resReveal,body[data-signed-in] #lib [data-act=reveal]{disp
 .cast-foot .link{background:none;border:0;padding:0;height:auto;color:var(--accent);font-weight:500;cursor:pointer;text-decoration:underline;text-underline-offset:2px;box-shadow:none}
 .cast-foot .link:hover{color:var(--ink)}
 .cast-foot{align-items:baseline;flex-wrap:wrap}
+/* the admin page's people: one line each */
+.people{list-style:none;margin:8px 0 0;padding:0}
+.person{display:grid;grid-template-columns:36px minmax(0,1fr) auto 292px;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line-2)}
+.p-av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent-ink);font-weight:700;font-size:15px;text-transform:uppercase}
+.p-who{min-width:0}.p-who b,.p-who > span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.p-who b{font-size:15px;font-weight:600}.p-who b small{margin-left:6px;font-size:12px;font-weight:600;color:var(--accent-ink)}
+.p-who > span{margin-top:1px;font-size:13px;color:var(--muted)}
+.p-acts{display:flex;gap:2px;justify-content:flex-end;white-space:nowrap}
+.p-acts button{padding:7px 10px;border:0;border-radius:8px;background:none;font:500 13px var(--font);color:var(--ink-2);cursor:pointer}
+.p-acts button:hover{background:var(--line-2);color:var(--ink)}
+.p-acts .danger{color:var(--err)}.p-acts .danger:hover{background:var(--err-soft);color:var(--err)}
+.person.off .p-av,.person.off .p-who{opacity:.5}
+.admin-temp{gap:12px;padding:16px 18px;line-height:1.5}.admin-temp-pw{gap:8px;flex-wrap:wrap}
+.admin-temp-pw code{padding:8px 12px;margin-right:4px}
+@media (max-width:760px){ .p-acts:empty{display:none} .person{grid-template-columns:36px minmax(0,1fr) auto} .p-acts{grid-column:2 / -1;justify-content:flex-start;margin-left:-10px;flex-wrap:wrap} }
+.tabs + .user-chip{margin-left:auto}                         /* the admin page has no "Your videos" to push it right */

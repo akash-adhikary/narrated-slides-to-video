@@ -15,12 +15,14 @@
     $("#userRows").innerHTML = users.map(u => {
       const me = u.id === A.me.id;
       const status = u.disabled ? `<span class="pill off">Disabled</span>` : u.must_change ? `<span class="pill wait">Temporary password</span>` : `<span class="pill ok">Active</span>`;
-      return `<tr data-id="${u.id}" data-name="${esc(u.username)}">
-        <td><b>${esc(u.username)}</b>${me ? ` <small class="you">You</small>` : ""}</td>
-        <td>${u.is_admin ? "Admin" : "Member"}</td><td>${status}</td><td>${when(u.last_login)}</td>
-        <td class="admin-acts">${me ? "" : `<button class="link" data-act="reset">Reset password</button>
-          <button class="link" data-act="role">${u.is_admin ? "Remove admin" : "Make admin"}</button>
-          <button class="link ${u.disabled ? "" : "danger"}" data-act="${u.disabled ? "enable" : "disable"}">${u.disabled ? "Enable" : "Disable"}</button>`}</td></tr>`;
+      return `<li class="person${u.disabled ? " off" : ""}" data-id="${u.id}" data-name="${esc(u.username)}">
+        <span class="p-av" aria-hidden="true">${esc(u.username[0])}</span>
+        <span class="p-who"><b>${esc(u.username)}${me ? ` <small>You</small>` : ""}</b>
+          <span>${u.is_admin ? "Admin" : "Member"} · ${u.last_login ? `Last signed in ${when(u.last_login)}` : "Hasn't signed in yet"}</span></span>
+        ${status}
+        <span class="p-acts">${me ? "" : `<button type="button" data-act="reset">Reset password</button>
+          <button type="button" data-act="role">${u.is_admin ? "Remove admin" : "Make admin"}</button>
+          <button type="button" class="${u.disabled ? "" : "danger"}" data-act="${u.disabled ? "enable" : "disable"}">${u.disabled ? "Enable" : "Disable"}</button>`}</span></li>`;
     }).join("");
   }
 
@@ -35,7 +37,7 @@
 
   $("#userRows").addEventListener("click", async e => {
     const b = e.target.closest("[data-act]"); if(!b) return;
-    const row = b.closest("tr"), id = row.dataset.id, name = row.dataset.name, act = b.dataset.act;
+    const row = b.closest(".person"), id = row.dataset.id, name = row.dataset.name, act = b.dataset.act;
     try{
       if(act === "reset"){
         if(!confirm(`Give ${name} a new temporary password? They'll be signed out and must choose a new one.`)) return;
