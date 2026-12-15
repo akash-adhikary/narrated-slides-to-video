@@ -26,6 +26,15 @@ def _read(pid):
     return p
 
 
+def set_tone(pid, tone):
+    """A module's own writing tone (None: the Studio's default from Settings)."""
+    p = _read(pid)
+    if p is None: raise ValueError("That module wasn't found.")
+    if tone: p["tone"] = tone
+    else: p.pop("tone", None)
+    _write(p)
+
+
 def _write(p):
     f = folder(p["id"]); f.mkdir(parents=True, exist_ok=True)
     (f / "project.json").write_text(json.dumps(p, indent=1))

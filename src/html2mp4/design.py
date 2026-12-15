@@ -392,8 +392,9 @@ def _span(ids):
 
 
 def design(module, brand, *, glossary=None, reference=None, previous=None, only=None, feedback="", progress=None, polish=True,
-           timing_note="", activity=None, thought=None, effort=None, motion=None, script_text=None):
-    """Design (or revise) slides. Returns {"html", "slides", "issues", "cost", "calls", "log"}."""
+           timing_note="", activity=None, thought=None, effort=None, motion=None, script_text=None, tone=None):
+    """Design (or revise) slides. Returns {"html", "slides", "issues", "cost", "calls", "log"}. `tone`: the module's writing tone (None: the
+    Studio's default), for the few words the designer adds itself (an eyebrow label, a heading)."""
     glossary = glossary or config.glossary()
     efforts = {**EFFORT, **(effort or {})}
     motion = motion or config.motion()
@@ -410,6 +411,8 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
             except maps.MapError as e: raise script.ScriptError(f"Slide “{s.title}”: {e}")
             if it["name"] not in s.images: s.images.append(it["name"])
     brand_text = _brand_text(brand, glossary)
+    brand_text += ("\n" + config.tone_text(tone) + "\nThis tone is only for the few words you add yourself (an eyebrow label, a short "
+                   "heading, a caption): the narration and the author's on-screen text are used exactly as written.\n")
     library = media.catalog_text()
     if library: brand_text += "\nMedia library (the only images you may use, by ID):\n" + library + "\n"
     ref = _digest(reference) if reference else ""

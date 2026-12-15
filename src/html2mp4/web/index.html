@@ -70,6 +70,8 @@
       <details class="share imgpick" id="wImgPick"><summary class="link" title="Put an image from your media library on the slide you're writing">Insert image</summary>
         <div class="share-menu ip-menu" id="wImgMenu"></div></details>
       <button class="link" type="button" id="wHelp">How to write it</button>
+      <span class="tone-pick" title="How the assistant writes this module, and the few words the slide designer adds"><label for="wTone">Tone</label>
+        <select id="wTone"></select><button class="link" type="button" id="wToneRewrite" hidden>Rewrite in this tone</button></span>
       <small class="saved" id="wSaved" aria-live="polite"></small>
     </div>
     <div class="help" id="wHelpBox" hidden>
@@ -347,6 +349,16 @@ Note: three cards, left to right</pre>
       <code>[slow]</code> / <code>[fast]</code> for pace, and a tone such as <code>[excited]</code>, <code>[curious]</code>, <code>[warm]</code>
       or <code>[whispers]</code>. They are never shown or read aloud. Pauses already follow the writing: a question, an exclamation or a
       trailing “…” gets a longer beat.</p>
+  </section>
+
+  <section class="card" id="cardTone" aria-labelledby="hTone">
+    <div class="card-h"><h2 id="hTone">Writing tone</h2><p>How the assistant writes your scripts</p></div>
+    <div class="tone-grid" id="toneGrid" role="radiogroup" aria-label="Default writing tone"></div>
+    <label class="house" for="houseStyle">House style <small>Optional: words you use or avoid, how you talk to people. The assistant follows it in every tone.</small></label>
+    <textarea id="houseStyle" rows="3" maxlength="600" placeholder="e.g. We say “folks”, not “employees”. Spotter is “he”. Keep jokes about data, never about people."></textarea>
+    <p class="fine">The default for new modules; each module can choose its own next to <b>Build it with AI</b>. The tone shapes what the
+      assistant writes and the short labels the slide designer adds. It never changes the facts, and narration you wrote yourself is
+      only rewritten when you ask (<b>Rewrite in this tone</b>).</p>
   </section>
 
   <section class="card" aria-labelledby="hQual">

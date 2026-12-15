@@ -390,7 +390,23 @@ class KeyIn(BaseModel):
 @app.get("/api/settings")
 def get_settings():
     return {"api_key": config.api_key_status(), "brand": config.brand(), "fonts": config.available_fonts(),
-            "design_quality": config.design_quality(), "motion": config.motion(), "hold": config.hold(), "voice": voice_settings()}
+            "design_quality": config.design_quality(), "motion": config.motion(), "hold": config.hold(), "voice": voice_settings(),
+            "tone": tone_settings()}
+
+
+def tone_settings():
+    return {"tone": config.writing_tone(), "house_style": config.house_style(), "max": config.HOUSE_STYLE_MAX,
+            "tones": [{"id": k, "name": n, "desc": d} for k, (n, d, _) in config.TONES.items()]}
+
+
+@app.put("/api/settings/tone")
+def put_tone(body: dict):
+    """The default writing tone (and the team's house style notes) for the assistant and the slide designer."""
+    try:
+        if "tone" in body: config.set_writing_tone(str(body["tone"]))
+        if "house_style" in body: config.set_house_style(body["house_style"])
+    except ValueError as e: raise HTTPException(400, str(e))
+    return tone_settings()
 
 
 def voice_settings():
@@ -722,7 +738,7 @@ def write_chat(body: ChatIn):
     for k in [k for k, j in chat_jobs.items() if time.time() - j["created"] > 3600]: chat_jobs.pop(k, None)
     jid = uuid.uuid4().hex[:10]
     job = chat_jobs[jid] = {"id": jid, "status": "running", "reply": "", "created": time.time()}
-    module = {"name": p["name"], "version": p["current"] or None} if p else None
+    module = {"name": p["name"], "version": p["current"] or None, "tone": p.get("tone")} if p else {"tone": None}
     threading.Thread(target=run_chat, args=(job, body, designed, slides, module), daemon=True).start()
     return {"id": jid}
 
@@ -797,7 +813,7 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
                 projects.save_version(project_id, page, None, note or "Quick layout", issues=found, mode="basic")
                 job.update(status="done", progress=1.0, label="Done", cost=0)
                 return
-            res = design.design(m, brand, reference=ref, previous=prev, only=only, feedback=feedback, progress=progress,
+            res = design.design(m, brand, reference=ref, previous=prev, only=only, feedback=feedback, progress=progress, tone=p.get("tone"),
                                 activity=activity, thought=thought, effort={"design": config.design_effort()},
                                 motion=config.motion(), script_text=p["script"],
                                 timing_note=(moment_note(m) + "\n" + history_note(p, only, feedback)).strip() if feedback else "")
@@ -861,6 +877,7 @@ def project_view(pid, version=None):
     except script.ScriptError: outl, title = None, p["title"]
     cur = next((v for v in p["versions"] if v["n"] == n), None)
     return {**{k: p[k] for k in ("id", "name", "created", "updated", "current", "feedback")}, "title": title, "script": shown,
+            "tone": p.get("tone") or "", "default_tone": config.writing_tone(),
             "version": n, "viewing": viewing, "has_draft": p.get("draft") is not None,
             "designed_script": p["script"] if p["versions"] else "",
             "versions": [{k: v[k] for k in ("n", "at", "note", "cost", "mode")} | {"label": v.get("label", ""), "kind": projects.kind_of(v.get("note"))} for v in p["versions"]],
@@ -890,6 +907,7 @@ def create_project(body: NewModuleIn):
 class PatchIn(BaseModel):
     name: str | None = None
     script: str | None = None
+    tone: str | None = None                       # "" = the Studio's default tone
 
 
 @app.patch("/api/projects/{pid}")
@@ -902,8 +920,11 @@ def patch_project(pid: str, body: PatchIn):
     if body.script is not None:
         if len(body.script) > 400_000: raise HTTPException(413, "That script is too long.")
         projects.save_draft(pid, body.script)
+    if body.tone is not None:
+        if body.tone and body.tone not in config.TONES: raise HTTPException(400, "Unknown tone.")
+        projects.set_tone(pid, body.tone or None)
     p = projects.get(pid)
-    return {"id": pid, "name": p["name"], "updated": p["updated"]}
+    return {"id": pid, "name": p["name"], "updated": p["updated"], "tone": p.get("tone") or ""}
 
 
 @app.get("/api/projects/{pid}/chat")
