@@ -512,3 +512,24 @@ def test_the_studio_exports_and_imports_a_character(client, tmp_path, monkeypatc
     assert got["item"]["name"] == "Spotter" and got["item"]["actor"]["clips"]["wave"]["seconds"] == 0.5 and got["notes"] == []
     bad = client.post("/api/media/import", files={"file": ("x.zip", b"nope", "application/zip")})
     assert bad.status_code == 422 and "isn't a character file" in bad.json()["detail"]
+
+
+def test_a_character_on_the_title_slide_is_shown_there_with_its_actions():
+    """The title slide is built, not designed: a character that speaks or acts in the title part is placed beside the title (it used
+    to be heard over an empty title slide, and its action was skipped because it wasn't there)."""
+    actor("wave")
+    m, p = page("Title: Meet Spotter\nSubtitle: A tour\nSay: Ever wished for a teammate?\nSpotter animate: wave\nSpotter say: Hi there!\n## A\nSay: One.\n")
+    s0 = re.search(r'<section class="slide title-slide has-actor" id="s0">(.*?)</section>', p, re.S).group(1)
+    assert 'class="h2m-actor title-actor"' in s0 and re.findall(r'data-act="(\w+)"', s0) == ["wave"] and 'data-c="0"' in s0
+    m, p = page("Title: Plain\nSay: Welcome.\n## A\nSay: One.\n")
+    s0 = re.search(r'<section class="slide title-slide" id="s0">(.*?)</section>', p, re.S).group(1)
+    assert "title-actor" not in s0 and "h2m-actor" not in s0                                                    # no character: as before
+
+
+def test_the_check_flags_a_character_that_speaks_on_a_slide_without_it():
+    actor("wave")
+    t = "Title: T\n## A\nSay: One.\nSpotter say: Hi.\n"
+    m, p = page(t, [("custom", '<h2 class="t-heading" data-c="0">Hello</h2>')])
+    assert any("Spotter speaks or acts on slide s1 but isn't on it" in x for x in compose.check(p, m))
+    m, p = page(t)
+    assert compose.check(p, m) == []
