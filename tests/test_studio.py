@@ -321,6 +321,13 @@ def test_an_old_video_reopens_with_its_settings_and_the_same_video_is_never_made
     studio.jobs[first["id"]].update(status="done", files={"mp4": str(mp4), "srt": str(mp4), "vtt": str(mp4)}, duration=10)
     again = client.post("/api/jobs", json=body).json()
     assert again["reused"] and again["id"] == first["id"] and len(queued) == 1                   # nothing voiced or rendered
+    queued_p = []
+    monkeypatch.setattr(studio.queues["preview"], "put", queued_p.append)
+    pv = client.post("/api/jobs?kind=preview", json={**body, "music": "calm-focus" if "calm-focus" in studio.music_beds.STYLES else "none"}).json()
+    studio.jobs[pv["id"]].update(status="done", files={"mp4": str(mp4), "srt": str(mp4), "vtt": str(mp4)}, duration=10)
+    full = client.post("/api/jobs", json={**body, "music": pv["music"]}).json()
+    assert not full.get("reused") and full["id"] != pv["id"] and full["kind"] == "video"          # a preview is never "the video already made"
+    studio.jobs.pop(pv["id"], None); studio.jobs.pop(full["id"], None); queued.pop()
     other = client.post("/api/jobs", json={**body, "music": "upbeat-drive"}).json()
     assert not other.get("reused") and len(queued) == 2                                         # different music: a new video
     studio.jobs[first["id"]]["voice_note"] = "Google's free allowance for today is used up."
