@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, htmlimport, media, modulefile, music as music_beds, projects, review, script, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, htmlimport, media, modulefile, music as music_beds, package, projects, review, script, tones, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -109,15 +109,21 @@ def worker(lane):
         def progress(f, label): job.update(progress=round(f, 4), label=label)
         try:
             preview = job.get("kind") == "preview"
-            out = PREVIEWS / f"preview-{jid}.mp4" if preview else unique_path(OUTPUT, job["title"], ".mp4")
+            if preview: out = PREVIEWS / f"preview-{jid}.mp4"
+            else:                                                   # each video in its own folder: its package
+                folder = unique_path(OUTPUT, job["title"], ""); folder.mkdir(parents=True)
+                out = folder / f"{folder.name}.mp4"
             res = cli.convert(job["html_path"], out, job["voice"], job["speed"], job["music_arg"],
                               music_volume=job.get("music_volume", "balanced"), quality=job.get("quality", "1440p"),
                               preview_seconds=PREVIEW_SECONDS if preview else None, progress=progress,
                               cancel=cancels.setdefault(jid, threading.Event()),
                               nice=0 if preview else 10, pausable=not preview,   # full videos yield to previews
                               hold=config.hold_seconds())
+            if not preview:
+                try: make_package(folder, job, res)
+                except Exception as e: cli.log(f"couldn't finish the video's package ({type(e).__name__}: {e}); the video itself is fine")  # noqa: BLE001
             job.update(status="done", progress=1.0, label="Done", finished=time.time(), voice_note=res.get("voice_note", ""),
-                       duration=res["duration"], files={k: str(res[k]) for k in ("mp4", "srt", "vtt")})
+                       duration=res["duration"], files={k: str(res[k]) for k in ("mp4", "srt", "vtt")}, **({} if preview else {"folder": str(folder)}))
         except cli.Cancelled:
             job.update(status="cancelled", label="Cancelled", finished=time.time())
         except cli.ConversionError as e:
@@ -127,6 +133,15 @@ def worker(lane):
         cancels.pop(jid, None)
         if lane == "preview" and queues["preview"].empty(): cli.RENDER_PAUSE.clear()
         save_jobs()
+
+
+def make_package(folder, job, res):
+    """Everything about a finished video, next to it in its folder (see package.py)."""
+    doc = None
+    if job.get("project") and projects.get(job["project"]):
+        try: doc = modulefile.dumps(modulefile.build(job["project"], history=True), "json")
+        except Exception: doc = None  # noqa: BLE001 — the module file is a bonus; the page itself is always there
+    package.write(folder, {**job, "hold": config.hold_seconds()}, res, project=job.get("project"), module_doc=doc)
 
 
 def cancel_job(jid):
@@ -173,6 +188,12 @@ def known_voice(voice):
             or (voice.startswith("gg:") and voice[3:] in googlevoice.VOICES) or (voice.startswith("gq:") and voice[3:] in groqvoice.VOICES))
 
 
+@app.get("/healthz")
+def healthz():
+    """For the container's health check and the hosting proxy: the server is up. Needs no sign-in and says nothing else."""
+    return {"ok": True}
+
+
 @app.get("/api/options")
 def options():
     return {"voices": voice_options(), "default_voice": config.narrator_voice(), "default_music": music_beds.DEFAULT,
@@ -186,6 +207,8 @@ def register_upload(filename, data):
     uid = uuid.uuid4().hex[:12]
     folder = UPLOADS / uid; folder.mkdir(parents=True)
     path = folder / re.sub(r"[^\w.\- ]+", "_", filename)
+    try: data = compose.refresh_media(data.decode("utf-8")).encode("utf-8")     # an older page's characters, drawn the current way
+    except UnicodeDecodeError: pass
     path.write_bytes(data)
     text = path.read_text(encoding="utf-8", errors="replace")
     try:
@@ -222,16 +245,26 @@ CHARACTER_SAMPLE = "Hi, I'm Spotter! Ask me anything about your data, and I'll f
 @app.get("/api/voices/characters")
 def character_voices():
     """The voices made for characters, to choose from for a character in the media library."""
-    return {"voices": [{"id": k, "name": v[0], "description": v[1]} for k, v in cli.CHARACTER_VOICES.items()],
+    made = [{"id": k, "name": v[0], "description": v[1], "group": "Character voices (on this computer)", "pitched": True} for k, v in cli.CHARACTER_VOICES.items()]
+    try: narrators = voice_options()
+    except Exception: narrators = [{"id": k, "name": n, "desc": d, "engine": "Kokoro (on this computer)"} for k, (n, d) in cli.VOICES.items()]  # noqa: BLE001 — an online list failing must not hide the rest
+    return {"voices": made + [{"id": v["id"], "name": v["name"], "description": v["desc"], "group": v["engine"], "pitched": False} for v in narrators],
             "default": cli.voice_spec("puppy")}
 
 
 @app.get("/api/voice-sample/{voice}")
 def voice_sample(voice: str, speed: float = 0.9):
-    spec = None if known_voice(voice) else cli.voice_spec(voice)               # a narrator voice, or a character voice ("puppy", "puck+4", ...)
-    if not known_voice(voice) and (spec is None or voice not in cli.CHARACTER_VOICES): raise HTTPException(404)
-    voice = spec or voice; text = SAMPLE_TEXT if known_voice(voice) else CHARACTER_SAMPLE
-    if cloudvoice.online(voice): text = EL_SAMPLE
+    lifted = re.fullmatch(r"(\S+) ([+-]\d{1,2})", voice)                    # a voice lifted for a character: "el:<id> +4"
+    if lifted and (known_voice(lifted.group(1)) or lifted.group(1) in cli.CHARACTER_VOICES):
+        spec = script.voice_id(voice)
+    else:
+        spec = None if known_voice(voice) else cli.voice_spec(voice)           # a narrator voice, or a character voice ("puppy", ...)
+        if not known_voice(voice) and (spec is None or voice not in cli.CHARACTER_VOICES): raise HTTPException(404)
+    if lifted: text = CHARACTER_SAMPLE
+    if not lifted:
+        voice = spec or voice; text = SAMPLE_TEXT if known_voice(voice) else CHARACTER_SAMPLE
+        if cloudvoice.online(voice): text = EL_SAMPLE
+    else: voice = spec
     tag = cli.clip_path(text, voice, speed, cli.CACHE / "tts").stem
     dst = PREVIEWS / f"voice-{tag}.m4a"
     if not dst.exists():
@@ -269,6 +302,7 @@ def create_job(req: JobRequest, kind: str = "video"):
     folder = UPLOADS / re.sub(r"\W", "", req.upload_id)
     htmls = list(folder.glob("*.htm*"))
     if not htmls: raise HTTPException(404, "That upload has expired — please choose the file again.")
+    asked = req.voice                                       # the voice chosen on the page (it may fall back, below or while voicing)
     req.voice = req.voice or config.narrator_voice()
     if not known_voice(req.voice): raise HTTPException(400, "Unknown voice.")
     if {"el:": elevenlabs, "gg:": googlevoice, "gq:": groqvoice}.get(req.voice[:3], None) and not {"el:": elevenlabs, "gg:": googlevoice, "gq:": groqvoice}[req.voice[:3]].key():
@@ -281,13 +315,19 @@ def create_job(req: JobRequest, kind: str = "video"):
         music_arg = req.music
     else: raise HTTPException(400, "Unknown music choice.")
     text = htmls[0].read_text(encoding="utf-8", errors="replace")
+    sig = video_signature(text, req, music_arg)
+    if kind == "video":                                     # this exact video was made already (and is still there): show it, nothing to redo
+        for other in sorted(jobs.values(), key=lambda o: -o["created"]):
+            if other.get("sig") == sig and other["status"] == "done" and not other.get("voice_note") and all(pathlib.Path(f).exists() for f in (other.get("files") or {"x": "/nonexistent"}).values()):
+                return {**public(other), "reused": True}
     words = sum(len(c.split()) for s in cli.load_scenes(text) for c in s["chunks"])
     jid = uuid.uuid4().hex[:10]
     seconds = words / (2.4 * req.speed)                     # rough video length
     work = PREVIEW_SECONDS * 2.2 + 15 if kind == "preview" else 40 + seconds * (1.4 if req.quality == "1080p" else 2.2)
     jobs[jid] = {"id": jid, "kind": kind, "title": cli.page_title(text, htmls[0].stem), "filename": htmls[0].name,
                  "voice": req.voice, "speed": req.speed, "music": req.music, "music_arg": music_arg,
-                 "music_volume": req.music_volume, "quality": req.quality,
+                 "music_volume": req.music_volume, "quality": req.quality, "upload_id": req.upload_id, "voice_requested": asked or req.voice, "sig": sig,
+                 "project": (folder / "project.txt").read_text().strip() if (folder / "project.txt").exists() else None,
                  "html_path": str(htmls[0]), "status": "queued", "progress": 0.0, "label": "Waiting to start",
                  "created": time.time(), "estimate": work}
     if kind == "preview":       # a new preview replaces any older one that's still waiting or running
@@ -295,6 +335,64 @@ def create_job(req: JobRequest, kind: str = "video"):
             if other.get("kind") == "preview" and other["id"] != jid: cancel_job(other["id"])
     save_jobs(); queues[kind].put(jid)
     return public(jobs[jid])
+
+
+def video_signature(text, req, music_arg):
+    """What a finished video depends on: the module, the voice, pace, music and its level, quality and the Studio's pacing."""
+    import hashlib
+    m = pathlib.Path(music_arg)
+    track = hashlib.sha1(m.read_bytes()).hexdigest()[:12] if req.music.startswith("upload:") and m.exists() else req.music
+    return hashlib.sha256(json.dumps([text, req.voice, req.speed, track, req.music_volume, req.quality, config.hold_seconds()]).encode()).hexdigest()[:24]
+
+
+@app.post("/api/jobs/{jid}/reopen")
+def reopen_job(jid: str):
+    """The module a finished video was made from, staged again on the Create page, with the settings it was made with, so another
+    voice or music can be tried on it."""
+    job = jobs.get(jid)
+    if not job: raise HTTPException(404)
+    src = pathlib.Path(job.get("html_path", ""))
+    if not src.exists():
+        raise HTTPException(410, "The module this video was made from is no longer here. Open it from the Write page, or upload it again.")
+    u = register_upload(src.name, src.read_bytes())
+    return {"upload": u, "settings": {"voice": job.get("voice_requested") or job["voice"], "speed": job["speed"], "music": job["music"],
+                                      "music_volume": job.get("music_volume", "balanced"), "quality": job.get("quality", "1440p")}}
+
+
+@app.get("/api/jobs/{jid}/package.zip")
+def package_zip(jid: str):
+    """A finished video's whole package (its folder) as one .zip, to send to someone."""
+    job = jobs.get(jid)
+    folder = pathlib.Path(job.get("folder", "")) if job else None
+    if not folder or not folder.is_dir(): raise HTTPException(404, "This video was made before videos were saved as packages.")
+    return Response(package.zip_bytes(folder), media_type="application/zip", headers={"Content-Disposition": attachment(f"{folder.name}.zip")})
+
+
+@app.post("/api/packages/open")
+def open_package(files: list[UploadFile] = File(...)):
+    """Open a video package (its folder, or a .zip of it): the module comes back as a project, its voice clips go back in the voice
+    cache, and it is staged on the Create page with the settings it was made with, so it can be made again without a voice service.
+    (A plain `def`: importing checks the page in a browser.)"""
+    got = {}
+    for f in files:
+        data = f.file.read()
+        if sum(len(v) for v in got.values()) + len(data) > 400 * 1024 * 1024: raise HTTPException(413, "That package is too large.")
+        got[f.filename or "file"] = data
+    try: pk = package.read(got)
+    except package.PackageError as e: raise HTTPException(422, str(e))
+    try: imported = import_text(pk["module_doc"] or pk["page"], foreign=False)
+    except HTTPException: imported = None                                 # a page not made in the Studio: it can still be made into a video
+    added = package.restore_narration(pk["narration"])
+    how = pk["how"]; music = how.get("music") or music_beds.DEFAULT
+    if pk["music"]:
+        (UPLOADS / "music").mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^\w.\- ]+", "_", pk["music"][0]); (UPLOADS / "music" / name).write_bytes(pk["music"][1]); music = f"upload:{name}"
+    elif music.startswith("upload:"): music = music_beds.DEFAULT
+    u = register_upload(f"{how.get('title') or 'module'}.html", pk["page"].encode("utf-8"))
+    if imported: (UPLOADS / u["upload_id"] / "project.txt").write_text(imported["project"])
+    return {"project": imported and imported["project"], "name": imported["name"] if imported else u["title"], "upload": u, "clips_added": added,
+            "settings": {"voice": how.get("voice"), "speed": how.get("speed", 0.9), "music": music,
+                         "music_volume": how.get("music_volume", "balanced"), "quality": how.get("quality", "1440p")}}
 
 
 @app.get("/api/jobs")
@@ -397,6 +495,13 @@ def get_settings():
 def tone_settings():
     return {"tone": config.writing_tone(), "house_style": config.house_style(), "max": config.HOUSE_STYLE_MAX,
             "tones": [{"id": k, "name": n, "desc": d} for k, (n, d, _) in config.TONES.items()]}
+
+
+@app.get("/api/settings/usage")
+def usage_settings():
+    """What each AI service has used and has left (Settings > Usage)."""
+    from html2mp4 import usage
+    return {"services": usage.summary()}
 
 
 @app.put("/api/settings/tone")
@@ -715,7 +820,7 @@ def run_image_ops(job, ops):
 def run_chat(job, body, designed, slides, module=None):
     try:
         res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module,
-                        library=media.catalog_text(), images=chat_images(body))
+                        library=media.catalog_text(), images=chat_images(body), on_stage=lambda st: job.update(stage="Writing the changes into your script…", writing=True))
         if res.get("image_ops"):
             job.update(reply=res["reply"], stage="Editing images…")
             res["media"], c = run_image_ops(job, res["image_ops"]); res["cost"] = round(res["cost"] + c, 4)
@@ -988,9 +1093,18 @@ def import_module(file: UploadFile = File(...)):
     if len(raw) > 60 * 1024 * 1024: raise HTTPException(413, "That file is too large.")
     try: page = raw.decode("utf-8")
     except UnicodeDecodeError: raise HTTPException(422, "That doesn't look like a module file.")
+    return import_text(page)
+
+
+def import_text(page, foreign=True):
+    """A module page (.html) or module file (.h2m.json / .yaml) made in the Studio, opened as a new project. `foreign`: also open a narrated
+    page made elsewhere (the Write page does; opening a video package doesn't, as that page is only made into a video again)."""
     if modulefile.sniff(page): return import_module_file(page)
     data = compose.read_project(page)
-    if not data: return import_foreign_page(page)
+    if not data and foreign: return import_foreign_page(page)
+    if not data:
+        raise HTTPException(422, "This file wasn't made in the Studio, so it can't be opened for editing here. "
+                                 "You can still turn it into a video: use Create video.")
     try: m = script.parse(data["script"])
     except script.ScriptError as e: raise HTTPException(422, f"The script inside this file couldn't be read: {e}")
     slides = data.get("slides") if isinstance(data.get("slides"), dict) else None
@@ -1422,6 +1536,83 @@ def update_script(pid: str, body: ScriptIn):
                                 note=f"Script edited ({len(ids)} slide{'s' if len(ids) != 1 else ''} redesigned)"), "changed": ids}
 
 
+class TonesIn(BaseModel):
+    script: str
+    start: bool = True                  # write the tones not written yet
+    tone: str = ""                      # with `force`: write this one again ("Rewrite again")
+    force: bool = False
+
+
+@app.post("/api/projects/{pid}/tones")
+def tone_versions(pid: str, body: TonesIn):
+    """The script in each writing tone: which are ready, which are being written; starts writing the missing ones."""
+    p = projects.get(pid)
+    if not p: raise HTTPException(404)
+    if body.tone and body.tone not in config.TONES: raise HTTPException(400, "There's no such tone.")
+    try: m = script.parse(body.script)
+    except script.ScriptError: m = None
+    if not m or not m.slides: return {**tones.status(pid, ""), "usable": False}
+    if (body.start or body.force) and config.api_key_status()["set"]:
+        return {**tones.prepare(pid, body.script, p.get("tone") or config.writing_tone(), only=body.tone or None, force=body.force), "usable": True}
+    return {**tones.status(pid, body.script), "usable": True}
+
+
+class TonePickIn(BaseModel):
+    script: str
+    tone: str
+
+
+@app.post("/api/projects/{pid}/tones/pick")
+def pick_tone(pid: str, body: TonePickIn):
+    """Switch the module to a tone: its version of the script (to put in the editor), and the module's tone set to it."""
+    if not projects.get(pid): raise HTTPException(404)
+    d = tones.family(pid, body.script)
+    text = tones.script_for(d, body.tone) if d and body.tone in config.TONES else None
+    if text is None: raise HTTPException(409, "That tone isn't ready yet.")
+    projects.set_tone(pid, body.tone)
+    projects.save_draft(pid, text)
+    return {"script": text, "tone": body.tone}
+
+
+class AddSlideIn(BaseModel):
+    request: str
+    after: str = ""                     # "s0" = right after the title slide, "s3" = after that slide, "" = where the request says
+
+
+@app.post("/api/projects/{pid}/add-slide")
+def add_slide(pid: str, body: AddSlideIn):
+    """Write a new slide (or a few) into the script at a place the author picks, then design only the new slide(s).
+    Claude writes the narration in the module's tone; no other slide changes."""
+    p = projects.get(pid)
+    if not p: raise HTTPException(404)
+    if not config.api_key_status()["set"]: raise HTTPException(400, "Adding a slide needs an Anthropic API key. Add one in Settings.")
+    ask = re.sub(r"\s+", " ", body.request).strip()
+    if not ask: raise HTTPException(400, "Say what the new slide should be about.")
+    old = p["script"]; m = parse_or_422(old)
+    if any(script.SCENE.match(l.strip()) for l in old.splitlines()):
+        raise HTTPException(400, "This script uses the Scene format. Ask the assistant to add the slide, or convert the script first.")
+    after = body.after.strip()
+    if after and not (re.fullmatch(r"s\d+", after) and int(after[1:]) <= len(m.slides)): raise HTTPException(400, "There's no such slide to add after.")
+    if after == "s0": where = "right after the title slide (an insert_after edit on s0)"
+    elif after: where = f"right after {after} (“{m.slides[int(after[1:]) - 1].title}”), as an insert_after edit on {after}"
+    else: where = ("where the person says in their request (their slide numbers follow the slide list, where the title slide is slide 1); "
+                   "if they don't say, where it fits best in the story")
+    msg = (f"Add a new slide {where}.\nWhat it should be about: {ask}\n\nUse an insert_after edit. Write its narration in this module's tone and "
+           "about as long as the slides around it, with an on-screen line like theirs, and let it flow from the slide before it into the one after. "
+           "If the request clearly asks for more than one slide, add them all at that place. Do not change any other slide, the title or the order.")
+    try: res = chat.turn([{"role": "user", "content": msg}], old, bool(p["versions"]), {}, module={"name": p["name"], "tone": p.get("tone")},
+                         library=media.catalog_text())
+    except ai.AIError as e: raise HTTPException(502, str(e))
+    new = res.get("script")
+    if not new: raise HTTPException(422, res.get("reply") or "Claude didn't add a slide. Try saying a little more about it.")
+    rows = chat.diff(old, new)
+    added = [r for r in rows if r["kind"] == "added" and r["slide"] != "s0"]
+    if not added or any(r["kind"] in ("changed", "removed") or r["slide"] == "s0" for r in rows):
+        raise HTTPException(422, "Claude's version changed other slides too, so nothing was saved. Try again, or ask the assistant.")
+    out = update_script(pid, ScriptIn(script=new))
+    return {**out, "script": new, "added": added, "reply": res.get("reply", ""), "cost": res.get("cost", 0)}
+
+
 class ApplyIn(BaseModel):
     script: str | None = None
     requests: list[dict] = []
@@ -1584,7 +1775,9 @@ def to_video(pid: str):
     p = projects.get(pid)
     if not p or not p["versions"]: raise HTTPException(404, "Design the slides first.")
     page = (projects.folder(pid) / "module.html").read_bytes()
-    return register_upload(f"{p['name']}.html", page) | {"project": pid}
+    u = register_upload(f"{p['name']}.html", page)
+    (UPLOADS / u["upload_id"] / "project.txt").write_text(pid)          # a video made from it knows its module (for its package)
+    return u | {"project": pid}
 
 
 @app.get("/api/settings/glossary")
@@ -1609,12 +1802,15 @@ def main():
     load_jobs()
     for lane in queues: threading.Thread(target=worker, args=(lane,), daemon=True).start()
     threading.Thread(target=warm_up, daemon=True).start()
-    port = free_port()
-    url = f"http://127.0.0.1:{port}"
+    # On this computer: 127.0.0.1 on the first free port from 8765. In a container (Coolify), HOST=0.0.0.0 and PORT come from the
+    # environment, and that port is used as given.
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ["PORT"]) if os.environ.get("PORT", "").isdigit() else free_port()
+    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}"
     print(f"\n  html2mp4 Studio is running at {url}\n  Videos are saved to {OUTPUT}\n  Keep this window open while you work. Press Ctrl+C to quit.\n", flush=True)
     if not os.environ.get("HTML2MP4_NO_BROWSER"):
         threading.Timer(1.2, webbrowser.open, [url]).start()
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="*")
 
 
 if __name__ == "__main__":

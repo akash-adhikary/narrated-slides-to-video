@@ -118,6 +118,8 @@ h1,h2,h3{{font-family:var(--hfont);font-weight:600;letter-spacing:-.02em;line-he
 .title-slide .slide-body{{display:flex;flex-direction:column;justify-content:center}}
 .title-slide .eyebrow{{font:600 var(--fs-small) var(--bfont);letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin-bottom:22px}}
 .title-slide h1{{font-size:var(--fs-title);max-width:960px}}
+.title-slide.has-actor .slide-body{{padding-right:36%}}
+.title-slide .title-actor{{position:absolute;right:6%;bottom:13%;width:28%;z-index:2}}
 .title-slide .rule{{width:120px;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--accent),var(--accent2));margin-top:34px}}
 .title-slide .glow{{position:absolute;right:-160px;top:-160px;width:620px;height:620px;border-radius:50%;
   background:radial-gradient(circle,var(--accent-soft),transparent 68%);animation:h2m-drift 16s ease-in-out infinite}}
@@ -158,6 +160,16 @@ MOTION_CSS = """
 /* drawing: add class draw and pathLength="1" to an SVG path/line/circle/rect; it traces itself in when its element appears */
 .draw{stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset var(--draw,1.1s) cubic-bezier(.4,0,.2,1) calc(var(--d,0s) + .12s)}
 .on .draw,.draw.on{stroke-dashoffset:0}
+/* a route on a map: each leg (an arc, then a dot where it arrives) waits for its own step, even once the map is showing */
+.map-wrap{position:relative;line-height:0}
+.map-wrap > img{display:block;width:100%;height:auto}
+.map-route{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.map-route [data-c]{opacity:1;transform:none;filter:none}
+.map-route .route{fill:none;stroke:var(--accent);stroke-width:9;stroke-linecap:round;--draw:1.4s;filter:drop-shadow(0 3px 4px rgba(0,0,0,.35))}
+.map-route .route[data-c]:not(.on){stroke-dashoffset:1}
+.map-route .route-end{fill:none;stroke:var(--accent);stroke-width:7;opacity:0;transform-box:fill-box;transform-origin:center;transform:scale(.3);
+  transition:opacity .35s ease calc(var(--d,0s) + 1.3s), transform .6s cubic-bezier(.34,1.56,.64,1) calc(var(--d,0s) + 1.3s)}
+.map-route .route-end.on{opacity:1;transform:scale(1)}
 /* count-up: <span class="count" style="--to:40"></span> counts from 0 to --to when it appears */
 @property --n{syntax:'<integer>';initial-value:0;inherits:false}
 .count{--n:0;display:inline-block;font-variant-numeric:tabular-nums;counter-reset:cnt var(--n);transition:--n 1.5s cubic-bezier(.2,.7,.2,1) calc(var(--d,0s) + .15s)}
@@ -368,7 +380,11 @@ PLAYER_JS = r"""/*h2m:player-js*/
       if (i >= list.length) { then(); return; }
       var a = list[i++], el = actorEl(si, a[0]), info = (((cast.actors || {})[a[0]] || {}).actions || {})[a[1]] || {}, dur = info.seconds || 1, t0 = performance.now();
       var sprite = spriteOf(el), vid = info.kind === 'clip' ? el.querySelector('video[data-act="' + a[1] + '"]') : null;
-      if (vid) { el.classList.add('acting'); vid.classList.add('on'); vid.playbackRate = rate; try { vid.currentTime = 0; } catch (e) {} var p = vid.play(); if (p && p.catch) p.catch(function(){}); }
+      if (vid) {                                     // cut to the clip once it is really playing (never a blank frame, never both at once)
+        var swap = function(){ vid.onplaying = null; if (!vid.classList.contains('on')) { el.classList.add('acting'); vid.classList.add('on'); } };
+        vid.onplaying = swap; setTimeout(swap, 250);
+        vid.playbackRate = rate; try { vid.currentTime = 0; } catch (e) {} var p = vid.play(); if (p && p.catch) p.catch(function(){});
+      }
       acting = {raf: 0};
       (function tick(){
         if (token !== my) return;
@@ -429,8 +445,12 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function gapAfter(si, ci){
     var d = dlOf(si, ci), t = (scenes[si].chunks[ci] || '').replace(/["”’')\s]+$/, '');
     if (d.pause != null) return parseFloat(d.pause) || 0;
-    return /\?$/.test(t) ? 0.85 : /(\.\.\.|…|:|—|–)$/.test(t) ? 0.75 : /!$/.test(t) ? 0.55 : 0.45;
+    var g = /\?$/.test(t) ? 0.85 : /(\.\.\.|…|:|—|–)$/.test(t) ? 0.75 : /!$/.test(t) ? 0.55 : 0.45;
+    var nx = (scenes[si].chunks[ci + 1] || '').replace(/^\s*(\[[^\]]*\]\s*)+/, '');
+    if (TURN.test(nx)) g = Math.max(g, 0.7);                // a beat before the story turns: "So…", "But…" (the video uses the same list)
+    return g;
   }
+  var TURN = /^(so|now|but|here's|here is|next|then|and now|okay|ok|alright|meanwhile|finally|in short|the result|the best part|the catch|the twist|which means|that's why|guess what)\b[,!?.…—\s]/i;
   function beforeOf(si, ci){ return parseFloat(dlOf(si, ci).before) || 0; }
   function settle(my){
     var next = flat[pos + 1], leaving = next && next[0] !== flat[pos][0], h = scenes[flat[pos][0]].hold;
@@ -444,10 +464,19 @@ PLAYER_JS = r"""/*h2m:player-js*/
       timers.push(setTimeout(function(){ if (token === my) reveal(e); }, Math.max(0, k * 0.42 - LEAD) / rate * 1000 * factor));
     });
   }
+  // a character's browser voice: one of its gender (from its real voice), and not the narrator's, so Spotter sounds like a he
+  var MALE = /\b(daniel|alex|fred|tom|aaron|arthur|oliver|rishi|gordon|reed|eddy|ralph|rocko|david|mark|guy|george|james|ryan|male)\b/i,
+      FEMALE = /\b(samantha|victoria|karen|moira|tessa|fiona|kate|serena|susan|zira|hazel|allison|ava|nicky|catherine|martha|flo|sandy|shelley|aria|jenny|libby|sonia|female)\b/i;
+  function charVoice(who){
+    var sex = (typeof voiceSex !== 'undefined' && voiceSex[who]) || '', all = speechSynthesis.getVoices().filter(function(v){ return /^en/i.test(v.lang); });
+    var fit = all.filter(function(v){ return sex === 'male' ? MALE.test(v.name) && !FEMALE.test(v.name) : sex === 'female' ? FEMALE.test(v.name) : true; });
+    return fit.filter(function(v){ return v !== voice; })[0] || fit[0] || null;
+  }
   function speakBrowser(my){
     var text = flat[pos][2], u = new SpeechSynthesisUtterance(text);
     if (voice) { u.voice = voice; u.lang = voice.lang; } u.rate = rate;
-    if (whoNow()) u.pitch = 1.4;                   // a second speaker sounds different even with the browser's one voice
+    var who = whoNow();
+    if (who) { var cv = charVoice(who); if (cv) { u.voice = cv; u.lang = cv.lang; } u.pitch = cv && cv !== voice ? 1.08 : 1.2; }   // a character: its own voice, never a pitched-up narrator
     u.onboundary = function(ev){ if (token !== my) return; var ch = ev.charIndex || 0; cued.slice().forEach(function(e){ if (ch >= e._char) reveal(e); }); };
     u.onstart = function(){ if (token === my) talking(true); };
     u.onend = function(){ if (token !== my) return; talking(false); revealAll(); after(my); };
@@ -673,10 +702,25 @@ def fingerprint(page):
 def _marked(text, start, end="/*h2m:end*/"): return text[text.index(start): text.index(end) + len(end)]
 
 
+def refresh_media(page):
+    """A page made before characters talked by switching rows (not by a second layer over the first, which showed both: two tails,
+    a doubled outline) gets the current character styles. Nothing else changes."""
+    if 'name="generator" content="html2mp4' not in page: return page
+    from html2mp4 import media
+    out = re.sub(r"/\*h2m:media\*/.*?/\*h2m:end\*/", lambda m: media.SPRITE_CSS, page, count=1, flags=re.S)
+    m = re.search(r"var voices = (\{.*?\});\n", out)
+    if m and "var voiceSex" not in out:                                   # each character's gender, for the player's browser voice
+        try: sexes = {k: voice_sex(v) for k, v in json.loads(m.group(1)).items()}
+        except ValueError: sexes = None
+        if sexes is not None: out = out[:m.end()] + f"var voiceSex = {json.dumps(sexes, ensure_ascii=False)};\n" + out[m.end():]
+    return re.sub(r'(\.h2m-sprite\.h2m-char\[data-speaker=("[^"]*")\])::after\{opacity:1\}', r"\1{background-position-y:100%}", out)
+
+
 def refresh_player(page):
     """Bring a module made by the Studio up to the current player (full screen, voices, fixes). Only the player is replaced: the slides are
     untouched, and a file that isn't one of ours is returned as it is. Older modules are recognised by their layout."""
     if 'name="generator" content="html2mp4' not in page: return page
+    page = refresh_media(page)
     clean = (read_project(page) or {}).get("edited") is False
     css, js = _marked(PLAYER_CSS, "/*h2m:player-css*/"), _marked(PLAYER_JS, "/*h2m:player-js*/")
     out = page
@@ -718,6 +762,21 @@ def _voice_of(name, spec):
     except script.ScriptError: return script.voice_id(script.DEFAULT_CHARACTER_VOICE)
 
 
+def voice_sex(spec):
+    """'male', 'female' or '' for a voice spec, so the player's browser voice can match a character (Spotter is a he)."""
+    from html2mp4 import cli, elevenlabs, googlevoice, groqvoice
+    base = cli.split_voice(spec)[0]
+    if base.startswith("gq:"): d = groqvoice.VOICES.get(base[3:], "")
+    elif base.startswith("gg:"): return "female" if base[3:] in googlevoice.FEMALE else "male" if base[3:] in googlevoice.VOICES else ""
+    elif base.startswith("el:"):
+        d = (elevenlabs.PREMADE.get(base[3:]) or ("", ""))[1]
+        if not d:                                                     # a voice of the account's own (a clone): its listing says
+            try: d = next((v["desc"] for v in elevenlabs.voices() if v["id"] == base[3:]), "")
+            except Exception: d = ""                                  # noqa: BLE001
+    else: return "male" if base[:2] in ("am", "bm") else "female" if base[:2] in ("af", "bf") else ""
+    return "female" if "female" in d.lower() else "male" if "male" in d.lower() else ""
+
+
 def scenes_js(module):
     """The narration as the page's script: `var voices` (the speakers other than the narrator and their voices, when there are any) and
     `var scenes`, one entry per slide with its sentences verbatim, its own hold, who says which sentence (`who`, by index) and how a
@@ -734,7 +793,8 @@ def scenes_js(module):
         return (f"  {{id:'{sid}', {f'hold:{h:g}, ' if h is not None else ''}{f'who:{json.dumps(who, ensure_ascii=False)}, ' if who else ''}"
                 f"{f'dl:{json.dumps(dl)}, ' if dl else ''}chunks:{json.dumps(c, ensure_ascii=False)}}}")
     body = ",\n".join(one(*x) for x in zip(ids, chunks, holds, whos, dls))
-    head = f"var voices = {json.dumps(voices, ensure_ascii=False)};\n" if voices else ""
+    sexes = {k: voice_sex(v) for k, v in voices.items()}
+    head = (f"var voices = {json.dumps(voices, ensure_ascii=False)};\nvar voiceSex = {json.dumps(sexes, ensure_ascii=False)};\n") if voices else ""
     return (head + f"var scenes = [\n{body}\n];").replace("</", "<\\/")      # "</" escaped so it can't end the script block
 
 
@@ -744,11 +804,17 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
     ids = scene_ids(module)
     total = len(module.slides)
     sections = []
-    if module.intro:
-        sections.append(f'<section class="slide title-slide" id="s0">{title_slide(module, brand)}{_footer(brand, -1, 0)}</section>')
     from html2mp4 import media
     cast = media.cast_for(module)                             # what the characters in this module do, resolved against the media library
     defs = {}                                                 # an animated picture used on several slides is in the page once
+    if module.intro:
+        # the title slide is built here, not designed: a character that speaks or acts on it is placed beside the title, so it is
+        # seen (and its actions play) like on any other slide
+        who = next((n for n in [*(module.intro_speakers or []), *(a["who"] for a in (module.intro_acts or []))] if n and media.actor(n)), None)
+        actor = media.actor(who) if who else None
+        extra = f'<img data-asset="{esc(actor["id"])}" class="title-actor" alt="{esc(who)}" data-c="0" data-d="0.4">' if actor else ""
+        inner = media.resolve(extra, clips=cast["by_slide"].get("s0", {}), defs=defs)[0] if extra else ""
+        sections.append(f'<section class="slide title-slide{" has-actor" if actor else ""}" id="s0">{title_slide(module, brand)}{inner}{_footer(brand, -1, 0)}</section>')
     for i, (layout, inner) in enumerate(slides):
         inner = media.resolve(inner, clips=cast["by_slide"].get(f"s{i + 1}", {}), defs=defs)[0]       # library images go into the page itself, so it travels with them
         sections.append(f'<section class="slide {esc(layout)}" id="s{i + 1}"><div class="slide-body">{inner}</div>'
@@ -867,6 +933,15 @@ def check_detailed(html_text, module):
         for c, cue in reveals:
             if cue and str(c).isdigit() and int(c) < len(chunks) and _cue_words(cue) and not _contains(chunks[int(c)], cue):
                 problems.append((sid, f"Slide {sid}: the cue “{cue}” isn't in narration step {c}; copy the words exactly from that sentence."))
+    # a character that speaks or acts on a slide must be on it: otherwise it is heard over a slide without it, and its actions are skipped
+    from html2mp4 import media
+    sections = dict(re.findall(r'<section class="slide[^"]*" id="(s\d+)">(.*?)</section>', html_text, re.S))
+    rows = ([(module.intro_speakers, module.intro_acts)] if module.intro else []) + [(s.speakers, s.acts) for s in module.slides]
+    for sid, (speakers, acts) in zip(scene_ids(module), rows):
+        for who in dict.fromkeys([n for n in (speakers or []) if n] + [a["who"] for a in (acts or [])]):
+            it = media.actor(who)
+            if it and sid in sections and f'data-speaker="{who}"' not in sections[sid] and f'data-asset="{it["id"]}"' not in sections[sid]:
+                problems.append((sid, f"{who} speaks or acts on slide {sid} but isn't on it: show their picture (image ID `{it['id']}`) on this slide."))
     return problems
 
 

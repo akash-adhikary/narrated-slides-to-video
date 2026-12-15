@@ -711,7 +711,7 @@ body[data-page="write"] .ai{display:block}
   @media (prefers-color-scheme:dark){.md-stage.chk,.md-th.chk,.ip-th.chk,.ai-mi span.chk{background-color:#2a2a31;background-image:conic-gradient(#34343c 25%,transparent 0 50%,#34343c 0 75%,transparent 0)}}
   .md-acts .link.go{background:var(--accent);color:#fff;border-color:transparent}.md-acts .link.go:hover{filter:brightness(1.08)}
 
-  .md-voice{display:flex;gap:8px;align-items:center}.md-voice select{flex:1;min-width:0}
+  .md-voice{display:flex;gap:8px;align-items:center}.md-voice select{flex:1;min-width:0}.md-voice #mdPitch{flex:0 0 auto;width:auto}.md-voice #mdPitch:disabled{opacity:.5}
   .md-actions{margin:10px 0}.md-actions h4{margin:0 0 6px}.md-actions h4 small{font-weight:400;color:var(--muted)}
   .md-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
   .md-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);font-size:13px}
@@ -738,7 +738,122 @@ body[data-page="write"] .ai{display:block}
 .house{display:block;margin:18px 0 6px;font-weight:600}
 .house small{display:block;font-weight:400;color:var(--muted)}
 #houseStyle{width:100%;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-2);color:inherit;font:inherit;resize:vertical}
-.tone-pick{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
-.tone-pick select{height:30px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text, inherit);font:inherit;padding:0 6px}
+details.tonepick summary b{font-weight:600}
+details.tonepick.off{pointer-events:none;opacity:.5}
+details.tonepick .tone-menu{left:auto;right:0;width:min(420px,92vw);max-height:min(70vh,520px);overflow:auto;top:calc(100% + 6px);bottom:auto;padding:8px}
+.tone-menu .tm-intro,.tone-menu .tm-foot{margin:4px 8px 8px;font-size:12.5px;color:var(--muted);line-height:1.45}
+.tone-menu .tm-foot{margin:8px 8px 2px}
+.tone-menu .tm-row{display:flex;align-items:center;gap:8px;border-radius:10px;padding:2px 6px 2px 0}
+.tone-menu .tm-row:hover{background:var(--line-2)}
+.tone-menu .tm-row.on{background:var(--accent-soft)}
+.share-menu .tone-menu .tm-pick,.tone-menu .tm-pick{flex:1;min-width:0;display:block;text-align:left;background:none;border:0;padding:8px 10px;cursor:pointer;font:inherit;color:var(--ink)}
+.tone-menu .tm-pick:disabled{cursor:default;opacity:.6}
+.tone-menu .tm-pick b{display:block;font-size:14px;font-weight:600}
+.tone-menu .tm-pick small{display:block;color:var(--muted);font-size:12px}
+.tone-menu .tm-row:hover .tm-pick,.tone-menu .tm-row.on .tm-pick{background:none}
+.tone-menu .tm-tag{flex:none;font-style:normal;font-size:12px;color:var(--muted);white-space:nowrap;display:inline-flex;align-items:center}
+.tone-menu .tm-tag.ok{color:var(--ok, #1f8a4c)}.tone-menu .tm-tag.cur{color:var(--accent);font-weight:600}.tone-menu .tm-tag.bad{color:var(--err)}
+.tone-menu .tm-tag .spin,.ai-working .spin,.ai-banner .spin{display:inline-block;width:11px;height:11px;margin-right:6px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--g1);animation:ai-rot .8s linear infinite}
+.share-menu .tone-menu .tm-again,.tone-menu .tm-again{flex:none;width:auto;font-size:12px;color:var(--accent);background:none;border:0;padding:4px 6px;cursor:pointer;border-radius:6px}
+.tone-menu .tm-again:hover{text-decoration:underline;background:none}
 @media (max-width:760px){ .tone-grid{grid-template-columns:1fr 1fr} }
 @media (max-width:480px){ .tone-grid{grid-template-columns:1fr} }
+
+/* the assistant at work: a bar over the script until the script and slides are done, and a line in the chat after its reply */
+.ai-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 8px;padding:9px 12px;border-radius:12px;font-size:13.5px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink)}
+.ai-banner.working{border-color:transparent;background:linear-gradient(90deg,var(--accent-soft),var(--surface-2));}
+.ai-banner.done{background:var(--ok-soft);border-color:transparent;color:var(--ok)}
+.ai-banner.failed{background:var(--err-soft);border-color:transparent;color:var(--err)}
+.ai-banner .ab-text{flex:1;min-width:200px;display:inline-flex;align-items:center}
+.ai-banner .ab-steps{display:flex;gap:4px;margin:0;padding:0;list-style:none;font-size:12px}
+.ai-banner .ab-steps li{padding:2px 9px;border-radius:999px;background:var(--surface);color:var(--muted);border:1px solid var(--line)}
+.ai-banner .ab-steps li.on{color:var(--accent);border-color:var(--accent);font-weight:600}
+.ai-banner .ab-steps li.ok{color:var(--ok);border-color:transparent;background:var(--ok-soft)}
+.ai-banner .ab-steps li.ok::before{content:"✓ "}
+.ai-banner .ab-steps li.skip{opacity:.45}
+.ai-banner .ab-x{background:none;border:0;color:inherit;font-size:18px;line-height:1;cursor:pointer;opacity:.6;padding:0 2px}
+.ai-banner .ab-x:hover{opacity:1}
+.ai-banner.working .ab-x{display:none}
+.script-area.ai-busy{opacity:.55;cursor:progress;background-image:linear-gradient(100deg,transparent 30%,var(--accent-soft) 50%,transparent 70%);background-size:200% 100%;animation:ai-shimmer 1.6s linear infinite}
+@keyframes ai-shimmer{from{background-position:150% 0}to{background-position:-50% 0}}
+.ai-working{display:flex;align-items:center;gap:2px;font-size:13px;color:var(--muted);padding:6px 2px}
+@media (prefers-reduced-motion:reduce){.script-area.ai-busy{animation:none}}
+
+/* the script editor (CodeMirror): coloured by what each line does. Heard = ink, seen = teal, a character = orange, directions to the
+   designer (never shown or spoken) = grey italic, [delivery] = amber. The textarea behind it stays the source of truth, out of sight. */
+.script-wrap{position:relative;--seen:#0b8579;--seen2:#1572a1;--char:#c25a00;--tag:#a86a00;--tagbg:color-mix(in srgb,#f5b301 20%,transparent)}
+@media (prefers-color-scheme: dark){ .script-wrap,.hl-legend{--seen:#4fd1c5;--seen2:#6cb8f0;--char:#ffa657;--tag:#f2c45a;--tagbg:color-mix(in srgb,#f5b301 16%,transparent)} }
+.script-wrap .script-source{position:absolute;left:0;top:0;width:1px;height:1px;min-height:0;padding:0;border:0;opacity:0;resize:none;overflow:hidden;pointer-events:none}
+.script-editor{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-2);overflow:hidden;transition:border-color .15s,box-shadow .15s}
+.script-editor:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.script-editor.flash{animation:ai-flash 1.2s ease-out}
+.script-editor.ai-busy{opacity:.6;cursor:progress;background-image:linear-gradient(100deg,transparent 30%,var(--accent-soft) 50%,transparent 70%);background-size:200% 100%;animation:ai-shimmer 1.6s linear infinite}
+.script-editor .cm-editor{min-height:340px;max-height:70vh;font:15px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);background:transparent}
+.script-editor .cm-editor.cm-focused{outline:none}
+.script-editor .cm-scroller{font-family:inherit;line-height:1.6;min-height:340px}
+.script-editor .cm-content{padding:14px 0;caret-color:var(--ink)}
+.script-editor .cm-line{padding:0 18px 0 10px}
+.script-editor .cm-gutters{background:color-mix(in srgb,var(--line) 40%,transparent);border-right:1px solid var(--line);color:var(--muted)}
+.script-editor .cm-activeLine{background:color-mix(in srgb,var(--accent) 5%,transparent)}
+.script-editor .cm-activeLineGutter{background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--ink)}
+.script-editor .cm-selectionBackground,.script-editor .cm-focused .cm-selectionBackground{background:color-mix(in srgb,var(--accent) 24%,transparent)!important}
+.script-editor .cm-cursor{border-left-color:var(--ink)}
+.script-editor .cm-placeholder{color:var(--muted)}
+.script-editor .sl-heard .sk{color:var(--accent);font-weight:600}
+.script-editor .sl-seen{color:var(--seen)}.script-editor .sl-seen .sk{font-weight:600}
+.script-editor .sl-media{color:var(--seen2)}
+.script-editor .sl-char .sk{color:var(--char);font-weight:600}
+.script-editor .sl-direction{color:var(--muted);font-style:italic}
+.script-editor .sl-title{font-weight:700;font-size:1.12em}.script-editor .sl-title .sk{color:var(--muted);font-weight:400}
+.script-editor .sl-slide{color:var(--accent);font-weight:700;font-size:1.1em;background:var(--accent-soft)}
+.script-editor .st{color:var(--tag);background:var(--tagbg);border-radius:4px}
+.script-editor .cm-panels{background:var(--surface);border-color:var(--line);color:var(--ink)}
+.script-editor .cm-panels input,.script-editor .cm-panels button{font:inherit;font-size:13px}
+.script-editor .cm-tooltip{background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);font-size:13.5px}
+.script-editor .cm-tooltip-autocomplete ul li[aria-selected]{background:var(--accent);color:#fff}
+.script-editor .cm-completionDetail{color:var(--muted);font-style:normal;margin-left:8px}
+.script-editor .cm-lintRange-error{background-image:none;text-decoration:underline wavy var(--err);text-underline-offset:3px}
+body[data-viewing] .script-editor{opacity:.8}
+.hl-legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 2px 0;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);--seen:#0b8579;--char:#c25a00;--tag:#a86a00;--tagbg:color-mix(in srgb,#f5b301 20%,transparent)}
+.hl-legend b{font-weight:600}.hl-legend .k-heard b{color:var(--accent)}.hl-legend .k-seen{color:var(--seen)}.hl-legend .k-char b{color:var(--char)}
+.hl-legend .k-dir{font-style:italic}.hl-legend .k-tag{color:var(--tag);background:var(--tagbg);border-radius:4px;padding:0 3px}
+
+/* the Create page after a video: what changed since, and a warning when the chosen voice couldn't be used */
+.changed-note{flex-basis:100%;margin-bottom:10px;padding:9px 12px;border-radius:10px;background:var(--accent-soft);font-size:13.5px;line-height:1.5}
+.voice-warn{margin:0 0 12px;padding:10px 14px;border-radius:12px;background:var(--err-soft);color:var(--err);font-size:14px;line-height:1.5}
+.voice-warn b{display:block}
+.voice-warn.inline{display:inline-block;margin:0;padding:4px 10px;font-size:13px}
+/* editor chrome: a slim head with the tools, a tight gutter (numbers, then the fold chevron right beside them) */
+.editor-head{display:flex;align-items:center;gap:2px;padding:5px 8px 5px 14px;border-bottom:1px solid var(--line);background:var(--surface);font-size:12.5px}
+.editor-head .eh-title{flex:1;color:var(--muted);font-weight:600;letter-spacing:.02em;text-transform:uppercase;font-size:11px}
+.editor-head .eh-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border:0;border-radius:7px;background:none;color:var(--ink-2,var(--ink));font:inherit;cursor:pointer}
+.editor-head .eh-btn:hover{background:var(--line-2,var(--accent-soft));color:var(--ink)}
+.editor-head .eh-btn svg{opacity:.75}
+.script-editor .cm-gutters{background:var(--surface);border-right:1px solid var(--line)}
+.script-editor .cm-lineNumbers .cm-gutterElement{font-size:12.5px;line-height:24px;min-width:22px;padding:0 2px 0 10px;color:var(--muted);opacity:.7}
+.script-editor .cm-foldGutter .cm-gutterElement{width:22px;display:flex;justify-content:center;line-height:24px}
+.script-editor .fold-mark{display:inline-flex;align-items:center;justify-content:center;width:20px;height:22px;margin-top:1px;border-radius:5px;color:var(--muted);cursor:pointer;transition:transform .15s,color .15s,background .15s}
+.script-editor .fold-mark.open svg{transform:rotate(90deg)}
+.script-editor .fold-mark svg{transition:transform .15s}
+.script-editor .fold-mark:hover{color:var(--accent);background:var(--accent-soft)}
+.script-editor .cm-gutterElement .fold-mark{color:color-mix(in srgb,var(--muted) 80%,transparent)}
+.script-editor .cm-activeLineGutter{color:var(--ink)}
+.script-editor .cm-gutterElement .fold-mark:hover{color:var(--accent);background:var(--accent-soft)}
+.script-editor .fold-more{display:inline-block;cursor:pointer;margin-left:12px;padding:0 9px;border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);border-radius:999px;
+  color:var(--accent);background:var(--surface);font-size:12px;font-weight:600;line-height:20px;vertical-align:2px}
+.script-editor .fold-more::before{content:"⋯ "}
+.script-editor .fold-more:hover{background:var(--accent);color:#fff}
+.script-editor .cm-foldPlaceholder{background:none;border:0;padding:0;margin:0}
+.pkg-open{margin-top:12px;font-size:13.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
+.pkg-open small{flex-basis:100%;font-size:12.5px}
+/* Settings > Usage */
+.usage{display:grid;gap:14px}
+.use-row{display:grid;gap:6px}
+.use-row.off{opacity:.55}
+.use-h{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:14.5px}
+.use-h span{color:var(--ink)}
+.use-bar{height:7px;border-radius:99px;background:var(--line);overflow:hidden}
+.use-bar i{display:block;height:100%;border-radius:inherit;background:var(--ok);transition:width .4s}
+.use-bar.mid i{background:#d99a00}.use-bar.low i{background:var(--err)}
+.use-row small{color:var(--muted);font-size:12.5px;line-height:1.5}
+#hUsage + p .link{margin-left:8px;font-size:13px}

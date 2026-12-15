@@ -171,27 +171,68 @@ function slideStarts(o){
   for(const s of o.slides){ rows.push({id: s.id, title: s.title, first: pos, last: pos + s.say.length - 1}); pos += s.say.length; }
   return rows;
 }
-/* ---------- writing tone: the module's own, or the Studio's default ---------- */
+/* ---------- writing tone: every tone written ahead from the script, so switching is one click ---------- */
 let TONES = null;
+const T = {status: null, timer: null, pending: null, asked: ""};
+const toneName = id => ((TONES || []).find(t => t.id === id) || {}).name || id;
+const hasSlides = () => /^##\s/m.test(box.value);
 async function showTonePick(p){
   if(!TONES) TONES = (await api("/api/settings")).tone.tones;
-  const sel = $("#wTone"), name = id => (TONES.find(t => t.id === id) || {}).name || id;
-  sel.innerHTML = `<option value="">Default (${esc(name(p.default_tone))})</option>` + TONES.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("");
-  sel.value = p.tone || ""; sel.disabled = !!W.viewing;
-  $("#wToneRewrite").hidden = !p.script || !/\bSay:|^##/m.test(p.script) || !!W.viewing;
+  $("#wToneName").textContent = toneName(p.tone || p.default_tone);
+  $("#wTonePick").classList.toggle("off", !!W.viewing); T.status = null; T.pending = null;
+  if(!W.viewing && hasSlides()) toneStatus(true);                       // start writing the other tones now, so they're ready when wanted
 }
-$("#wTone").addEventListener("change", async e => {
-  if(!W.project) return;
+async function toneStatus(start, extra){
+  if(!W.project || W.viewing) return;
+  const pid = W.project, text = box.value;
+  if(start && !extra){ if(T.asked === pid + "|" + text) start = false; else T.asked = pid + "|" + text; }   // once per script
+  try{ const s = await post(`/api/projects/${pid}/tones`, {script: text, start, ...(extra || {})}); if(W.project !== pid) return; T.status = s; }
+  catch(err){ return; }
+  renderTones();
+  const working = Object.values(T.status.tones).includes("working");
+  if(T.pending && T.status.tones[T.pending] === "ready"){ const t = T.pending; T.pending = null; pickTone(t); }
+  else if(T.pending && T.status.tones[T.pending] === "failed"){ toast(`The ${toneName(T.pending)} version couldn't be written. Press “Rewrite” to try again.`); T.pending = null; renderTones(); }
+  clearTimeout(T.timer); if(working || T.pending) T.timer = setTimeout(() => toneStatus(false), 2000);
+}
+function renderTones(){
+  const s = T.status, menu = $("#wToneMenu"); if(!TONES) return;
+  if(s && s.current) $("#wToneName").textContent = toneName(s.current);
+  const intro = !hasSlides() ? "Write a script with slides first; then every tone is written for you to switch between."
+    : "Every tone is written ahead from your script. Click one to switch: only the narration changes, slides and facts stay.";
+  menu.innerHTML = `<p class="tm-intro">${esc(intro)}</p>` + TONES.map(t => {
+    const st = s ? s.tones[t.id] : "waiting", cur = !!(s && s.current === t.id), pend = T.pending === t.id;
+    const tag = cur ? `<em class="tm-tag cur">✓ Current</em>` : st === "ready" ? `<em class="tm-tag ok">Ready</em>`
+      : st === "working" ? `<em class="tm-tag"><span class="spin"></span>${pend ? "Switching when ready" : "Writing…"}</em>`
+      : st === "failed" ? `<em class="tm-tag bad" title="${esc(((s && s.errors) || {})[t.id] || "")}">Couldn't write it</em>` : `<em class="tm-tag">Not written yet</em>`;
+    const again = s && s.base_tone && (st === "ready" || st === "failed") ? `<button type="button" class="tm-again" data-again="${t.id}" title="Write the ${esc(t.name)} version again from scratch">Rewrite</button>` : "";
+    return `<div class="tm-row${cur ? " on" : ""}"><button type="button" class="tm-pick" data-tone="${t.id}" ${hasSlides() ? "" : "disabled"}><b>${esc(t.name)}</b><small>${esc(t.desc)}</small></button>${tag}${again}</div>`;
+  }).join("") + `<p class="tm-foot">${s && s.cost ? `Writing the tones used about $${s.cost.toFixed(2)} of Claude. ` : ""}The default for new modules is in Settings › Writing tone.</p>`;
+}
+async function pickTone(tone){
+  if(!W.project || W.viewing) return;
+  const st = T.status && T.status.tones[tone];
+  if(T.status && T.status.current === tone){ $("#wTonePick").open = false; return; }
+  if(st !== "ready"){
+    T.pending = tone; renderTones();
+    toast(`Writing the ${toneName(tone)} version… it switches as soon as it's ready.`);
+    toneStatus(true, st === "working" ? null : {tone, force: st === "failed"});
+    return;
+  }
   try{
-    const r = await api(`/api/projects/${W.project}`, {method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({tone: e.target.value})});
-    W.current.tone = r.tone; $("#wToneRewrite").hidden = !box.value.trim();
-    toast(`This module is now written “${e.target.selectedOptions[0].textContent}”. Press “Rewrite in this tone” to apply it to the script.`);
+    const r = await post(`/api/projects/${W.project}/tones/pick`, {script: box.value, tone});
+    box.value = r.script; draft.set(r.script); parseNow();
+    box.classList.remove("flash"); void box.offsetWidth; box.classList.add("flash");
+    if(W.current) W.current.tone = r.tone; T.asked = W.project + "|" + r.script;
+    $("#wToneName").textContent = toneName(tone); $("#wTonePick").open = false;
+    toast(W.designed ? `Switched to ${toneName(tone)}. Press “Update slides” to hear it in the video.` : `Switched to ${toneName(tone)}.`);
+    toneStatus(false);
   }catch(err){ toast(err.message); }
-});
-$("#wToneRewrite").addEventListener("click", () => {
-  const t = $("#wTone").selectedOptions[0].textContent.replace(/^Default \((.*)\)$/, "$1");
-  setOpen(true);
-  sendMessage(`Rewrite the narration in the “${t}” tone. Keep every fact, slide, on-screen text, image, map and marker exactly as it is; change only how the lines are said.`);
+}
+$("#wTonePick").addEventListener("toggle", e => { if(e.target.open){ renderTones(); if(hasSlides()) toneStatus(true); } });
+$("#wToneMenu").addEventListener("click", e => {
+  const again = e.target.closest("[data-again]");
+  if(again){ toneStatus(true, {tone: again.dataset.again, force: true}); toast(`Writing the ${toneName(again.dataset.again)} version again…`); return; }
+  const b = e.target.closest("[data-tone]"); if(b) pickTone(b.dataset.tone);
 });
 
 async function openProject(pid, version){
@@ -218,7 +259,12 @@ async function openProject(pid, version){
   $("#rvIssues").innerHTML = !p.issues.length ? `<div class="chk ok">✓ The checker rendered every step of every slide. Nothing overlaps, everything fits, and the type is uniform.</div>`
     : `${errs.length ? `<div class="chk bad"><h4>${errs.length} problem${errs.length > 1 ? "s" : ""} to fix</h4><ul>${errs.map(i => `<li><b>${slideName(i.slide)}</b>${i.step ? ` · step ${i.step}` : ""}: ${esc(i.message)}</li>`).join("")}</ul><small>Describe what to change below, or edit the script.</small></div>` : `<div class="chk ok">✓ No layout problems found.</div>`}
        ${warns.length ? `<details class="chk note"><summary>${warns.length} note${warns.length > 1 ? "s" : ""} worth a look</summary><ul>${warns.map(i => `<li><b>${slideName(i.slide)}</b>: ${esc(i.message)}</li>`).join("")}</ul></details>` : ""}`;
-  $("#fbScope").innerHTML = `<option value="">Whole module</option>` + (o ? o.slides.map(s => `<option value="${s.id}">Slide ${s.id.slice(1)} · ${esc(s.title)}</option>`).join("") : "");
+  const keep = $("#fbScope").value, num = id => { const i = (W.rows || []).findIndex(r => r.id === id); return i >= 0 ? i + 1 : +id.slice(1) + 1; };
+  $("#fbScope").innerHTML = `<optgroup label="Change"><option value="">Whole module</option>` + (o ? o.slides.map(s => `<option value="${s.id}">Slide ${num(s.id)} · ${esc(s.title)}</option>`).join("") : "") + `</optgroup>`
+    + (o ? `<optgroup label="Add a new slide"><option value="add:">New slide · I'll say where</option><option value="add:s0">New slide after the title</option>`
+      + o.slides.map(s => `<option value="add:${s.id}">New slide after ${num(s.id)} · ${esc(s.title)}</option>`).join("") + `</optgroup>` : "");
+  if([...$("#fbScope").options].some(x => x.value === keep)) $("#fbScope").value = keep;
+  fbMode();
   const total = p.versions.reduce((a, v) => a + (v.cost || 0), 0);
   $("#rvCost").textContent = total ? `Claude usage so far: about $${total.toFixed(2)}` : "";
   updateButtons();
@@ -270,9 +316,30 @@ addEventListener("message", e => {
   if(on){ const top = on.offsetTop, bottom = top + on.offsetHeight;
     if(top < ol.scrollTop) ol.scrollTop = top - 4; else if(bottom > ol.scrollTop + ol.clientHeight) ol.scrollTop = bottom - ol.clientHeight + 4; }
 });
+// the change box also adds slides: "New slide after 3 · ..." and a description of what it's about
+function fbMode(){
+  const add = $("#fbScope").value.startsWith("add:"), where = $("#fbScope").value === "add:";
+  $("#fbText").placeholder = !add ? "e.g. Make the cards on this slide larger.  Or give a time: “at 2:51 the boxes overlap”."
+    : where ? "e.g. After slide 4, add a slide on how Spotter answers questions in plain English, with a quick example."
+    : "What should the new slide say? e.g. A quick recap of the three steps, with a fun one-liner to end on.";
+  $("#fbGo").textContent = add ? "Add slide" : "Apply change";
+  $("#fbHint").textContent = add ? "Claude writes the slide in this module's tone and designs only the new slide. You'll see it in the script above."
+    : "Edits to the script above update only the slides that changed.";
+}
+$("#fbScope").addEventListener("change", fbMode);
 $("#fbGo").addEventListener("click", () => {
-  const text = $("#fbText").value.trim(); if(!text){ toast("Write what you'd like changed"); return; }
+  const text = $("#fbText").value.trim(); if(!text){ toast($("#fbScope").value.startsWith("add:") ? "Say what the new slide should be about" : "Write what you'd like changed"); return; }
   const scope = $("#fbScope").value;
+  if(scope.startsWith("add:")){
+    if(W.viewing){ toast("Go back to the current version to add a slide."); return; }
+    if(box.value.trim() !== (W.saved || "").trim()){ toast("You have script edits that aren't in the slides yet. Press Update slides first, then add the slide."); return; }
+    const b = $("#fbGo"); b.disabled = true; b.textContent = "Writing the slide…";
+    startJob(post(`/api/projects/${W.project}/add-slide`, {request: text, after: scope.slice(4)}).then(r => {
+      $("#fbText").value = ""; $("#fbScope").value = ""; box.value = r.script; draft.set(box.value); W.saved = r.script; parseNow();
+      toast(r.added.length > 1 ? `Added ${r.added.length} slides: ${r.added.map(a => a.title).join(", ")}` : `Added “${r.added[0].title}”. Designing it now…`);
+      return {...r, project: W.project}; }).finally(() => { b.disabled = false; fbMode(); }));
+    return;
+  }
   startJob(post(`/api/projects/${W.project}/revise`, {feedback: text, scope: scope ? [scope] : []}).then(r => { $("#fbText").value = ""; return {...r, project: W.project}; }));
 });
 $("#rvUse").addEventListener("click", async () => {

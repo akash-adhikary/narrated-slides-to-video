@@ -57,6 +57,21 @@ If a slide's `Note:` (or `On screen:`) asks for a map but there is no `Map:` lin
 without it the designer sketches a map of its own. The script assistant raises it too, and writes the `Map:` line itself instead of
 asking for a map in a note. **Add a map** in the media library makes one without a script. The place names are sent to OpenStreetMap to find them.
 
+**Routes.** Put arrows between the places and a line draws itself from one to the next, each leg as the narration reaches the place
+it goes to, and a ring pops on the pin when it arrives:
+
+```
+## How we grew
+Map: Mountain View, California → Bangalore, India → London, United Kingdom
+Say: It all started in Mountain View, California.
+Say: Then we crossed the world to Bangalore, India.        <- the first line draws here
+Say: And next stop, London.                                 <- the second here
+```
+
+`→`, `->` or `=>` all work. With dots (`·`) instead, the map is drawn plainly, and the designer adds the route only when the
+narration is about movement or a connection (a journey, expanding from one place to the next); a map that just says where things
+are stays as it is.
+
 **Remove background** no longer needs a box when the picture has a plain backdrop: the subject is found by itself, and the backdrop
 is never mistaken for the subject.
 
@@ -115,6 +130,8 @@ script are sent to Anthropic, as when designing slides.
 
 ## Writing a script
 
+The full reference, with every line type, marker and a cheat sheet, is [The script language](script-language.md).
+
 Two formats are accepted. The Studio detects which one you used.
 
 ### Scenes
@@ -161,10 +178,18 @@ chat or in "Ask for a change".
 
 **Settings > Writing tone** sets how the assistant writes: **Professional**, **Friendly**, **Chill startup** (relaxed and
 conversational, informal but crisp: the default), **Witty**, **Sassy** or **Inspiring**. Add **house style** notes for the words
-your team uses or avoids. Each module can choose its own tone from the **Tone** menu next to **Build it with AI**; **Rewrite in this
-tone** asks the assistant to rewrite the narration in it while keeping every fact, slide, on-screen text, image, map and marker. The
-tone never changes facts, and lines you wrote yourself are only rewritten when you ask. The slide designer uses it only for the few
-words it adds itself (an eyebrow label or a short heading).
+your team uses or avoids.
+
+Each module has a **Tone** menu next to **Build it with AI**. When a module with slides opens, the other tones are written ahead
+from your script in the background (about half a minute, a few cents of Claude), so switching is one click: the script changes to
+that tone and **Update slides** puts it in the video. Only the narration changes; every slide, title, on-screen text, image, map and
+fact stays, with the same number of lines per slide (a version that changes any of these is not used). Your own version is kept as
+the tone it was written in, so you can always switch back. **Rewrite** writes one tone again from scratch. Editing the script by
+hand starts afresh: the tones are written again from your edited script.
+
+Every tone stays on the topic: the fun comes from the subject itself, with at most one joke or aside per slide, so Witty and Sassy
+are engaging without wandering off. The slide designer uses the tone only for the few words it adds itself (an eyebrow label or a
+short heading).
 
 ### Pauses, pace and tone
 
@@ -190,9 +215,14 @@ warm and upbeat) narrates by default, with natural inflection; each sentence is 
 flows like one read-through. The model can be **Natural** (most lifelike), **Expressive** (most emotional range, acts on tone
 markers) or **Fast** (half the credits). A Gemini API key (Google AI Studio) adds Google's 30 voices; with Flash 3.8 they act on
 tone markers too. A Groq key adds Canopy Labs' Orpheus voices (six expressive English voices; accept their terms once in Groq's playground).
-With several keys saved, the default narrator is ElevenLabs, then Google, then Groq, then the voice on this computer. Without a key, or if ElevenLabs can't be reached or the month's credits run out, the voice
+With several keys saved, the default narrator is Groq (its expressive Orpheus voices have the most generous free allowance: about 100 requests a day, roughly two modules, against Gemini's 10), then ElevenLabs, then Google, then the voice on this computer. Choose any voice in Settings to make it the default instead. Without a key, or if ElevenLabs can't be reached or the month's credits run out, the voice
 on this computer (Kokoro) is used, so a video is never stuck. Each sentence is voiced once and kept, so replaying, re-rendering or
 changing the music costs nothing; editing a sentence voices only that sentence again.
+
+Each engine takes its direction differently, and the Studio speaks to each in its own way. ElevenLabs gets every sentence with the
+ones before and after it. Google reads a whole slide as one passage (your tone markers stay on their sentences), which is what
+makes it sound like its Listen sample rather than a list of separate lines; the passage is then cut back into sentences so the slide
+still reveals on cue. Groq takes short pieces with bracketed directions, and the voice on this computer acts on pace only.
 
 ### A character that talks and acts (Spotter)
 
@@ -217,7 +247,9 @@ An action is a beat of its own: the narration pauses while it plays (a wave take
 at the start of a slide opens the slide with Spotter. The preview player and the video follow exactly the same timing.
 
 **Voices.** A character speaks with the voice set for it in **Settings > Media library > its picture > Voice** (Puppy by default: a bright,
-quick, boyish voice made from Puck lifted six semitones; Pup High, Buddy and Sunny are the others; **Listen** plays a sample). To use a
+quick, boyish voice made from Puck lifted six semitones; Pup High, Buddy and Sunny are the others; **Listen** plays a sample). Any
+narrator voice can be chosen there too (ElevenLabs, Google, Groq or the ones on this computer, for the keys you've saved, including a
+voice you cloned in ElevenLabs), with a pitch beside it: natural, a little higher, playful, cartoon or a little lower. To use a
 different one in one script, add `Voice: Spotter = Buddy`, or adjust it: `Voice: Spotter = Puppy, pitch +2, pace 1.1`. Lifting the pitch
 also makes the voice sound smaller and younger, which is what a character wants. The narrator's voice is still chosen on the Create page.
 
@@ -335,6 +367,11 @@ slide to see it fully revealed.
 
 Only the slides you name are redesigned. Each change is checked the same way and saved as a new **version**.
 
+**Add a new slide** from the same box: under *Add a new slide*, choose where it goes (after the title, after a slide, or
+*I'll say where* and write the place in the box: "After slide 4, a slide on…"), then say what it should be about. Claude writes
+the slide into the script in the module's writing tone, flowing from the slide before it, and designs only the new slide; no other
+slide is touched. The new lines appear in the script above, where you can edit them like any other.
+
 ### Versions
 
 A version is the whole module at one moment: its script, its slides and the checker's results together. The version chip in the
@@ -372,6 +409,39 @@ The review player is part of the module file itself, so it behaves the same in t
   the player says so, reconnects and carries on from the same sentence.
 - **Full screen** (⤢, or press F; Esc to leave) hides the controls when you stop moving the mouse. **Open large** opens the player in
   its own browser tab. **CC** shows captions. Space plays and pauses, the arrow keys step, and you can click the progress bar to jump.
+
+## Video packages
+
+Every video is saved in its own folder in **Narrated Videos**, with everything needed to watch it, share it and make it again:
+
+```text
+Where We Work/
+  Where We Work.mp4           the video
+  Where We Work.srt / .vtt    captions
+  Where We Work.html          the playable module (any browser; images included)
+  Where We Work.h2m.json      the module file: script, slides and every version (videos made from the Write page)
+  script.txt                  the script, in the script language
+  video.json                  how it was made: voice, music and level, quality, pacing, Studio version, date
+  narration/                  each sentence's voice clip and word timings
+  music/                      your own music track, if you used one
+  README.txt                  what each file is
+```
+
+**Package (.zip)** under a finished video downloads the whole folder as one file to send. **Open a package folder** (or **Open a
+.zip**) on the Create video page brings it back on any computer: the module joins your modules on the Write page, its voice clips go
+back into the Studio's voice cache, and the voice, music and quality it was made with are selected. Making it again uses no voice
+service at all, and you can try another voice or music on it from there.
+
+## Usage
+
+**Settings > Usage** shows what each AI service has left and when it resets, in your own time:
+
+- **Groq**: requests left today (Groq reports this with every answer; they come back one by one through the day).
+- **ElevenLabs**: characters left this month, the reset date and about how many minutes of narration that is (asked live).
+- **Google (Gemini)**: Google doesn't report what's left, so the Studio counts its own requests per day (about one per slide) and
+  shows when the free quota resets, at midnight Pacific time; if Google says the day's allowance is used up, it shows that.
+- **Claude (Anthropic)**: what this Studio has spent today and this month, added up from each call. Anthropic doesn't show a key's
+  balance to apps: your credit balance is at console.anthropic.com.
 
 ## Sharing a module
 

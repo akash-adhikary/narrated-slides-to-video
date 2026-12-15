@@ -214,7 +214,7 @@ def test_naming_a_module_opens_it_and_ties_everything_to_it(bare, app):
     bare.keyboard.press("Enter"); bare.wait_for_selector("#cardScript", state="visible")
     pid = bare.evaluate("W.project")
     assert bare.url.endswith("#write/" + pid) and bare.inner_text("#wNameText") == "01 · Interviewing candidates" and bare.title().startswith("01 · Interviewing candidates")
-    assert bare.input_value("#wScript") == "Title: Interviewing candidates\n" and bare.evaluate("document.activeElement.id") == "wScript"
+    assert bare.input_value("#wScript") == "Title: Interviewing candidates\n" and bare.evaluate("document.activeElement.id === 'wScript' || !!document.activeElement.closest('#wEditor')")   # the script editor has the focus
     assert bare.is_visible("#aiOrb"); bare.click("#aiOrb"); assert bare.inner_text("#aiModule") == "01 · Interviewing candidates"
     bare.click("#aiClose"); bare.evaluate("scrollTo(0, 0)"); bare.click("#wNew"); bare.click("#ndNum"); assert bare.input_value("#ndInput").startswith("02 · ")     # the next number
     bare.fill("#ndInput", "01 · interviewing CANDIDATES"); bare.keyboard.press("Enter")
@@ -439,3 +439,26 @@ def test_a_character_is_exported_and_imported_from_the_media_library(page, app, 
     page.click("#mdClose"); page.set_input_files("#mdImportFile", str(f))
     page.wait_for_function("[...document.querySelectorAll('#mdGrid .md-card')].some(c => c.innerText.includes('Spotter (2)'))")
     assert media.get("spotter-2")["actions"] and media.get("spotter-2")["speaker"] == "Spotter"
+
+
+def test_the_script_editor_colours_folds_and_stays_in_step_with_the_script(page):
+    """The script box is a code editor (CodeMirror) over the textarea, which stays the source of truth: typing in the editor updates
+    it, setting it updates the editor, slides fold under their headings, and undo never goes back past the text that was loaded."""
+    page.fill("#wScript", DRAFT + "Spotter say: Hi!\n// a reminder\n")
+    page.wait_for_function("scriptEditor.state.doc.toString() === document.querySelector('#wScript').value")
+    kinds = page.evaluate("[...document.querySelectorAll('#wEditor .cm-line')].map(l => (l.className.match(/sl-(\\w+)/) || [,''])[1])")
+    assert kinds[:9] == ["title", "title", "heard", "", "slide", "seen", "direction", "heard", "heard"] and kinds[9:11] == ["char", "direction"]
+    page.click("[data-ed=fold]")
+    assert page.evaluate("CM.foldedRanges(scriptEditor.state).size") == 2                                  # the title part and the one slide
+    assert page.is_visible(".fold-more") and "Set up your laptop" in page.input_value("#wScript")          # folded: hidden, never removed
+    page.click("[data-ed=unfold]")
+    page.evaluate("scriptEditor.dispatch({selection: {anchor: scriptEditor.state.doc.length}}); scriptEditor.focus()")
+    page.keyboard.type("Say: Typed here.")
+    page.wait_for_function("document.querySelector('#wScript').value.endsWith('Say: Typed here.')")
+    page.wait_for_function("document.querySelector('#wSaved').textContent === 'Saved'")
+    for _ in range(12): page.keyboard.press("Meta+z")
+    assert page.input_value("#wScript") == DRAFT + "Spotter say: Hi!\n// a reminder\n"                    # back to what was loaded, no further
+    page.evaluate("document.querySelector('#wScript').value = 'Title: Set from outside\\n'")
+    assert page.evaluate("scriptEditor.state.doc.toString()") == "Title: Set from outside\n"
+    page.evaluate("document.querySelector('#wScript').readOnly = true")
+    assert page.evaluate("scriptEditor.state.readOnly") is True

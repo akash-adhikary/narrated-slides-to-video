@@ -238,7 +238,8 @@ def test_google_voices_a_sentence_told_how_to_read_it(monkeypatch, tmp_path):
     scenes = [{"chunks": ["Hello there.", "Where do we go next?"], "delivery": {1: {"tone": ["curious"], "pace": 0.86}}}]
     audio = cli.synthesize(scenes, "gg:Zephyr", 0.9, tmp_path, timings=True)
     assert len(audio[0]) == 2 and len(audio[0][1]) > 1000
-    (p1, b1), (p2, b2) = sent
+    (p0, b0), (p1, b1), (p2, b2) = sent                                                 # the slide as one passage first; this fake
+    assert "Hello there.\n\nWhere do we go next?" in b0["contents"][0]["parts"][0]["text"]  # reply can't be cut, so then one by one
     assert p1 == "/models/gemini-2.5-flash-preview-tts:generateContent"
     assert b1["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Zephyr"
     said = b2["contents"][0]["parts"][0]["text"]
@@ -361,6 +362,77 @@ def test_settings_save_a_verified_groq_key_and_narrator_order(monkeypatch):
     assert r["groq_key"]["set"] and r["narrator"] == "gq:hannah" and "zzzzzzzz" not in json.dumps(r)
     assert [v["id"] for v in r["voices"] if v["engine"] == "Groq"][:2] == ["gq:hannah", "gq:autumn"]
     config.set_google_key("A" * 39)
-    assert config.narrator_voice().startswith("gg:")                                 # Google comes before Groq
+    assert config.narrator_voice() == "gq:hannah"                                    # Groq comes first: the most generous free allowance
+    assert client.put("/api/settings/voice", json={"voice": "gg:Puck"}).json()["narrator"] == "gg:Puck"   # a chosen voice stays chosen
     assert client.put("/api/settings/voice", json={"voice": "gq:troy"}).json()["narrator"] == "gq:troy"
     assert client.delete("/api/settings/groq-key").json()["narrator"].startswith("gg:")
+
+
+def test_google_wav_is_read_by_its_chunks_so_its_metadata_isnt_heard():
+    """Gemini 3.x sends a WAV with a C2PA (Content Credentials) block after the sound; read as bare samples it was a loud burst."""
+    import io, struct, numpy as np, soundfile as sf
+    from html2mp4 import googlevoice
+    tone = (0.3 * np.sin(np.arange(2400) * 0.05)).astype(np.float32)
+    buf = io.BytesIO(); sf.write(buf, tone, 24000, format="WAV", subtype="PCM_16"); wav = buf.getvalue()
+    meta = b"C2PA" + struct.pack("<I", 2000) + (b"http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia" * 30)[:2000]
+    wav = wav[:4] + struct.pack("<I", len(wav) - 8 + len(meta)) + wav[8:] + meta
+    a = googlevoice.decode(wav, "audio/wav")
+    assert len(a) == 2400 and np.abs(a).max() < 0.31                       # only the sound: no header click, no burst at the end
+    raw = (tone * 32767).astype("<i2").tobytes()
+    assert len(googlevoice.decode(raw, "audio/L16;codec=pcm;rate=24000")) == 2400   # the 2.5 models' bare samples still work
+    assert len(googlevoice.decode(raw, "audio/L16;rate=12000")) == 4800
+    from html2mp4 import cli
+    assert "~p3" in cli.clip_path("Hi", "gg:Puck", 0.9, cli.CACHE).name     # clips made before the fix aren't reused
+
+
+def test_the_player_and_the_video_pause_before_the_same_turns():
+    import re
+    from html2mp4 import cli, compose
+    js = re.search(r"var TURN = /\^\((.*?)\)\\b", open(compose.__file__).read()).group(1)
+    assert js == cli.TURN.pattern[1:cli.TURN.pattern.index(")")]
+    sc = {"chunks": ["We started in Mountain View.", "So where next?", "[excited] Bangalore!", "Then London."]}
+    assert [cli.gap_after(sc, i) for i in range(4)] == [0.7, 0.85, 0.7, cli.CHUNK_GAP]
+
+
+def _passage(clips, gap=1.0):
+    import numpy as np
+    return np.concatenate([x for c in clips for x in (c, np.zeros(int(gap * 24000), np.float32))][:-1])
+
+
+def _speech(seconds, seed):
+    import numpy as np
+    rng = np.random.default_rng(seed); n = int(seconds * 24000)
+    env = 0.3 * (0.6 + 0.4 * np.sin(np.arange(n) / 24000 * 2 * np.pi * 3)) ** 2       # syllable-like rise and fall, no silence inside
+    return (env * rng.standard_normal(n)).astype(np.float32)
+
+
+def test_a_google_passage_is_cut_back_into_its_sentences_at_the_long_breaks():
+    from html2mp4 import googlevoice
+    texts = ["It all started in Mountain View, California.", "Then Bangalore.", "And next stop, London, to look after customers across Europe."]
+    clips = [_speech(len(t) * 0.065, k) for k, t in enumerate(texts)]
+    parts = googlevoice.split_passage(_passage(clips), texts)
+    assert parts and all(len(c) <= len(a) <= len(c) + 0.4 * 24000 for (a, _), c in zip(parts, clips))   # each piece holds its whole sentence
+    assert googlevoice.split_passage(_passage(clips, 0.3), texts) is None                # breaks too short: not the ones asked for
+    assert googlevoice.split_passage(_passage(clips[:2]), texts) is None                 # a sentence missing: can't be cut
+    p = googlevoice.passage_prompt([(texts[0], [], 1.0), (texts[1], ["excited"], 1.0)], "gemini-3.8-flash-tts")
+    assert p == texts[0] + "\n[long pause]\n[excited] " + texts[1]
+    assert googlevoice.passage_prompt([(texts[0], [], 1.0)], "gemini-2.5-flash-preview-tts").startswith(googlevoice.STYLE)
+
+
+def test_google_voices_each_slide_as_one_passage(tmp_path, monkeypatch):
+    import numpy as np, soundfile as sf
+    from html2mp4 import cli, googlevoice, config
+    monkeypatch.setattr(config, "google_model", lambda: "gemini-3.8-flash-tts")
+    asked = []
+    def passage(lines, voice, model=None):
+        asked.append([t for t, _, _ in lines])
+        return [(_speech(1.0, k), [("w", 0.1)], 0.0) for k in range(len(lines))]
+    monkeypatch.setattr(googlevoice, "synthesize_passage", passage)
+    monkeypatch.setattr(googlevoice, "synthesize", lambda *a, **k: (_ for _ in ()).throw(AssertionError("voiced one by one")))
+    scenes = [{"chunks": ["One.", "Two?", "Three."]}, {"chunks": ["Only one."]}]
+    monkeypatch.setattr(googlevoice, "synthesize", lambda text, *a, **k: (asked.append([text]) or (_speech(1.0, 9), [("w", 0.1)])))
+    out = cli.synthesize(scenes, "gg:Zephyr", 0.9, tmp_path)
+    assert asked == [["One.", "Two?", "Three."], ["Only one."]]                        # a slide in one request; a lone sentence by itself
+    assert [len(x) for x in out] == [3, 1] and all(len(a) > 20000 for x in out for a in x)
+    asked.clear(); cli.synthesize(scenes, "gg:Zephyr", 0.9, tmp_path)
+    assert asked == []                                                                 # kept: nothing voiced twice

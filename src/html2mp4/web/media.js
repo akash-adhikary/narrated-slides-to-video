@@ -72,7 +72,13 @@ async function renderActor(it){
   if(isChar) $("#mdBundle").href = `/api/media/${encodeURIComponent(it.id)}/bundle`;
   if(isChar){
     const v = await loadVoices(); if(M.open !== it && M.open && M.open.id !== it.id) return;
-    $("#mdVoice").innerHTML = `<option value="">Default (${esc((v.voices[0] || {}).name || "Puppy")})</option>` + v.voices.map(x => `<option value="${esc(x.id)}" ${String(it.voice || "").toLowerCase() === x.name.toLowerCase() || it.voice === x.id ? "selected" : ""}>${esc(x.name)}: ${esc(x.description)}</option>`).join("");
+    const [base, lift] = splitLift(it.voice), groups = [...new Set(v.voices.map(x => x.group))];
+    const pick = x => base && (base === x.id || base.toLowerCase() === x.name.toLowerCase());
+    let chosen = false;
+    $("#mdVoice").innerHTML = `<option value="">Default (${esc((v.voices[0] || {}).name || "Puppy")})</option>` + groups.map(g => `<optgroup label="${esc(g)}">` + v.voices.filter(x => x.group === g).map(x => {
+      const on = !chosen && pick(x); if(on) chosen = true;
+      return `<option value="${esc(x.id)}" data-pitched="${x.pitched ? 1 : ""}" ${on ? "selected" : ""}>${esc(x.name)}: ${esc(x.description)}</option>`; }).join("") + `</optgroup>`).join("");
+    $("#mdPitch").value = ["+2", "+4", "+6", "-2"].includes(lift) ? lift : "0"; pitchState(); charVoiceSaved();
     const clips = (it.actor && it.actor.clips) || {};
     $("#mdActionList").innerHTML = Object.entries(clips).map(([k, c]) => `<span class="md-chip clip" title="A clip of ${esc(it.speaker || it.name)}, ${c.seconds} s"><b>${esc(k)}</b><i>${c.seconds}s</i><button type="button" data-rm="${esc(k)}" aria-label="Remove ${esc(k)}">×</button></span>`).join("")
       + ((it.actor && it.actor.motions) || []).filter(m => !clips[m]).map(m => `<span class="md-chip" title="A built-in motion of the picture"><b>${esc(m)}</b></span>`).join("");
@@ -86,8 +92,25 @@ async function renderActor(it){
     $("#mdClipAs").value = ""; $("#mdPartFrom").value = ""; $("#mdPartTo").value = "";
   }
 }
+// a narrator voice can be lifted for a character: saved as "<voice> +4"
+function splitLift(v){ const m = String(v || "").match(/^(\S+) ([+-]\d{1,2})$/); return m ? [m[1], m[2]] : [String(v || ""), ""]; }
+function pitchState(){ const o = $("#mdVoice").selectedOptions[0], fixed = !o || !o.value || !!o.dataset.pitched;
+  $("#mdPitch").disabled = fixed; if(fixed) $("#mdPitch").value = "0"; }
+function chosenVoice(){ const id = $("#mdVoice").value, p = $("#mdPitch").value; return id && p !== "0" && !$("#mdPitch").disabled ? `${id} ${p}` : id; }
+// the voice saves as soon as it's chosen (and with its own button), so closing the window never loses it
+function charVoiceSaved(){ const same = !!M.open && chosenVoice() === String(M.open.voice || "") ; const b = $("#mdVoiceSave");
+  b.textContent = same ? "✓ Saved" : "Save voice"; b.disabled = same; }
+async function saveCharVoice(){
+  if(!M.open) return; const id = M.open.id, v = chosenVoice(), b = $("#mdVoiceSave"); b.disabled = true; b.textContent = "Saving…";
+  try{ const it = await post(`/api/media/${id}`, {voice: v}, "PATCH"); M.open.voice = it.voice || ""; const x = M.items.find(i => i.id === id); if(x) x.voice = it.voice;
+    charVoiceSaved(); toast(`${M.open.speaker || M.open.name} now speaks with ${v ? $("#mdVoice").selectedOptions[0].textContent.split(":")[0] + ($("#mdPitch").disabled || $("#mdPitch").value === "0" ? "" : ` (${$("#mdPitch").selectedOptions[0].textContent.toLowerCase()})`) : "the default voice"}`); }
+  catch(err){ $("#mdStatus").textContent = err.message; charVoiceSaved(); }
+}
+$("#mdVoice").addEventListener("change", () => { pitchState(); saveCharVoice(); });
+$("#mdPitch").addEventListener("change", saveCharVoice);
+$("#mdVoiceSave").addEventListener("click", saveCharVoice);
 $("#mdVoiceTry").addEventListener("click", () => {
-  const id = $("#mdVoice").value || (CV.voices && CV.voices.voices[0] ? CV.voices.voices[0].id : "puppy");
+  const id = chosenVoice() || (CV.voices && CV.voices.voices[0] ? CV.voices.voices[0].id : "puppy");
   const a = new Audio(`/api/voice-sample/${encodeURIComponent(id)}`); $("#mdStatus").textContent = "Playing a sample…"; a.onended = () => $("#mdStatus").textContent = ""; a.play().catch(e => $("#mdStatus").textContent = "The sample couldn't be played: " + e.message);
 });
 $("#mdActionList").addEventListener("click", async e => {
@@ -111,7 +134,7 @@ $("#mdClose").addEventListener("click", () => $("#mdDlg").close());
 $("#mdDlg").addEventListener("close", () => $("#mdVid").pause());
 $("#mdSave").addEventListener("click", async () => {
   try{ await post(`/api/media/${M.open.id}`, {name: $("#mdName").value, kind: $("#mdKind").value, description: $("#mdDesc").value, speaker: $("#mdSpeaker").value,
-        ...(M.open.animated && M.open.animated.mode === "character" ? {voice: $("#mdVoice").value} : {})}, "PATCH"); await loadMedia(); openMedia(M.open.id); toast("Saved"); }
+        ...(M.open.animated && M.open.animated.mode === "character" ? {voice: chosenVoice()} : {})}, "PATCH"); await loadMedia(); openMedia(M.open.id); toast("Saved"); }
   catch(err){ toast(err.message); }
 });
 $("#mdDescribe").addEventListener("click", async () => {

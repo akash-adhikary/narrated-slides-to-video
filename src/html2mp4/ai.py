@@ -63,6 +63,10 @@ def structured(system, content, schema, effort="medium", max_tokens=32000, on_te
         raise AIError("Claude declined this request. Try rewording the script.")
     if msg.stop_reason == "max_tokens":
         raise AIError("Claude's answer was cut off because it was too long. Try a shorter script.")
+    try:
+        from html2mp4 import usage
+        usage.spend(cost(msg.usage))                                       # for Settings > Usage (Anthropic has no balance to ask)
+    except Exception: pass                                                 # noqa: BLE001
     text = "".join(b.text for b in msg.content if b.type == "text")
     try:
         return json.loads(text), msg.usage

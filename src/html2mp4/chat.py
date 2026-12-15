@@ -93,10 +93,15 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
   something), alternate with the narrator, and use at most one or two actions on a slide; never an action it can't do. When the person says
   "print what Spotter says" or "show his words", use `bubble`; when they say "just narrate" or "don't show the text", use `say`.
 - Delivery markers can go inside narration to direct the voice; they are never shown or read aloud and never need a redesign:
-  `[pause]` or `[pause 1.5s]` (silence: before the sentence if it starts it, otherwise after), `[slow]` / `[fast]`, and a tone such as
+  `[pause]` or `[pause 1.5s]` (silence: before the sentence if it starts it, otherwise after; also `[beat]`, `[breath]` and
+  `[long pause]`), `[slow]` / `[fast]`, and a tone such as
   `[excited]`, `[curious]`, `[warm]`, `[serious]`, `[whispers]`, `[laughs]`. Use them sparingly, where a person reading aloud would:
   a beat after a question the viewer should think about, a slower line for the key message, an excited reveal. When the person says
-  the voice sounds flat, rushed or robotic, or a transition feels abrupt, add a few of these rather than rewriting the words.
+  the voice sounds flat, rushed or robotic, or a transition feels abrupt, add a few of these rather than rewriting the words. The
+  narrator already pauses after a question, an exclamation or a trailing thought, and before a sentence that turns the story ("So…",
+  "But…", "Here's the thing…"), so don't add markers there unless a longer beat is wanted.
+- Lines starting with `//` are the person's comments: ignored by the video. Keep every one exactly where it is when you edit a slide,
+  and never add your own unless asked.
 # Writing narration
 - Write for the ear: short sentences (under 25 words), plain words, second person ("you"), one idea per sentence.
 - No bullet points, URLs, emoji or symbols. Spell out abbreviations and say numbers the way they are spoken ("R and D").
@@ -125,6 +130,10 @@ name and a description. You may also see images the person attached to their mes
   sketches a crude one of its own, two dots on an outline. Whenever a slide needs a map, write the `Map:` line, taking the places the
   slide names. If the "Studio notes" in the context say a slide asks for a map but has no `Map:` line, say so and suggest the line
   (with the places the slide names), or add it if the person has asked you to fix or improve the script.
+  For a journey or an expansion from one place to the next ("we started in X, then opened in Y"), use arrows instead of dots:
+  `Map: Mountain View, California → Bangalore, India → London, United Kingdom`. A line then draws itself from each place to the next,
+  each leg when the narration names the place it goes to, so name the places in the narration in the same order (no `Note:` is
+  needed for the route). Use dots when the slide just says where things are.
 - To edit an image, use `image_ops`. Each op makes a NEW image in the library (the original stays). Ops: `crop` (box = the area to
   keep), `trim` (cut away transparent edges), `resize` (size = longest side in pixels), `rotate` (degrees), `flip` (direction
   "horizontal" or "vertical"), `remove_background` (box = the subject to keep, or null to let the studio find it), `convert`
@@ -300,7 +309,10 @@ def new_map_hints(old_text, new_module):
             "for each, using the places the slide names, and the same reply.")
 
 
-def turn(messages, current_script="", designed=False, slides=None, on_reply=None, call=None, module=None, library="", images=()):
+WRITING = re.compile(r'"edits"\s*:\s*\[\s*\{|"script"\s*:\s*"')
+
+
+def turn(messages, current_script="", designed=False, slides=None, on_reply=None, call=None, module=None, library="", images=(), on_stage=None):
     """`library`: the media library as text; `images`: [(id, name, jpeg bytes)] the person attached (or named), for Claude to see."""
     """One assistant turn. `messages` is the conversation so far ([{role, content}], the last one from the person).
     Returns {reply, script, summary, visual_requests, suggestions, changes, cost}; `script` has been parsed and is safe to use."""
@@ -320,7 +332,10 @@ def turn(messages, current_script="", designed=False, slides=None, on_reply=None
     msgs[-1] = {"role": "user", "content": blocks + [{"type": "text", "text": text}] if blocks else text}
     cost, answer, bad = 0.0, None, None
     for attempt in range(2):
-        def on_text(t): on_reply and on_reply(partial_reply(t))
+        said = {"writing": False}
+        def on_text(t):
+            on_reply and on_reply(partial_reply(t))
+            if on_stage and not said["writing"] and WRITING.search(t): said["writing"] = True; on_stage("script")   # the reply is said; now the script
         answer, usage = call(SYSTEM, None, SCHEMA, effort="low", max_tokens=16000, on_text=on_text, messages=msgs)
         cost += ai.cost(usage)
         new = (answer.get("script") or "").strip()

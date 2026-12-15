@@ -94,7 +94,9 @@ only pictures you can use: `<img data-asset="ID" alt="what it shows" class="..."
   overlays or text over a photo, never crop off a face or the top of a head, and never lay one in a rounded glossy card.
 - A map (kind "map") is a real street map with its places already pinned and labelled: show it large, framed like a screenshot (rounded
   corners, thin light border, soft shadow; a slight tilt is fine), appearing with the sentence that names the places. Never cover its pins,
-  labels or the credit in its bottom-right corner, and never draw your own pins, routes or labels on it.
+  labels or the credit in its bottom-right corner, and never draw your own pins or labels on it. When a slide gives you a route overlay
+  for its map, use that exact markup (only fill in STEP, WORDS and MAP_ID, and size the .map-wrap): never change its coordinates, and
+  never draw a route any other way.
 - An image marked "talks" is a character whose mouth moves while the narrator speaks: use it as the presenter (beside the text,
   facing the content). It can take data-c like any element; don't add data-fx="pop" to it, a gentle entrance reads better.
 - A character from the media library can be on a slide: one marked "speaks as NAME". The script tells you when it speaks or acts here.
@@ -265,6 +267,7 @@ def _scenes_text(module, ids):
         if s.screen: lines.append(f"The author's description of what should be on screen: {s.screen}")
         if s.note: lines.append(f"Design note: {s.note}")
         if s.images: lines.append("Show these images from the media library: " + ", ".join(s.images))
+        for note in getattr(s, "map_notes", []): lines.append(note)
         if s.cast():
             from html2mp4 import media
             for who in s.cast():
@@ -410,6 +413,19 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
             try: it = maps.ensure(line)
             except maps.MapError as e: raise script.ScriptError(f"Slide “{s.title}”: {e}")
             if it["name"] not in s.images: s.images.append(it["name"])
+            places = maps.places_in(line)
+            if len(places) > 1:                                         # two places or more: a route can be drawn between them
+                try: overlay = maps.route_svg(places).replace("MAP_ID", it["id"])
+                except maps.MapError: continue
+                ask = (f"The author asked for a route on the map `{it['id']}` ({' to '.join(places)}): show the map with this overlay."
+                       if maps.wants_route(line) else
+                       f"The map `{it['id']}` can show a route between its places, in this order: {' to '.join(places)}. Use it ONLY if the "
+                       "narration here is about movement or a connection between them (a journey, expanding from one place to the next, a "
+                       "hand-off, something travelling); if it just says where things are, show the map plainly, without it.")
+                s.map_notes = getattr(s, "map_notes", []) + [
+                    ask + " Replace each STEP and WORDS on a leg with the step and exact words of the sentence that names the place the leg "
+                    "goes to (the arc draws itself, then a ring pops at the place); the .map-wrap's own STEP is the step that first shows the "
+                    "map. Size it with a width on .map-wrap only (the picture keeps its shape). Route overlay:\n" + overlay]
     brand_text = _brand_text(brand, glossary)
     brand_text += ("\n" + config.tone_text(tone) + "\nThis tone is only for the few words you add yourself (an eyebrow label, a short "
                    "heading, a caption): the narration and the author's on-screen text are used exactly as written.\n")

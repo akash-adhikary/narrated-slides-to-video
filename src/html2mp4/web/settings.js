@@ -417,3 +417,18 @@ $("#houseStyle").addEventListener("change", async e => {
 
 const loadWithGloss = pageHooks.settings;
 pageHooks.settings = async () => { await loadWithGloss(); const s = await api("/api/settings"); showQuality(s.design_quality); showMotion(s.motion || "lively"); showHold(s.hold || "standard"); showVoice(s.voice); showTone(s.tone); };
+
+// Usage: what each AI service has left (Groq and ElevenLabs say; Google and Claude are counted by the Studio)
+async function showUsage(){
+  try{
+    const {services} = await api("/api/settings/usage");
+    $("#usageList").innerHTML = services.map(x => {
+      const pct = x.limit ? Math.max(0, Math.min(100, Math.round(100 * x.left / x.limit))) : null;
+      const tone = pct == null ? "" : pct <= 10 ? " low" : pct <= 30 ? " mid" : "";
+      return `<div class="use-row${x.set ? "" : " off"}"><div class="use-h"><b>${esc(x.service)}</b><span>${x.set ? esc(x.headline) : "No key saved"}</span></div>
+        ${x.set && pct != null ? `<div class="use-bar${tone}"><i style="width:${pct}%"></i></div>` : ""}
+        ${x.set ? `<small>${esc(x.detail || "")} ${esc(x.note || "")}</small>` : ""}</div>`; }).join("");
+  }catch(err){ $("#usageList").innerHTML = `<p class="fine">${esc(err.message)}</p>`; }
+}
+$("#usageRefresh").addEventListener("click", showUsage);
+pageHooks.settings = (prev => async () => { await prev(); showUsage(); })(pageHooks.settings);

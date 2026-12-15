@@ -99,17 +99,20 @@ function render(){
       if(h) i.shown = true;
       return h;
     }).join("");
+    const replied = C.items.at(-1) && C.items.at(-1).streaming && C.items.at(-1).text;
     log.innerHTML = html
-      + (C.busy && !(C.items.at(-1) && C.items.at(-1).streaming && C.items.at(-1).text) ? `<div class="ai-typing" aria-label="Thinking"><i></i><i></i><i></i></div>` : "");
+      + (C.busy && !replied ? `<div class="ai-typing" aria-label="Thinking"><i></i><i></i><i></i></div>` : "")
+      + (C.busy && replied ? `<div class="ai-working"><span class="spin"></span>${esc(C.stage && C.stage !== "Replying…" ? C.stage : "Still working…")} Not done yet.</div>` : "");
     const lastBot = [...C.items].reverse().find(i => i.role === "assistant" && !i.kind && !i.error);
     renderChips(!C.busy && lastBot && lastBot === C.items.filter(i => !i.kind).at(-1) && lastBot.suggestions ? lastBot.suggestions : []);
   }
   $("#aiAutoRow").hidden = !designed() || !!W.viewing;
   aiEl.input.disabled = !!W.viewing; aiEl.input.placeholder = W.viewing ? "Go back to the current version to talk to me" : (C.attach && C.attach.length) ? "Say what to do with it…" : "Tell me what to write or change…";
-  aiEl.panel.classList.toggle("busy", C.busy);
-  aiEl.send.disabled = C.busy || !!W.viewing;
+  aiEl.panel.classList.toggle("busy", C.busy || !!C.applying);
+  aiEl.send.disabled = C.busy || !!C.applying || !!W.viewing;
+  if(C.applying && !W.viewing) aiEl.input.placeholder = "Wait for the slides to finish updating…";
   $("#aiModule").textContent = W.current ? W.current.name : "";
-  aiEl.state.textContent = C.busy ? (C.stage || "Thinking…") : C.cost ? `Ready · about $${C.cost.toFixed(2)} this chat` : "Ready when you are";
+  aiEl.state.textContent = C.busy || C.applying ? (C.stage || "Thinking…") : C.cost ? `Ready · about $${C.cost.toFixed(2)} this chat` : "Ready when you are";
   if(atEnd) log.scrollTop = log.scrollHeight;
 }
 function renderChips(list){
@@ -143,6 +146,7 @@ async function sendMessage(text){
   const said = att.length ? `${text}\n\n(Attached: ${att.map(a => `“${a.name}”`).join(", ")})` : text;
   C.items.push({role: "user", text, images: att.map(a => ({id: a.id, name: a.name, preview: a.preview})), said}); C.busy = true; C.stage = "Thinking…";
   const bot = {role: "assistant", text: "", streaming: true}; C.items.push(bot); render();
+  aiProgress("reply", "The assistant is working on it. Wait for it to finish before editing your script.");
   const history = C.items.filter(i => !i.kind && !i.error && i !== bot && i.text).map(i => ({role: i.role, content: i.said || i.text}));
   try{
     const {id} = await post("/api/write/chat", {messages: history, script: box.value, project_id: W.project, attachments: att.map(a => a.id)});
@@ -151,8 +155,9 @@ async function sendMessage(text){
       await new Promise(r => setTimeout(r, 350));
       j = await api(`/api/write/chat/${id}`);
       if(j.stage && j.status === "running" && C.stage !== j.stage){ C.stage = j.stage; render(); }
-      if(j.reply && j.reply !== bot.text){ bot.text = j.reply; C.stage = j.status === "running" ? (j.stage || "Writing…") : C.stage; render(); }
-      else if(j.status === "running" && bot.text) C.stage = "Updating your script…";
+      if(j.reply && j.reply !== bot.text){ bot.text = j.reply; C.stage = j.status === "running" ? (j.stage || "Replying…") : C.stage; render(); }
+      else if(j.status === "running" && bot.text && !j.writing && C.stage !== "Finishing up…"){ C.stage = "Finishing up…"; render(); }
+      if(j.writing && j.status === "running" && !C.writing){ C.writing = true; aiProgress("script", "Writing the changes into your script… your script updates here when it's done."); }
       if(j.status !== "running") break;
     }
     if(j.status === "failed") throw new Error(j.error);
@@ -164,17 +169,43 @@ async function sendMessage(text){
       box.classList.remove("flash"); void box.offsetWidth; box.classList.add("flash");
     }
     if(r.media && r.media.length){ C.items.push({kind: "media", media: r.media}); if(typeof loadMedia === "function") loadMedia(); }
+    const auto = C.auto && designed() && here;
     if((r.script && here) || r.visual_requests.length){
       const c = {kind: "update", changes: r.changes, summary: r.summary, requests: r.visual_requests, before};
       C.items.push(c);
-      if(C.auto && designed() && here) setTimeout(() => applyCard(c), 0);
+      if(auto) setTimeout(() => applyCard(c), 0);
     }
+    if(!here) aiProgress(null);
+    else if(auto && ((r.script) || r.visual_requests.length)) aiProgress("slides", "Script updated. Now updating the slides…");
+    else if(r.script) aiProgress("done", designed() ? "Script updated by the assistant. Press “Apply to slides” in the chat, or “Update slides”, to see it in the slides." : "Script updated by the assistant.", {noSlides: true, hideAfter: designed() ? 0 : 8000});
+    else if(r.visual_requests.length) aiProgress("info", "The assistant suggested a change to how the slides look. Press “Apply to slides” in the chat to make it.");
+    else aiProgress("info", "Nothing in your script changed. See the assistant's reply.", {hideAfter: 6000});
   }catch(err){
     C.items = C.items.filter(i => i !== bot); C.items.push({role: "assistant", error: true, text: err.message});
+    aiProgress("failed", "The assistant couldn't finish: " + err.message + " Your script wasn't changed.");
   }finally{
-    C.busy = false; C.stage = ""; bot.streaming = false; store.save(pid); render(); if(C.open) aiEl.input.focus();
+    C.busy = false; C.stage = ""; C.writing = false; bot.streaming = false; store.save(pid); render(); if(C.open) aiEl.input.focus();
   }
 }
+
+/* ---------- what the assistant is doing, shown over the script until everything is finished ---------- */
+const AI_STEPS = ["reply", "script", "slides"];
+function aiProgress(step, text, opts = {}){
+  const b = $("#wAiBanner"); clearTimeout(aiProgress.t);
+  if(!step){ b.hidden = true; box.classList.remove("ai-busy"); box.readOnly = !!W.viewing; return; }
+  const working = !["done", "info", "failed"].includes(step);
+  b.hidden = false; b.className = `ai-banner ${working ? "working" : step}`;
+  b.querySelector(".ab-text").innerHTML = (working ? `<span class="spin"></span>` : step === "done" ? "✓ " : "") + esc(text);
+  const at = AI_STEPS.indexOf(step), skip = opts.noSlides;
+  b.querySelector(".ab-steps").hidden = !working && step !== "done";
+  b.querySelectorAll(".ab-steps li").forEach((li, k) => {
+    const n = AI_STEPS.indexOf(li.dataset.step);
+    li.className = step === "done" ? (skip && li.dataset.step === "slides" ? "skip" : "ok") : n < at ? "ok" : n === at ? "on" : (skip && li.dataset.step === "slides" ? "skip" : "");
+  });
+  box.classList.toggle("ai-busy", working && step !== "slides"); box.readOnly = !!W.viewing || (working && step !== "slides");   // while it writes, the script can't change under you
+  if(opts.hideAfter) aiProgress.t = setTimeout(() => aiProgress(null), opts.hideAfter);
+}
+$("#wAiBanner .ab-x").addEventListener("click", () => aiProgress(null));
 
 /* ---------- the buttons on a card ---------- */
 async function applyCard(i){
@@ -185,20 +216,23 @@ async function applyCard(i){
     $("#wDesign").click(); setOpen(false); return;
   }
   if(W.busy){ toast("Claude is still designing. Try again when it finishes."); return; }
-  i.running = true; i.failed = ""; i.state = "Starting…"; render();
+  i.running = true; i.failed = ""; i.state = "Starting…"; C.applying = true; render();
+  aiProgress("slides", "Updating the slides… you can read the new script meanwhile.");
   try{
     const r = await post(`/api/projects/${W.project}/apply`, {script: box.value, requests: i.requests || []});
-    if(!r.job){ i.running = false; i.done = "The slides already match."; store.save(); render(); return; }
+    if(!r.job){ i.running = false; i.done = "The slides already match."; C.applying = false; aiProgress("done", "Done. The slides already match your script.", {hideAfter: 6000}); store.save(); render(); return; }
     trackJob(r.job, W.project, true);                          // the page shows the same progress; this keeps the chat in step
     for(;;){
       await new Promise(res => setTimeout(res, 1200));
       const j = await api(`/api/write/jobs/${r.job.id}`);
-      i.state = `${Math.round(j.progress * 100)}% · ${j.status === "queued" ? "Waiting for the previous design" : j.label}`; render();
-      if(j.status === "done"){ i.running = false; i.done = r.changed && r.changed.length ? `Slides updated (${r.changed.length} redesigned).` : "Slides updated."; delete i.before; break; }
+      i.state = `${Math.round(j.progress * 100)}% · ${j.status === "queued" ? "Waiting for the previous design" : j.label}`; C.stage = `Updating slides · ${Math.round(j.progress * 100)}%`; render();
+      aiProgress("slides", `Updating the slides · ${Math.round(j.progress * 100)}% · ${j.status === "queued" ? "waiting for the previous design" : j.label}`);
+      if(j.status === "done"){ i.running = false; i.done = r.changed && r.changed.length ? `Done. Script and slides updated (${r.changed.length} redesigned).` : "Done. Script and slides updated."; delete i.before;
+        aiProgress("done", i.done, {hideAfter: 10000}); break; }
       if(j.status === "failed") throw new Error(j.error || "The design failed");
     }
-  }catch(err){ i.running = false; i.failed = err.message; }
-  store.save(); render();
+  }catch(err){ i.running = false; i.failed = err.message; aiProgress("failed", "Updating the slides failed: " + err.message); }
+  C.applying = false; C.stage = ""; store.save(); render();
 }
 
 aiEl.log.addEventListener("click", async e => {
