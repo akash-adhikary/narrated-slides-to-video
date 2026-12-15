@@ -11,12 +11,22 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import auth, chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, media, modulefile, music as music_beds, package, projects, review, script, tones, verify
+from html2mp4 import auth, workspace, chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, media, modulefile, music as music_beds, package, projects, review, script, tones, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
 JOBS_FILE = HOME / "jobs.json"
 OUTPUT = pathlib.Path(os.environ.get("HTML2MP4_OUTPUT", pathlib.Path.home() / "Downloads" / "Narrated Videos"))
+
+
+def uploads_dir():
+    """Staged modules and music: the signed-in person's own folder in the hosted Studio, else UPLOADS."""
+    return workspace.folder("uploads", UPLOADS)
+
+
+def output_dir():
+    """Where finished videos go: the signed-in person's own folder in the hosted Studio, else OUTPUT."""
+    return workspace.folder("videos", OUTPUT)
 WEB = pathlib.Path(__file__).with_name("web")
 SAMPLE_TEXT = "Hi there. I'll be narrating your module, clearly and at a comfortable pace."
 EL_SAMPLE = "Hi there! So, where do we go next? Let me show you, it's going to be fun."
@@ -59,7 +69,10 @@ async def sign_in_gate(request, call_next):
         not_admin = status == 403 and who == "Only an admin can do that."
         return RedirectResponse("/" if not_admin else "/login", status_code=303)       # signed out, or a new password due: the sign-in page
     request.state.user = who
-    return await call_next(request)
+    if not who: return await call_next(request)
+    token = workspace.use(workspace.for_user(who))                      # their own modules, media, videos and uploads
+    try: return await call_next(request)
+    finally: workspace.reset(token)
 
 
 # ---------------------------------------------------------------- signing in (login mode only)
@@ -212,7 +225,7 @@ def to_m4a(src, dst, seconds=None):
 
 
 def public(job):
-    j = {k: v for k, v in job.items() if k not in ("html_path", "music_arg")}
+    j = {k: v for k, v in job.items() if k not in ("html_path", "music_arg", "ws")}
     if job.get("kind") != "preview" and job["status"] == "running" and cli.RENDER_PAUSE.is_set() \
             and job.get("label") == "Animating the slides":
         j["label"] = "Paused for a moment while your preview is made"
@@ -235,13 +248,14 @@ def worker(lane):
         job = jobs.get(jid)
         if not job or job["status"] != "queued": continue          # cancelled (or removed) while waiting
         job.update(status="running", started=time.time(), progress=0.0, label="Getting ready")
+        as_owner = workspace.use(job.get("ws"))                        # the folders of whoever asked for this video
         if lane == "preview": cli.RENDER_PAUSE.set()
         def progress(f, label): job.update(progress=round(f, 4), label=label)
         try:
             preview = job.get("kind") == "preview"
             if preview: out = PREVIEWS / f"preview-{jid}.mp4"
             else:                                                   # each video in its own folder: its package
-                folder = unique_path(OUTPUT, job["title"], ""); folder.mkdir(parents=True)
+                folder = unique_path(output_dir(), job["title"], ""); folder.mkdir(parents=True)
                 out = folder / f"{folder.name}.mp4"
             res = cli.convert(job["html_path"], out, job["voice"], job["speed"], job["music_arg"],
                               music_volume=job.get("music_volume", "balanced"), quality=job.get("quality", "1440p"),
@@ -261,6 +275,7 @@ def worker(lane):
         except Exception as e:  # noqa: BLE001 — surface anything unexpected to the user, keep serving
             job.update(status="failed", error=f"Something went wrong while creating the video ({type(e).__name__}: {e}).")
         cancels.pop(jid, None)
+        workspace.reset(as_owner)
         if lane == "preview" and queues["preview"].empty(): cli.RENDER_PAUSE.clear()
         save_jobs()
 
@@ -274,8 +289,14 @@ def make_package(folder, job, res):
     package.write(folder, {**job, "hold": config.hold_seconds()}, res, project=job.get("project"), module_doc=doc)
 
 
+def mine(table, jid):
+    """A job from `table` if it belongs to whoever is asking (in the hosted Studio, its owner only; ids can be guessed), else None."""
+    job = table.get(jid)
+    return job if job and workspace.mine(job) else None
+
+
 def cancel_job(jid):
-    job = jobs.get(jid)
+    job = mine(jobs, jid)
     if not job or job["status"] not in ACTIVE: return
     if job["status"] == "queued": job.update(status="cancelled", label="Cancelled")
     else:
@@ -329,13 +350,13 @@ def options():
     return {"voices": voice_options(), "default_voice": config.narrator_voice(), "default_music": music_beds.DEFAULT,
             "music": [{"id": k, "name": n, "desc": d, "group": music_beds.GROUP.get(k, "Upbeat & lively")} for k, (n, d) in MUSIC_INFO.items()],
             "preview_seconds": PREVIEW_SECONDS,
-            "output": str(OUTPUT)}
+            "output": str(output_dir()) if not auth.enabled() else "your private workspace"}
 
 
 def register_upload(filename, data):
     """Stage a module for the Create video page and describe it."""
     uid = uuid.uuid4().hex[:12]
-    folder = UPLOADS / uid; folder.mkdir(parents=True)
+    folder = uploads_dir() / uid; folder.mkdir(parents=True)
     path = folder / re.sub(r"[^\w.\- ]+", "_", filename)
     try: data = compose.refresh_media(data.decode("utf-8")).encode("utf-8")     # an older page's characters, drawn the current way
     except UnicodeDecodeError: pass
@@ -364,7 +385,7 @@ async def music_upload(file: UploadFile = File(...)):
     if ext not in (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg", ".aiff", ".aif"):
         raise HTTPException(400, "Please choose an audio file (MP3, M4A, WAV, AAC, FLAC or OGG).")
     uid = uuid.uuid4().hex[:12]
-    folder = UPLOADS / "music"; folder.mkdir(parents=True, exist_ok=True)
+    folder = uploads_dir() / "music"; folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{uid}{ext}").write_bytes(await file.read())
     return {"music_id": f"upload:{uid}{ext}", "name": file.filename}
 
@@ -429,7 +450,7 @@ def create_preview(req: JobRequest): return create_job(req, kind="preview")
 
 @app.post("/api/jobs")
 def create_job(req: JobRequest, kind: str = "video"):
-    folder = UPLOADS / re.sub(r"\W", "", req.upload_id)
+    folder = uploads_dir() / re.sub(r"\W", "", req.upload_id)
     htmls = list(folder.glob("*.htm*"))
     if not htmls: raise HTTPException(404, "That upload has expired — please choose the file again.")
     asked = req.voice                                       # the voice chosen on the page (it may fall back, below or while voicing)
@@ -440,7 +461,7 @@ def create_job(req: JobRequest, kind: str = "video"):
     if req.music_volume not in cli.MUSIC_VOLUMES or req.quality not in cli.QUALITIES:
         raise HTTPException(400, "Unknown music volume or quality.")
     if req.music.startswith("upload:"):
-        music_arg = str(UPLOADS / "music" / pathlib.Path(req.music[7:]).name)
+        music_arg = str(uploads_dir() / "music" / pathlib.Path(req.music[7:]).name)
     elif req.music in music_beds.STYLES or req.music == "none":
         music_arg = req.music
     else: raise HTTPException(400, "Unknown music choice.")
@@ -448,7 +469,7 @@ def create_job(req: JobRequest, kind: str = "video"):
     sig = video_signature(text, req, music_arg)
     if kind == "video":                                     # this exact video was made already (and is still there): show it, nothing to redo
         for other in sorted(jobs.values(), key=lambda o: -o["created"]):
-            if other.get("sig") == sig and other["status"] == "done" and not other.get("voice_note") and all(pathlib.Path(f).exists() for f in (other.get("files") or {"x": "/nonexistent"}).values()):
+            if workspace.mine(other) and other.get("sig") == sig and other["status"] == "done" and not other.get("voice_note") and all(pathlib.Path(f).exists() for f in (other.get("files") or {"x": "/nonexistent"}).values()):
                 return {**public(other), "reused": True}
     words = sum(len(c.split()) for s in cli.load_scenes(text) for c in s["chunks"])
     jid = uuid.uuid4().hex[:10]
@@ -456,13 +477,13 @@ def create_job(req: JobRequest, kind: str = "video"):
     work = PREVIEW_SECONDS * 2.2 + 15 if kind == "preview" else 40 + seconds * (1.4 if req.quality == "1080p" else 2.2)
     jobs[jid] = {"id": jid, "kind": kind, "title": cli.page_title(text, htmls[0].stem), "filename": htmls[0].name,
                  "voice": req.voice, "speed": req.speed, "music": req.music, "music_arg": music_arg,
-                 "music_volume": req.music_volume, "quality": req.quality, "upload_id": req.upload_id, "voice_requested": asked or req.voice, "sig": sig,
+                 "music_volume": req.music_volume, "quality": req.quality, "upload_id": req.upload_id, "voice_requested": asked or req.voice, "sig": sig, "owner": workspace.owner(), "ws": workspace.current(),
                  "project": (folder / "project.txt").read_text().strip() if (folder / "project.txt").exists() else None,
                  "html_path": str(htmls[0]), "status": "queued", "progress": 0.0, "label": "Waiting to start",
                  "created": time.time(), "estimate": work}
     if kind == "preview":       # a new preview replaces any older one that's still waiting or running
         for other in list(jobs.values()):
-            if other.get("kind") == "preview" and other["id"] != jid: cancel_job(other["id"])
+            if other.get("kind") == "preview" and other["id"] != jid and workspace.mine(other): cancel_job(other["id"])
     save_jobs(); queues[kind].put(jid)
     return public(jobs[jid])
 
@@ -479,7 +500,7 @@ def video_signature(text, req, music_arg):
 def reopen_job(jid: str):
     """The module a finished video was made from, staged again on the Create page, with the settings it was made with, so another
     voice or music can be tried on it."""
-    job = jobs.get(jid)
+    job = mine(jobs, jid)
     if not job: raise HTTPException(404)
     src = pathlib.Path(job.get("html_path", ""))
     if not src.exists():
@@ -515,49 +536,49 @@ def open_package(files: list[UploadFile] = File(...)):
     added = package.restore_narration(pk["narration"])
     how = pk["how"]; music = how.get("music") or music_beds.DEFAULT
     if pk["music"]:
-        (UPLOADS / "music").mkdir(parents=True, exist_ok=True)
-        name = re.sub(r"[^\w.\- ]+", "_", pk["music"][0]); (UPLOADS / "music" / name).write_bytes(pk["music"][1]); music = f"upload:{name}"
+        (uploads_dir() / "music").mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^\w.\- ]+", "_", pk["music"][0]); (uploads_dir() / "music" / name).write_bytes(pk["music"][1]); music = f"upload:{name}"
     elif music.startswith("upload:"): music = music_beds.DEFAULT
     u = register_upload(f"{how.get('title') or 'module'}.html", pk["page"].encode("utf-8"))
-    if imported: (UPLOADS / u["upload_id"] / "project.txt").write_text(imported["project"])
+    if imported: (uploads_dir() / u["upload_id"] / "project.txt").write_text(imported["project"])
     return {"project": imported and imported["project"], "name": imported["name"] if imported else u["title"], "upload": u, "clips_added": added,
             "settings": {"voice": how.get("voice"), "speed": how.get("speed", 0.9), "music": music,
                          "music_volume": how.get("music_volume", "balanced"), "quality": how.get("quality", "1440p")}}
 
 
 @app.get("/api/jobs")
-def list_jobs(): return sorted((public(j) for j in jobs.values() if j.get("kind") != "preview"), key=lambda j: -j["created"])
+def list_jobs(): return sorted((public(j) for j in list(jobs.values()) if j.get("kind") != "preview" and workspace.mine(j)), key=lambda j: -j["created"])
 
 
 @app.get("/api/active")
 def active_jobs():
     """Everything queued or running, previews included, oldest first, so a reloaded page can reconnect."""
-    return sorted((public(j) for j in jobs.values() if j["status"] in ACTIVE), key=lambda j: j["created"])
+    return sorted((public(j) for j in list(jobs.values()) if j["status"] in ACTIVE and workspace.mine(j)), key=lambda j: j["created"])
 
 
 @app.post("/api/jobs/{jid}/cancel")
 def cancel(jid: str):
-    if jid not in jobs: raise HTTPException(404)
+    if not mine(jobs, jid): raise HTTPException(404)
     cancel_job(jid); save_jobs()
     return public(jobs[jid])
 
 
 @app.get("/api/jobs/{jid}")
 def get_job(jid: str):
-    if jid not in jobs: raise HTTPException(404)
+    if not mine(jobs, jid): raise HTTPException(404)
     return public(jobs[jid])
 
 
 @app.delete("/api/jobs/{jid}")
 def forget_job(jid: str):
-    if jid in jobs and jobs[jid]["status"] not in ACTIVE:
+    if mine(jobs, jid) and jobs[jid]["status"] not in ACTIVE:
         del jobs[jid]; save_jobs()
     return {"ok": True}
 
 
 @app.get("/api/jobs/{jid}/file/{kind}")
 def job_file(jid: str, kind: str, download: bool = False):
-    job = jobs.get(jid)
+    job = mine(jobs, jid)
     if not job or job["status"] != "done" or kind not in ("mp4", "srt", "vtt"): raise HTTPException(404)
     p = pathlib.Path(job["files"][kind])
     if not p.exists(): raise HTTPException(410, "This file has been moved or deleted.")
@@ -567,7 +588,8 @@ def job_file(jid: str, kind: str, download: bool = False):
 
 @app.post("/api/jobs/{jid}/reveal")
 def reveal(jid: str):
-    job = jobs.get(jid)
+    if auth.enabled(): raise HTTPException(404)                          # the hosted Studio's folders are on the server, not your computer
+    job = mine(jobs, jid)
     if not job or job["status"] != "done": raise HTTPException(404)
     p = job["files"]["mp4"]
     if sys.platform == "darwin": subprocess.run(["open", "-R", p])
@@ -972,16 +994,16 @@ def write_chat(body: ChatIn):
     slides = {k: {"layout": v.get("layout", "")} for k, v in projects.slides(p["id"]).items()} if designed else {}
     for k in [k for k, j in chat_jobs.items() if time.time() - j["created"] > 3600]: chat_jobs.pop(k, None)
     jid = uuid.uuid4().hex[:10]
-    job = chat_jobs[jid] = {"id": jid, "status": "running", "reply": "", "created": time.time()}
+    job = chat_jobs[jid] = {"id": jid, "status": "running", "reply": "", "created": time.time(), "owner": workspace.owner()}
     module = {"name": p["name"], "version": p["current"] or None, "tone": p.get("tone")} if p else {"tone": None}
-    threading.Thread(target=run_chat, args=(job, body, designed, slides, module), daemon=True).start()
+    workspace.thread(run_chat, job, body, designed, slides, module)
     return {"id": jid}
 
 
 @app.get("/api/write/chat/{jid}")
 def write_chat_job(jid: str):
-    if jid not in chat_jobs: raise HTTPException(404, "That reply is no longer available.")
-    return {k: v for k, v in chat_jobs[jid].items() if k != "created"}
+    if not mine(chat_jobs, jid): raise HTTPException(404, "That reply is no longer available.")
+    return {k: v for k, v in chat_jobs[jid].items() if k not in ("created", "owner")}
 
 
 def moment_note(m):
@@ -1063,9 +1085,9 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
 
 def start_design(project_id, **kw):
     jid = uuid.uuid4().hex[:10]
-    job = design_jobs[jid] = {"id": jid, "project": project_id, "status": "queued", "progress": 0.0, "label": "Waiting to start", "created": time.time(),
+    job = design_jobs[jid] = {"id": jid, "project": project_id, "status": "queued", "progress": 0.0, "label": "Waiting to start", "created": time.time(), "owner": workspace.owner(),
                               "phase": "plan", "activity": [], "thoughts": {}}
-    threading.Thread(target=run_design, args=(job, project_id), kwargs=kw, daemon=True).start()
+    workspace.thread(run_design, job, project_id, **kw)
     return job
 
 
@@ -1085,8 +1107,8 @@ def write_generate(body: GenerateIn):
 
 @app.get("/api/write/jobs/{jid}")
 def write_job(jid: str):
-    if jid not in design_jobs: raise HTTPException(404)
-    job = design_jobs[jid]
+    job = mine(design_jobs, jid)
+    if not job: raise HTTPException(404)
     j = dict(job)
     j["activity"] = list(job["activity"])[-80:]                                       # snapshots: calls run side by side and keep adding
     j["thoughts"] = sorted((dict(v) for v in list(job["thoughts"].values())), key=lambda v: v["at"])[-3:]
@@ -1097,7 +1119,7 @@ def write_job(jid: str):
 @app.get("/api/write/active")
 def write_active():
     """Designs still running or waiting, so a reloaded page can pick them up again."""
-    return [dict(j) for j in design_jobs.values() if j["status"] in ("queued", "running")]
+    return [dict(j) for j in list(design_jobs.values()) if j["status"] in ("queued", "running") and workspace.mine(j)]
 
 
 def project_view(pid, version=None):
@@ -1315,7 +1337,7 @@ def _describe_later(ids):
         for iid in ids:
             try: media.describe(iid)
             except Exception: pass                                     # a description is a nicety; the image is there either way
-    if config.api_key_status()["set"]: threading.Thread(target=run, daemon=True).start()
+    if config.api_key_status()["set"]: workspace.thread(run)
 
 
 @app.post("/api/media")
@@ -1461,15 +1483,15 @@ def edit_media(iid: str, body: MediaEditIn):
     if body.op == "animate" and body.params.get("parts") is None and not config.api_key_status()["set"]:
         raise HTTPException(400, "Bringing a character to life needs Claude to find its parts: add your Anthropic API key in Settings.")
     jid = uuid.uuid4().hex[:10]
-    job = media_jobs[jid] = {"id": jid, "status": "running", "label": "Starting…", "created": time.time()}
-    threading.Thread(target=run_media_edit, args=(job, iid, body), daemon=True).start()
+    job = media_jobs[jid] = {"id": jid, "status": "running", "label": "Starting…", "created": time.time(), "owner": workspace.owner()}
+    workspace.thread(run_media_edit, job, iid, body)
     return {"id": jid}
 
 
 @app.get("/api/media/jobs/{jid}")
 def media_job(jid: str):
-    if jid not in media_jobs: raise HTTPException(404)
-    return media_jobs[jid]
+    if not mine(media_jobs, jid): raise HTTPException(404)
+    return {k: v for k, v in media_jobs[jid].items() if k != "owner"}
 
 
 @app.post("/api/media/{iid}/describe")
@@ -1525,7 +1547,7 @@ def make_narration(pid: str, v: int | None = None):
     if ready: return {"id": None, "ready": ready}
     jid = uuid.uuid4().hex[:10]
     total = cli.pending(scenes, narration_voice(), NARRATION_SPEED, cache, pron, timings=True)
-    job = narrations[jid] = {"status": "running", "progress": 0.0, "label": "Starting…", "error": "", "done": 0, "total": total}
+    job = narrations[jid] = {"status": "running", "progress": 0.0, "label": "Starting…", "error": "", "done": 0, "total": total, "owner": workspace.owner()}
 
     def work():
         try:
@@ -1544,15 +1566,15 @@ def make_narration(pid: str, v: int | None = None):
             job.update(narration_ready(pid, v, scenes, pron, cache, files2) or {"status": "failed", "error": "The voice files could not be found afterwards."})
         except Exception as e:  # noqa: BLE001
             job.update(status="failed", error=f"The studio voice couldn't be prepared ({type(e).__name__}: {e}).")
-    threading.Thread(target=work, daemon=True).start()
+    workspace.thread(work)
     return {"id": jid, "ready": None}
 
 
 @app.get("/api/narration/{jid}")
 def narration_status(jid: str):
-    job = narrations.get(jid)
+    job = mine(narrations, jid)
     if not job: raise HTTPException(404, "That voice job is no longer running. Press Studio voice again.")
-    return dict(job)
+    return {k: v for k, v in job.items() if k != "owner"}
 
 
 @app.get("/api/projects/{pid}/narration/audio/{si}/{ci}")
@@ -1892,7 +1914,7 @@ def to_video(pid: str):
     if not p or not p["versions"]: raise HTTPException(404, "Design the slides first.")
     page = (projects.folder(pid) / "module.html").read_bytes()
     u = register_upload(f"{p['name']}.html", page)
-    (UPLOADS / u["upload_id"] / "project.txt").write_text(pid)          # a video made from it knows its module (for its package)
+    (uploads_dir() / u["upload_id"] / "project.txt").write_text(pid)          # a video made from it knows its module (for its package)
     return u | {"project": pid}
 
 

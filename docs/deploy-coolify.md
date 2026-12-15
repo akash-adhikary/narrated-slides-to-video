@@ -53,6 +53,15 @@ With `HTML2MP4_LOGIN=1` the Studio asks everyone to sign in (without it, as on a
   and failed sign-ins are limited per IP address and per username. Users live in `/data/config/users.sqlite3`.
 - `HTML2MP4_COOKIE_SECURE=0` drops the Secure flag, only for testing over plain http on a host other than localhost.
 
+## Private workspaces
+
+Each person's modules, media library, uploads and videos live in their own folder, `/data/users/<id>/{modules,media,uploads,videos}`
+(`HTML2MP4_USERS` moves it). Nobody sees anyone else's work: module and picture ids can be guessed, so every lookup searches only
+the signed-in person's folders, and every video, preview, design, chat, media-edit and voice job records its owner and answers
+only them. Background work (designing, the assistant, voicing, the video queue) runs in its owner's folders. Settings and the
+voice and render caches are still shared (each user's own settings come next). "Show in folder" is hidden, since the folders
+are on the server.
+
 Backups: for now the `/data` volume stays on the server's own disk (no S3). Coolify can add a scheduled S3 backup later.
 
 ## Setting it up with Coolify's API

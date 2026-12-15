@@ -14,6 +14,12 @@ import base64, html as _html, io, json, os, pathlib, re, threading, time
 from PIL import Image, ImageOps
 
 MEDIA = pathlib.Path(os.environ.get("HTML2MP4_MEDIA", pathlib.Path(os.environ.get("HTML2MP4_OUTPUT", pathlib.Path.home() / "Downloads" / "Narrated Videos")) / "Media"))
+
+
+def _dir():
+    """Where the media library is kept: the signed-in person's own folder in the hosted Studio, else MEDIA."""
+    from html2mp4 import workspace
+    return workspace.folder("media", MEDIA)
 KINDS = ("mascot", "logo", "icon", "photo", "map", "background", "other")
 MAX_SIDE, MAX_UPLOAD, MAX_FRAMES = 2400, 25 * 1024 * 1024, 48
 SAM_MODEL = "facebook/sam-vit-base"
@@ -26,17 +32,17 @@ class MediaError(ValueError):
 
 # ---------------------------------------------------------------- the library
 
-def _index_file(): return MEDIA / "library.json"
+def _index_file(): return _dir() / "library.json"
 
 
 def listing():
     try: items = json.loads(_index_file().read_text()).get("items", [])
     except (FileNotFoundError, ValueError): items = []
-    return [i for i in items if (MEDIA / i["file"]).exists()]
+    return [i for i in items if (_dir() / i["file"]).exists()]
 
 
 def _save(items):
-    MEDIA.mkdir(parents=True, exist_ok=True)
+    _dir().mkdir(parents=True, exist_ok=True)
     tmp = _index_file().with_suffix(".tmp"); tmp.write_text(json.dumps({"items": items}, indent=1)); tmp.replace(_index_file())
 
 
@@ -47,7 +53,7 @@ def get(ref):
     return next((i for i in items if i["id"] == ref), None) or next((i for i in items if i["name"].casefold() == ref.casefold()), None)
 
 
-def path(item): return MEDIA / item["file"]
+def path(item): return _dir() / item["file"]
 
 
 def slug(text):
@@ -103,7 +109,7 @@ def delete(item_id):
         if it is None: return
         try: path(it).unlink()
         except FileNotFoundError: pass
-        for old in (MEDIA / ".previews").glob(f"{item_id}-*"): old.unlink(missing_ok=True)
+        for old in (_dir() / ".previews").glob(f"{item_id}-*"): old.unlink(missing_ok=True)
         _save([i for i in items if i["id"] != item_id])
 
 
@@ -186,8 +192,8 @@ def _store(data, fmt, w, h, alpha, name, kind, description, parent, note, animat
         items = listing()
         name = _unique_name(name, items)
         iid = _unique_id(name, items)
-        MEDIA.mkdir(parents=True, exist_ok=True)
-        (MEDIA / f"{iid}.{fmt}").write_bytes(data)
+        _dir().mkdir(parents=True, exist_ok=True)
+        (_dir() / f"{iid}.{fmt}").write_bytes(data)
         it = {"id": iid, "name": name, "kind": kind if kind in KINDS else _guess_kind(w, h, alpha), "description": description or "",
               "file": f"{iid}.{fmt}", "format": fmt, "w": w, "h": h, "transparent": bool(alpha), "bytes": len(data),
               "animated": animated, "created": time.time(), "parent": parent, "note": note, **(extra or {})}
@@ -224,7 +230,7 @@ def frames(item, row=0):
 def preview(item, size=360):
     """What the Studio shows for an item: a small still, or for an animation a small looping animated WebP (cached, since making it takes a moment).
     Returns (bytes, mime)."""
-    cache = MEDIA / ".previews"; cache.mkdir(parents=True, exist_ok=True)
+    cache = _dir() / ".previews"; cache.mkdir(parents=True, exist_ok=True)
     f = cache / f"{item['id']}-{int(path(item).stat().st_mtime)}-{size}.webp"
     if f.exists(): return f.read_bytes(), MIME["webp"]
     if item.get("animated"):
@@ -1404,13 +1410,13 @@ def remake_character(item_id, params=None, status=None):
         items = listing()
         new = next(x for x in items if x["id"] == fresh["id"])
         old = next(x for x in items if x["id"] == item_id)
-        data = (MEDIA / new["file"]).read_bytes()
-        (MEDIA / old["file"]).write_bytes(data)
-        (MEDIA / new["file"]).unlink(missing_ok=True)
+        data = (_dir() / new["file"]).read_bytes()
+        (_dir() / old["file"]).write_bytes(data)
+        (_dir() / new["file"]).unlink(missing_ok=True)
         old.update(w=new["w"], h=new["h"], bytes=len(data), animated=new["animated"], updated=time.time())
         items = [x for x in items if x["id"] != new["id"]]
         _save(items)
-    for d in (MEDIA / ".previews",):
+    for d in (_dir() / ".previews",):
         for f in d.glob(f"{item_id}*") if d.exists() else []: f.unlink(missing_ok=True)
     return get(item_id)
 
@@ -1500,8 +1506,8 @@ def import_bundle(raw):
             if "action_of" in clean: clean["action_of"] = new.get(clean["action_of"], {}).get("id")
             if "actions" in clean: clean["actions"] = {str(k)[:24]: new[v]["id"] for k, v in (clean["actions"] or {}).items() if v in new}
             clean = {k: v for k, v in clean.items() if v is not None or k not in ("parent", "action_of")}
-            MEDIA.mkdir(parents=True, exist_ok=True)
-            (MEDIA / f"{n['id']}{ext}").write_bytes(data)
+            _dir().mkdir(parents=True, exist_ok=True)
+            (_dir() / f"{n['id']}{ext}").write_bytes(data)
             item = {**clean, "id": n["id"], "name": n["name"], "file": f"{n['id']}{ext}", "bytes": len(data), "created": time.time(),
                     "transparent": bool(e.get("transparent")), "format": ext.lstrip("."), "w": int(e.get("w", 0)), "h": int(e.get("h", 0))}
             items.append(item)

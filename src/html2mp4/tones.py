@@ -11,7 +11,9 @@ LOCK = threading.Lock()
 RUNNING = set()                         # (module id, base hash, tone) being written now
 
 
-def START(f, *args): threading.Thread(target=f, args=args, daemon=True).start()     # how a tone is written in the background
+def START(f, *args):                                   # how a tone is written in the background, as whoever asked
+    from html2mp4 import workspace
+    workspace.thread(f, *args)
 
 
 def digest(text): return hashlib.sha1((text or "").strip().encode()).hexdigest()[:16]

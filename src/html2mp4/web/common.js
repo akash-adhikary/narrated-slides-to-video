@@ -52,6 +52,7 @@ async function showSignedIn(){
   if(!chip){ chip = document.createElement("span"); chip.className = "user-chip"; chip.id = "userChip"; document.querySelector(".top-in").append(chip); }
   chip.innerHTML = `<span class="who" title="Signed in as ${esc(me.user.username)}">${esc(me.user.username)}</span><button class="link" type="button" id="signOut">Sign out</button>`;
   $("#signOut").addEventListener("click", async () => { await fetch("/api/auth/logout", {method: "POST"}); location.assign("/login"); });
+  document.querySelectorAll(".lib-h > span").forEach(e => { if(/Narrated Videos folder/.test(e.textContent)) e.textContent = "Private to you"; });
   const settings = $("#page-settings");
   if(settings && !me.user.is_admin && !$("#adminOnlyNote"))
     settings.insertAdjacentHTML("afterbegin", `<div class="admin-only-note" id="adminOnlyNote">Settings are shared by the whole team for now, so only an admin can change them. You can still see how things are set up.</div>`);

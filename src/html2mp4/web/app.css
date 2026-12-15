@@ -890,3 +890,4 @@ body[data-signed-in] .top-in .top-link{margin-left:0}
 .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600}
 .pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.off{background:var(--err-soft);color:var(--err)}.pill.wait{background:var(--accent-soft);color:var(--accent)}
 @media (max-width:900px){ .user-chip .who{display:none} }
+body[data-signed-in] #resReveal,body[data-signed-in] #lib [data-act=reveal]{display:none}    /* the server's folders aren't on your computer */

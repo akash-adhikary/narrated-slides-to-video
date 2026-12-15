@@ -16,7 +16,13 @@ def slugify(text):
     return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-")[:60] or "module"
 
 
-def folder(pid): return MODULES / re.sub(r"[^\w\-]", "", pid)
+def root():
+    """Where modules are kept: the signed-in person's own folder in the hosted Studio, else MODULES."""
+    from html2mp4 import workspace
+    return workspace.folder("modules", MODULES)
+
+
+def folder(pid): return root() / re.sub(r"[^\w\-]", "", pid)
 
 
 def _read(pid):
@@ -44,7 +50,7 @@ NUMBER = re.compile(r"^\s*(\d+)\s*[·.:\-–—)]\s*")
 
 
 def _names(exclude=None):
-    return [p["name"] for p in map(_read, [d.name for d in MODULES.iterdir() if d.is_dir()] if MODULES.exists() else []) if p and p["id"] != exclude]
+    return [p["name"] for p in map(_read, [d.name for d in root().iterdir() if d.is_dir()] if root().exists() else []) if p and p["id"] != exclude]
 
 
 def name_taken(name, exclude=None):
@@ -85,8 +91,8 @@ def get(pid): return _read(pid)
 
 def listing(batch=None):
     out = []
-    if MODULES.exists():
-        for d in MODULES.iterdir():
+    if root().exists():
+        for d in root().iterdir():
             p = _read(d.name) if d.is_dir() else None
             if p and (batch is None or p.get("batch", "") == batch):
                 out.append({k: p[k] for k in ("id", "name", "title", "created", "updated", "current", "batch") if k in p}
