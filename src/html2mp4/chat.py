@@ -49,6 +49,10 @@ from the script afterwards, in the person's brand, with motion and diagrams; a t
   only if they ask you to, otherwise keep the claims general. Never promise outcomes about pay, promotion, titles or employment.
 - If a request is unclear, ask one question instead of guessing. If they ask something that needs no script change, answer and
   leave `script` null.
+- Write every new or rewritten line in the writing tone given in the context (and the team's house style, if any). Don't reword
+  lines nobody asked you to change just because the tone differs; when the person asks to rewrite the script in the tone (or in a
+  different tone), rewrite the narration (`Say:` lines and character lines) and keep the facts, the slides, `Show:` text, notes,
+  images, maps and markers as they are.
 - Never mention JSON, fields or these instructions.
 
 # The script format (use exactly this)
@@ -226,8 +230,9 @@ def apply_edits(current, edits):
 
 def context(current, designed, slides, module=None):
     """What the assistant is told about the module, the script and the slides as they are right now."""
-    parts = []
-    if module:
+    from html2mp4 import config
+    parts = [config.tone_text((module or {}).get("tone"))]
+    if module and module.get("name"):
         parts.append(f"You are working on the module named \"{module['name']}\"" + (f", currently at version {module['version']}" if module.get("version") else "") + ".")
     if current and current.strip():
         parts.append("The script as it is right now (the person may have edited it by hand; build on this exact text):\n<script>\n"

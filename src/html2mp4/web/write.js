@@ -171,6 +171,29 @@ function slideStarts(o){
   for(const s of o.slides){ rows.push({id: s.id, title: s.title, first: pos, last: pos + s.say.length - 1}); pos += s.say.length; }
   return rows;
 }
+/* ---------- writing tone: the module's own, or the Studio's default ---------- */
+let TONES = null;
+async function showTonePick(p){
+  if(!TONES) TONES = (await api("/api/settings")).tone.tones;
+  const sel = $("#wTone"), name = id => (TONES.find(t => t.id === id) || {}).name || id;
+  sel.innerHTML = `<option value="">Default (${esc(name(p.default_tone))})</option>` + TONES.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("");
+  sel.value = p.tone || ""; sel.disabled = !!W.viewing;
+  $("#wToneRewrite").hidden = !p.script || !/\bSay:|^##/m.test(p.script) || !!W.viewing;
+}
+$("#wTone").addEventListener("change", async e => {
+  if(!W.project) return;
+  try{
+    const r = await api(`/api/projects/${W.project}`, {method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({tone: e.target.value})});
+    W.current.tone = r.tone; $("#wToneRewrite").hidden = !box.value.trim();
+    toast(`This module is now written “${e.target.selectedOptions[0].textContent}”. Press “Rewrite in this tone” to apply it to the script.`);
+  }catch(err){ toast(err.message); }
+});
+$("#wToneRewrite").addEventListener("click", () => {
+  const t = $("#wTone").selectedOptions[0].textContent.replace(/^Default \((.*)\)$/, "$1");
+  setOpen(true);
+  sendMessage(`Rewrite the narration in the “${t}” tone. Keep every fact, slide, on-screen text, image, map and marker exactly as it is; change only how the lines are said.`);
+});
+
 async function openProject(pid, version){
   await draft.flush();                                                          // what was being typed, before the module (or the version) changes
   const p = await api(`/api/projects/${pid}` + (version ? `?v=${version}` : ""));
@@ -178,6 +201,7 @@ async function openProject(pid, version){
   W.mode = (p.versions.find(v => v.n === p.current) || {}).mode || "design";
   if(box.value !== p.script) box.value = p.script;
   box.readOnly = !!W.viewing; $("#wSaved").textContent = "";
+  showTonePick(p);
   showModule(p);
   await parseNow();
   if(!p.versions.length){ $("#cardReview").hidden = true; updateButtons(); return; }

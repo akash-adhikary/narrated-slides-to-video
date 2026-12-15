@@ -395,5 +395,25 @@ $("#elKeyRemove").addEventListener("click", async () => {
   showVoice(await api("/api/settings/elevenlabs-key", {method: "DELETE"})); toast("Saved key removed");
 });
 
+/* ---------- writing tone ---------- */
+function showTone(t){
+  const g = $("#toneGrid"); g.innerHTML = "";
+  t.tones.forEach(x => {
+    const b = document.createElement("button"); b.type = "button"; b.className = "tone"; b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", x.id === t.tone); b.dataset.v = x.id;
+    b.innerHTML = `<b>${esc(x.name)}</b><span>${esc(x.desc)}</span>`;
+    b.addEventListener("click", async () => {
+      try{ showTone(await api("/api/settings/tone", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({tone: x.id})})); toast(`New modules are written “${x.name}”`); }
+      catch(err){ toast(err.message); }
+    });
+    g.append(b);
+  });
+  if (document.activeElement !== $("#houseStyle")) $("#houseStyle").value = t.house_style || "";
+}
+$("#houseStyle").addEventListener("change", async e => {
+  try{ showTone(await api("/api/settings/tone", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({house_style: e.target.value})})); toast("House style saved"); }
+  catch(err){ toast(err.message); }
+});
+
 const loadWithGloss = pageHooks.settings;
-pageHooks.settings = async () => { await loadWithGloss(); const s = await api("/api/settings"); showQuality(s.design_quality); showMotion(s.motion || "lively"); showHold(s.hold || "standard"); showVoice(s.voice); };
+pageHooks.settings = async () => { await loadWithGloss(); const s = await api("/api/settings"); showQuality(s.design_quality); showMotion(s.motion || "lively"); showHold(s.hold || "standard"); showVoice(s.voice); showTone(s.tone); };

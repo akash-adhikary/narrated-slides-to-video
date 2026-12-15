@@ -156,6 +156,15 @@ quickly, give it more time in either of two ways:
 If the graphic would simply be better appearing earlier in the sentence, that is a change to how the slide looks: ask for it in the
 chat or in "Ask for a change".
 
+### Writing tone
+
+**Settings > Writing tone** sets how the assistant writes: **Professional**, **Friendly**, **Chill startup** (relaxed and
+conversational, informal but crisp: the default), **Witty**, **Sassy** or **Inspiring**. Add **house style** notes for the words
+your team uses or avoids. Each module can choose its own tone from the **Tone** menu next to **Build it with AI**; **Rewrite in this
+tone** asks the assistant to rewrite the narration in it while keeping every fact, slide, on-screen text, image, map and marker. The
+tone never changes facts, and lines you wrote yourself are only rewritten when you ask. The slide designer uses it only for the few
+words it adds itself (an eyebrow label or a short heading).
+
 ### Pauses, pace and tone
 
 The narrator reads like a person: a question, an exclamation or a trailing thought (“…”, a colon) gets a longer beat after it than

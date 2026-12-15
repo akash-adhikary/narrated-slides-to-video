@@ -334,3 +334,57 @@ def google_model():
 def set_google_model(model):
     if model not in google_models(): raise ValueError(f"model must be one of: {', '.join(google_models())}")
     data = load(); data["google_model"] = model; save(data)
+
+
+# ---------------------------------------------------------------- writing tone
+
+TONES = {   # id -> (name, one line for the picker, how to write it)
+    "professional": ("Professional", "Clear, polished and confident",
+                     "Clear, polished and confident. Plain business English, no slang, no jokes; calm authority and precise wording."),
+    "friendly":     ("Friendly", "Warm, plain and encouraging",
+                     "Warm, plain and encouraging, like a helpful colleague. Contractions, \"you\" and \"we\", the odd light touch of humour."),
+    "chill":        ("Chill startup", "Relaxed and conversational, informal with crisp facts",
+                     "Relaxed and conversational, like a smart teammate explaining over coffee: contractions, casual phrasing (\"here's the thing\", "
+                     "\"honestly\"), a quick joke or playful aside now and then, mixed with crisp, accurate facts. Informal but never sloppy; no "
+                     "corporate jargon (\"leverage\", \"synergy\", \"best-in-class\")."),
+    "witty":        ("Witty", "Clever, playful, a punchline now and then",
+                     "Clever and playful: wordplay, surprising analogies, a well-timed punchline every slide or two, while every point still "
+                     "lands clearly. The humour serves the lesson; one joke at a time."),
+    "sassy":        ("Sassy", "Bold and cheeky, with attitude",
+                     "Bold, cheeky and confident, with a bit of attitude: short punchy lines, playful eye-rolls at the old way of doing things "
+                     "and at the problem (never at the viewer, a person, a group or a competitor by name), and a confident wink at the end."),
+    "inspiring":    ("Inspiring", "Upbeat and motivating, big picture",
+                     "Upbeat and motivating: energy, momentum and the bigger picture, with vivid, active verbs and a rallying close."),
+}
+DEFAULT_TONE = "chill"
+HOUSE_STYLE_MAX = 600
+
+
+def writing_tone(): return load().get("writing_tone") if load().get("writing_tone") in TONES else DEFAULT_TONE
+
+
+def set_writing_tone(value):
+    if value not in TONES: raise ValueError(f"tone must be one of: {', '.join(TONES)}")
+    data = load(); data["writing_tone"] = value; save(data)
+
+
+def house_style(): return (load().get("house_style") or "")[:HOUSE_STYLE_MAX]
+
+
+def set_house_style(text):
+    data = load(); data["house_style"] = " ".join(str(text or "").split())[:HOUSE_STYLE_MAX] if str(text or "").strip() else ""
+    if not data["house_style"]: data.pop("house_style")
+    save(data)
+
+
+def tone_text(tone=None):
+    """How the words should sound, for the assistant and the slide designer: the tone's guidance, the house style, and the limits every
+    tone keeps."""
+    t = tone if tone in TONES else writing_tone()
+    name, _, how = TONES[t]
+    out = f"Writing tone: {name}. {how}"
+    if house_style(): out += f"\nHouse style from the team (follow it): {house_style()}"
+    out += ("\nEvery tone keeps the facts exactly right, stays kind and inclusive, and is written for the ear (no emoji, no hashtags, "
+            "no text-speak). Humour never touches people's pay, jobs, health, identity or anything sensitive, and a serious subject "
+            "(safety, compliance, a loss) is handled straight whatever the tone.")
+    return out
