@@ -41,7 +41,7 @@ def test_the_page_says_who_speaks_and_the_video_voices_each_speaker(tmp_path, mo
     m = script.parse(SCENES)
     page = compose.assemble(m, config.brand(), [("custom", '<h2 class="t-heading" data-c="0">A</h2>'), ("custom", '<h2 class="t-heading" data-c="0">B</h2>')])
     assert 'var voices = {"Spotter": "am_puck"};' in page and 'who:{"2": "Spotter", "3": "Spotter"}' in page
-    assert '#stage.speaking[data-speaker="Spotter"] .slide.active .h2m-sprite.h2m-char[data-speaker="Spotter"]::after{opacity:1}' in page
+    assert '#stage.speaking[data-speaker="Spotter"] .slide.active .h2m-sprite.h2m-char[data-speaker="Spotter"]{background-position-y:100%}' in page and "h2m-char[data-speaker=\"Spotter\"]::after" not in page
     scenes = cli.load_scenes(page)
     assert scenes[0]["who"] == {2: "Spotter", 3: "Spotter"} and scenes[0]["voices"] == {2: "am_puck", 3: "am_puck"} and "who" not in scenes[1] or scenes[1]["who"] == {2: "Spotter", 3: "Spotter"}
     assert compose.check(page, m) == []
@@ -191,3 +191,24 @@ def test_a_green_screen_frame_becomes_a_soft_cut_out_without_a_green_fringe():
     assert (out[..., 1][a > 10] <= np.maximum(out[..., 0], out[..., 2])[a > 10] + 8).all()        # no green is left in the colours
     assert abs(out[70, 75, 0] - 240) < 6 and abs(out[70, 125, 2] - 196) < 6                          # and the colours themselves are untouched
     assert media.green_screen_colour(Image.new("RGB", (80, 60), (240, 240, 240))) is None          # a white backdrop isn't a green screen
+
+
+def test_a_character_talks_by_switching_rows_and_old_pages_are_brought_up_to_date():
+    """Talking used to draw the talking row as a second layer over the resting one, which stayed visible underneath: a cut-out
+    character showed both (two tails, a doubled outline). Now the one picture switches rows; older pages are fixed when served."""
+    from html2mp4 import compose, media
+    assert "::after" not in media.SPRITE_CSS and ".h2m-char:not([data-speaker]){background-position-y:100%}" in media.SPRITE_CSS
+    old = media.SPRITE_CSS.replace(".h2m-char:not([data-speaker]){background-position-y:100%}", ".h2m-char:not([data-speaker])::after{opacity:1}")
+    page = ('<meta name="generator" content="html2mp4 0.3"><style>' + old + '\n#stage.speaking[data-speaker="Spotter"] .slide.active '
+            '.h2m-sprite.h2m-char[data-speaker="Spotter"]::after{opacity:1}</style><script>var voices = {"Spotter": "gq:daniel"};\nvar scenes = [];</script>')
+    new = compose.refresh_media(page)
+    assert "::after{opacity:1}" not in new and '.h2m-char[data-speaker="Spotter"]{background-position-y:100%}' in new
+    assert 'var voiceSex = {"Spotter": "male"};' in new and compose.refresh_media("<p>not ours</p>") == "<p>not ours</p>"
+
+
+def test_a_character_gets_a_browser_voice_of_its_own_gender_never_a_pitched_up_narrator():
+    from html2mp4 import compose
+    assert [compose.voice_sex(v) for v in ("gq:daniel", "gq:hannah", "gg:Puck", "gg:Zephyr", "am_puck|6|1.1", "af_heart", "el:cgSgspJ2msm6clMCkdW9")] \
+        == ["male", "female", "male", "female", "male", "female", "female"]
+    js = compose.PLAYER_JS
+    assert "u.pitch = 1.4" not in js and "function charVoice(who)" in js and "voiceSex[who]" in js

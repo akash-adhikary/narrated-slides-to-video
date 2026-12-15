@@ -126,8 +126,11 @@ def test_the_talking_loop_is_taken_where_the_head_stays_near_its_rest(monkeypatc
     assert start >= 2.0                                                               # not the swinging stretch
 
 
-def test_the_switch_between_idle_and_talking_is_gentle():
-    assert "transition:opacity .24s" in media.SPRITE_CSS
+def test_the_switch_between_idle_and_talking_never_shows_both():
+    """Talking switches the one picture to its talking row, and an action is a cut: a second layer or a dissolve between two poses
+    showed both at once (two tails)."""
+    assert "::after" not in media.SPRITE_CSS and "background-position-y:100%" in media.SPRITE_CSS
+    assert ".h2m-actor.acting>.h2m-sprite{opacity:0}" in media.SPRITE_CSS and "transition:opacity" not in media.SPRITE_CSS
 
 
 def test_the_places_on_a_map_line_are_the_authors_words():

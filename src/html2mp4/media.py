@@ -510,17 +510,15 @@ SPRITE_CSS = """/*h2m:media*/
 .h2m-sprite.h2m-loop{animation-name:h2m-sprite;animation-iteration-count:infinite}
 #stage.speaking:not([data-speaker]) .slide.active .h2m-sprite.h2m-talk:not([data-speaker]){animation-name:h2m-sprite;animation-iteration-count:infinite}
 .h2m-sprite.h2m-char{animation-name:h2m-sprite-x;animation-iteration-count:infinite;background-position-y:0;position:relative}
-.h2m-sprite.h2m-char::after{content:"";position:absolute;inset:0;background-image:inherit;background-size:inherit;background-repeat:no-repeat;
-  background-position:0 100%;animation:inherit;animation-name:h2m-sprite-x;opacity:0;transition:opacity .24s ease}
-#stage.speaking:not([data-speaker]) .slide.active .h2m-sprite.h2m-char:not([data-speaker])::after{opacity:1}
+#stage.speaking:not([data-speaker]) .slide.active .h2m-sprite.h2m-char:not([data-speaker]){background-position-y:100%}
 @keyframes h2m-sprite{to{background-position:100% 0}}
 @keyframes h2m-sprite-x{to{background-position-x:100%}}
 .h2m-actor{display:inline-block;position:relative;max-width:100%;width:100%}
-.h2m-actor>.h2m-sprite{display:block;width:100%;transform-origin:50% 100%;transition:opacity .14s linear}
+.h2m-actor>.h2m-sprite{display:block;width:100%;transform-origin:50% 100%}
 .h2m-sprite{transform-origin:50% 100%}
-.h2m-act{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .14s linear;pointer-events:none}
+.h2m-act{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;pointer-events:none}
 .h2m-act.on{opacity:1}
-.h2m-actor.acting>.h2m-sprite{opacity:0;transition:opacity 0s linear .14s}
+.h2m-actor.acting>.h2m-sprite{opacity:0}                    /* a cut, not a dissolve: the clip's pose differs from the resting one, so a dissolve showed both */
 /*h2m:end*/"""
 
 
@@ -536,7 +534,7 @@ def speaker_css(names):
     out = []
     for n in names or ():
         q = json.dumps(str(n))
-        out.append(f"#stage.speaking[data-speaker={q}] .slide.active .h2m-sprite.h2m-char[data-speaker={q}]::after{{opacity:1}}\n"
+        out.append(f"#stage.speaking[data-speaker={q}] .slide.active .h2m-sprite.h2m-char[data-speaker={q}]{{background-position-y:100%}}\n"
                    f"#stage.speaking[data-speaker={q}] .slide.active .h2m-sprite.h2m-talk[data-speaker={q}]{{animation-name:h2m-sprite;animation-iteration-count:infinite}}")
     return "\n".join(out)
 

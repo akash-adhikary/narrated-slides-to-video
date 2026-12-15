@@ -207,6 +207,8 @@ def register_upload(filename, data):
     uid = uuid.uuid4().hex[:12]
     folder = UPLOADS / uid; folder.mkdir(parents=True)
     path = folder / re.sub(r"[^\w.\- ]+", "_", filename)
+    try: data = compose.refresh_media(data.decode("utf-8")).encode("utf-8")     # an older page's characters, drawn the current way
+    except UnicodeDecodeError: pass
     path.write_bytes(data)
     text = path.read_text(encoding="utf-8", errors="replace")
     try:
