@@ -708,7 +708,7 @@ body[data-page="write"] .ai{display:block}
   @media (prefers-color-scheme:dark){.md-stage.chk,.md-th.chk,.ip-th.chk,.ai-mi span.chk{background-color:#2a2a31;background-image:conic-gradient(#34343c 25%,transparent 0 50%,#34343c 0 75%,transparent 0)}}
   .md-acts .link.go{background:var(--accent);color:#fff;border-color:transparent}.md-acts .link.go:hover{filter:brightness(1.08)}
 
-  .md-voice{display:flex;gap:8px;align-items:center}.md-voice select{flex:1;min-width:0}
+  .md-voice{display:flex;gap:8px;align-items:center}.md-voice select{flex:1;min-width:0}.md-voice #mdPitch{flex:0 0 auto;width:auto}.md-voice #mdPitch:disabled{opacity:.5}
   .md-actions{margin:10px 0}.md-actions h4{margin:0 0 6px}.md-actions h4 small{font-weight:400;color:var(--muted)}
   .md-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
   .md-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);font-size:13px}

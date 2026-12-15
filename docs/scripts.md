@@ -215,7 +215,9 @@ An action is a beat of its own: the narration pauses while it plays (a wave take
 at the start of a slide opens the slide with Spotter. The preview player and the video follow exactly the same timing.
 
 **Voices.** A character speaks with the voice set for it in **Settings > Media library > its picture > Voice** (Puppy by default: a bright,
-quick, boyish voice made from Puck lifted six semitones; Pup High, Buddy and Sunny are the others; **Listen** plays a sample). To use a
+quick, boyish voice made from Puck lifted six semitones; Pup High, Buddy and Sunny are the others; **Listen** plays a sample). Any
+narrator voice can be chosen there too (ElevenLabs, Google, Groq or the ones on this computer, for the keys you've saved, including a
+voice you cloned in ElevenLabs), with a pitch beside it: natural, a little higher, playful, cartoon or a little lower. To use a
 different one in one script, add `Voice: Spotter = Buddy`, or adjust it: `Voice: Spotter = Puppy, pitch +2, pace 1.1`. Lifting the pitch
 also makes the voice sound smaller and younger, which is what a character wants. The narrator's voice is still chosen on the Create page.
 
@@ -332,6 +334,11 @@ slide to see it fully revealed.
 - "At 2:51 the boxes overlap." Times refer to the finished video; the Studio matches them to a slide.
 
 Only the slides you name are redesigned. Each change is checked the same way and saved as a new **version**.
+
+**Add a new slide** from the same box: under *Add a new slide*, choose where it goes (after the title, after a slide, or
+*I'll say where* and write the place in the box: "After slide 4, a slide on…"), then say what it should be about. Claude writes
+the slide into the script in the module's writing tone, flowing from the slide before it, and designs only the new slide; no other
+slide is touched. The new lines appear in the script above, where you can edit them like any other.
 
 ### Versions
 

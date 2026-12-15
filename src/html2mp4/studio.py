@@ -222,16 +222,26 @@ CHARACTER_SAMPLE = "Hi, I'm Spotter! Ask me anything about your data, and I'll f
 @app.get("/api/voices/characters")
 def character_voices():
     """The voices made for characters, to choose from for a character in the media library."""
-    return {"voices": [{"id": k, "name": v[0], "description": v[1]} for k, v in cli.CHARACTER_VOICES.items()],
+    made = [{"id": k, "name": v[0], "description": v[1], "group": "Character voices (on this computer)", "pitched": True} for k, v in cli.CHARACTER_VOICES.items()]
+    try: narrators = voice_options()
+    except Exception: narrators = [{"id": k, "name": n, "desc": d, "engine": "Kokoro (on this computer)"} for k, (n, d) in cli.VOICES.items()]  # noqa: BLE001 — an online list failing must not hide the rest
+    return {"voices": made + [{"id": v["id"], "name": v["name"], "description": v["desc"], "group": v["engine"], "pitched": False} for v in narrators],
             "default": cli.voice_spec("puppy")}
 
 
 @app.get("/api/voice-sample/{voice}")
 def voice_sample(voice: str, speed: float = 0.9):
-    spec = None if known_voice(voice) else cli.voice_spec(voice)               # a narrator voice, or a character voice ("puppy", "puck+4", ...)
-    if not known_voice(voice) and (spec is None or voice not in cli.CHARACTER_VOICES): raise HTTPException(404)
-    voice = spec or voice; text = SAMPLE_TEXT if known_voice(voice) else CHARACTER_SAMPLE
-    if cloudvoice.online(voice): text = EL_SAMPLE
+    lifted = re.fullmatch(r"(\S+) ([+-]\d{1,2})", voice)                    # a voice lifted for a character: "el:<id> +4"
+    if lifted and (known_voice(lifted.group(1)) or lifted.group(1) in cli.CHARACTER_VOICES):
+        spec = script.voice_id(voice)
+    else:
+        spec = None if known_voice(voice) else cli.voice_spec(voice)           # a narrator voice, or a character voice ("puppy", ...)
+        if not known_voice(voice) and (spec is None or voice not in cli.CHARACTER_VOICES): raise HTTPException(404)
+    if lifted: text = CHARACTER_SAMPLE
+    if not lifted:
+        voice = spec or voice; text = SAMPLE_TEXT if known_voice(voice) else CHARACTER_SAMPLE
+        if cloudvoice.online(voice): text = EL_SAMPLE
+    else: voice = spec
     tag = cli.clip_path(text, voice, speed, cli.CACHE / "tts").stem
     dst = PREVIEWS / f"voice-{tag}.m4a"
     if not dst.exists():
@@ -1410,6 +1420,45 @@ def update_script(pid: str, body: ScriptIn):
         return {"job": start_design(pid, mode="reassemble", remap=remap, note="Script edited (no slide redesigned)"), "changed": []}
     return {"job": start_design(pid, only=ids or None, feedback=edit_note(old, body.script, ids, remap), remap=remap,
                                 note=f"Script edited ({len(ids)} slide{'s' if len(ids) != 1 else ''} redesigned)"), "changed": ids}
+
+
+class AddSlideIn(BaseModel):
+    request: str
+    after: str = ""                     # "s0" = right after the title slide, "s3" = after that slide, "" = where the request says
+
+
+@app.post("/api/projects/{pid}/add-slide")
+def add_slide(pid: str, body: AddSlideIn):
+    """Write a new slide (or a few) into the script at a place the author picks, then design only the new slide(s).
+    Claude writes the narration in the module's tone; no other slide changes."""
+    p = projects.get(pid)
+    if not p: raise HTTPException(404)
+    if not config.api_key_status()["set"]: raise HTTPException(400, "Adding a slide needs an Anthropic API key. Add one in Settings.")
+    ask = re.sub(r"\s+", " ", body.request).strip()
+    if not ask: raise HTTPException(400, "Say what the new slide should be about.")
+    old = p["script"]; m = parse_or_422(old)
+    if any(script.SCENE.match(l.strip()) for l in old.splitlines()):
+        raise HTTPException(400, "This script uses the Scene format. Ask the assistant to add the slide, or convert the script first.")
+    after = body.after.strip()
+    if after and not (re.fullmatch(r"s\d+", after) and int(after[1:]) <= len(m.slides)): raise HTTPException(400, "There's no such slide to add after.")
+    if after == "s0": where = "right after the title slide (an insert_after edit on s0)"
+    elif after: where = f"right after {after} (“{m.slides[int(after[1:]) - 1].title}”), as an insert_after edit on {after}"
+    else: where = ("where the person says in their request (their slide numbers follow the slide list, where the title slide is slide 1); "
+                   "if they don't say, where it fits best in the story")
+    msg = (f"Add a new slide {where}.\nWhat it should be about: {ask}\n\nUse an insert_after edit. Write its narration in this module's tone and "
+           "about as long as the slides around it, with an on-screen line like theirs, and let it flow from the slide before it into the one after. "
+           "If the request clearly asks for more than one slide, add them all at that place. Do not change any other slide, the title or the order.")
+    try: res = chat.turn([{"role": "user", "content": msg}], old, bool(p["versions"]), {}, module={"name": p["name"], "tone": p.get("tone")},
+                         library=media.catalog_text())
+    except ai.AIError as e: raise HTTPException(502, str(e))
+    new = res.get("script")
+    if not new: raise HTTPException(422, res.get("reply") or "Claude didn't add a slide. Try saying a little more about it.")
+    rows = chat.diff(old, new)
+    added = [r for r in rows if r["kind"] == "added" and r["slide"] != "s0"]
+    if not added or any(r["kind"] in ("changed", "removed") or r["slide"] == "s0" for r in rows):
+        raise HTTPException(422, "Claude's version changed other slides too, so nothing was saved. Try again, or ask the assistant.")
+    out = update_script(pid, ScriptIn(script=new))
+    return {**out, "script": new, "added": added, "reply": res.get("reply", ""), "cost": res.get("cost", 0)}
 
 
 class ApplyIn(BaseModel):

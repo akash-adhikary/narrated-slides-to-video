@@ -212,7 +212,12 @@ async function openProject(pid, version){
   $("#rvIssues").innerHTML = !p.issues.length ? `<div class="chk ok">✓ The checker rendered every step of every slide. Nothing overlaps, everything fits, and the type is uniform.</div>`
     : `${errs.length ? `<div class="chk bad"><h4>${errs.length} problem${errs.length > 1 ? "s" : ""} to fix</h4><ul>${errs.map(i => `<li><b>${slideName(i.slide)}</b>${i.step ? ` · step ${i.step}` : ""}: ${esc(i.message)}</li>`).join("")}</ul><small>Describe what to change below, or edit the script.</small></div>` : `<div class="chk ok">✓ No layout problems found.</div>`}
        ${warns.length ? `<details class="chk note"><summary>${warns.length} note${warns.length > 1 ? "s" : ""} worth a look</summary><ul>${warns.map(i => `<li><b>${slideName(i.slide)}</b>: ${esc(i.message)}</li>`).join("")}</ul></details>` : ""}`;
-  $("#fbScope").innerHTML = `<option value="">Whole module</option>` + (o ? o.slides.map(s => `<option value="${s.id}">Slide ${s.id.slice(1)} · ${esc(s.title)}</option>`).join("") : "");
+  const keep = $("#fbScope").value, num = id => { const i = (W.rows || []).findIndex(r => r.id === id); return i >= 0 ? i + 1 : +id.slice(1) + 1; };
+  $("#fbScope").innerHTML = `<optgroup label="Change"><option value="">Whole module</option>` + (o ? o.slides.map(s => `<option value="${s.id}">Slide ${num(s.id)} · ${esc(s.title)}</option>`).join("") : "") + `</optgroup>`
+    + (o ? `<optgroup label="Add a new slide"><option value="add:">New slide · I'll say where</option><option value="add:s0">New slide after the title</option>`
+      + o.slides.map(s => `<option value="add:${s.id}">New slide after ${num(s.id)} · ${esc(s.title)}</option>`).join("") + `</optgroup>` : "");
+  if([...$("#fbScope").options].some(x => x.value === keep)) $("#fbScope").value = keep;
+  fbMode();
   const total = p.versions.reduce((a, v) => a + (v.cost || 0), 0);
   $("#rvCost").textContent = total ? `Claude usage so far: about $${total.toFixed(2)}` : "";
   updateButtons();
@@ -261,9 +266,30 @@ addEventListener("message", e => {
   const i = W.rows.findIndex(r => e.data.pos >= r.first && e.data.pos <= r.last);
   document.querySelectorAll("#rvSlides button").forEach((b, k) => b.classList.toggle("on", k === i));
 });
+// the change box also adds slides: "New slide after 3 · ..." and a description of what it's about
+function fbMode(){
+  const add = $("#fbScope").value.startsWith("add:"), where = $("#fbScope").value === "add:";
+  $("#fbText").placeholder = !add ? "e.g. Make the cards on this slide larger.  Or give a time: “at 2:51 the boxes overlap”."
+    : where ? "e.g. After slide 4, add a slide on how Spotter answers questions in plain English, with a quick example."
+    : "What should the new slide say? e.g. A quick recap of the three steps, with a fun one-liner to end on.";
+  $("#fbGo").textContent = add ? "Add slide" : "Apply change";
+  $("#fbHint").textContent = add ? "Claude writes the slide in this module's tone and designs only the new slide. You'll see it in the script above."
+    : "Edits to the script above update only the slides that changed.";
+}
+$("#fbScope").addEventListener("change", fbMode);
 $("#fbGo").addEventListener("click", () => {
-  const text = $("#fbText").value.trim(); if(!text){ toast("Write what you'd like changed"); return; }
+  const text = $("#fbText").value.trim(); if(!text){ toast($("#fbScope").value.startsWith("add:") ? "Say what the new slide should be about" : "Write what you'd like changed"); return; }
   const scope = $("#fbScope").value;
+  if(scope.startsWith("add:")){
+    if(W.viewing){ toast("Go back to the current version to add a slide."); return; }
+    if(box.value.trim() !== (W.saved || "").trim()){ toast("You have script edits that aren't in the slides yet. Press Update slides first, then add the slide."); return; }
+    const b = $("#fbGo"); b.disabled = true; b.textContent = "Writing the slide…";
+    startJob(post(`/api/projects/${W.project}/add-slide`, {request: text, after: scope.slice(4)}).then(r => {
+      $("#fbText").value = ""; $("#fbScope").value = ""; box.value = r.script; draft.set(box.value); W.saved = r.script; parseNow();
+      toast(r.added.length > 1 ? `Added ${r.added.length} slides: ${r.added.map(a => a.title).join(", ")}` : `Added “${r.added[0].title}”. Designing it now…`);
+      return {...r, project: W.project}; }).finally(() => { b.disabled = false; fbMode(); }));
+    return;
+  }
   startJob(post(`/api/projects/${W.project}/revise`, {feedback: text, scope: scope ? [scope] : []}).then(r => { $("#fbText").value = ""; return {...r, project: W.project}; }));
 });
 $("#rvUse").addEventListener("click", async () => {

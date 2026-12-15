@@ -506,7 +506,9 @@ Note: three cards, left to right</pre>
       <label class="md-l">Description <small>(what the slide designer reads)</small><textarea id="mdDesc" rows="3" maxlength="400"></textarea></label>
       <label class="md-l" id="mdSpeakerL">Speaks as <small>(a speaker in the script, e.g. Spotter; empty: the narrator)</small><input id="mdSpeaker" maxlength="30" autocomplete="off" placeholder="The narrator"></label>
       <label class="md-l" id="mdVoiceL">Voice <small>(what it sounds like when it speaks in a script)</small>
-        <span class="md-voice"><select id="mdVoice"></select><button class="link" type="button" id="mdVoiceTry">Listen</button></span></label>
+        <span class="md-voice"><select id="mdVoice"></select><select id="mdPitch" aria-label="Pitch" title="Lift a narrator voice to make it sound more like a character">
+          <option value="0">Natural pitch</option><option value="+2">A little higher</option><option value="+4">Higher, playful</option><option value="+6">Cartoon</option><option value="-2">A little lower</option></select>
+          <button class="link" type="button" id="mdVoiceTry">Listen</button></span></label>
       <div class="md-actions" id="mdActions" hidden>
         <h4>What it can do <small>a script asks for these: “Spotter animate: wave”</small></h4>
         <div class="md-chips" id="mdActionList"></div>
