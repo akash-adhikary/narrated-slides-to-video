@@ -38,3 +38,11 @@ def _no_real_voice_keys(monkeypatch):
         save(data)
     monkeypatch.setattr(config, "save", keeping_keys)
     for k in ("ELEVENLABS_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"): monkeypatch.delenv(k, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _own_usage_counts(monkeypatch, tmp_path):
+    """Tests never add to this computer's Settings > Usage counts (fake Claude or Google calls would)."""
+    from html2mp4 import config, usage
+    real = config.CONFIG_DIR
+    monkeypatch.setattr(usage, "_file", lambda: (config.CONFIG_DIR if config.CONFIG_DIR != real else tmp_path / "usage-cfg") / "usage.json")

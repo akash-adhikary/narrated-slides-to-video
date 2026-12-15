@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, media, modulefile, music as music_beds, projects, review, script, tones, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, media, modulefile, music as music_beds, package, projects, review, script, tones, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -109,15 +109,21 @@ def worker(lane):
         def progress(f, label): job.update(progress=round(f, 4), label=label)
         try:
             preview = job.get("kind") == "preview"
-            out = PREVIEWS / f"preview-{jid}.mp4" if preview else unique_path(OUTPUT, job["title"], ".mp4")
+            if preview: out = PREVIEWS / f"preview-{jid}.mp4"
+            else:                                                   # each video in its own folder: its package
+                folder = unique_path(OUTPUT, job["title"], ""); folder.mkdir(parents=True)
+                out = folder / f"{folder.name}.mp4"
             res = cli.convert(job["html_path"], out, job["voice"], job["speed"], job["music_arg"],
                               music_volume=job.get("music_volume", "balanced"), quality=job.get("quality", "1440p"),
                               preview_seconds=PREVIEW_SECONDS if preview else None, progress=progress,
                               cancel=cancels.setdefault(jid, threading.Event()),
                               nice=0 if preview else 10, pausable=not preview,   # full videos yield to previews
                               hold=config.hold_seconds())
+            if not preview:
+                try: make_package(folder, job, res)
+                except Exception as e: cli.log(f"couldn't finish the video's package ({type(e).__name__}: {e}); the video itself is fine")  # noqa: BLE001
             job.update(status="done", progress=1.0, label="Done", finished=time.time(), voice_note=res.get("voice_note", ""),
-                       duration=res["duration"], files={k: str(res[k]) for k in ("mp4", "srt", "vtt")})
+                       duration=res["duration"], files={k: str(res[k]) for k in ("mp4", "srt", "vtt")}, **({} if preview else {"folder": str(folder)}))
         except cli.Cancelled:
             job.update(status="cancelled", label="Cancelled", finished=time.time())
         except cli.ConversionError as e:
@@ -127,6 +133,15 @@ def worker(lane):
         cancels.pop(jid, None)
         if lane == "preview" and queues["preview"].empty(): cli.RENDER_PAUSE.clear()
         save_jobs()
+
+
+def make_package(folder, job, res):
+    """Everything about a finished video, next to it in its folder (see package.py)."""
+    doc = None
+    if job.get("project") and projects.get(job["project"]):
+        try: doc = modulefile.dumps(modulefile.build(job["project"], history=True), "json")
+        except Exception: doc = None  # noqa: BLE001 — the module file is a bonus; the page itself is always there
+    package.write(folder, {**job, "hold": config.hold_seconds()}, res, project=job.get("project"), module_doc=doc)
 
 
 def cancel_job(jid):
@@ -171,6 +186,12 @@ def voice_options():
 def known_voice(voice):
     return (voice in cli.VOICES or (voice.startswith("el:") and re.fullmatch(r"el:[A-Za-z0-9]{8,40}", voice) is not None)
             or (voice.startswith("gg:") and voice[3:] in googlevoice.VOICES) or (voice.startswith("gq:") and voice[3:] in groqvoice.VOICES))
+
+
+@app.get("/healthz")
+def healthz():
+    """For the container's health check and the hosting proxy: the server is up. Needs no sign-in and says nothing else."""
+    return {"ok": True}
 
 
 @app.get("/api/options")
@@ -279,6 +300,7 @@ def create_job(req: JobRequest, kind: str = "video"):
     folder = UPLOADS / re.sub(r"\W", "", req.upload_id)
     htmls = list(folder.glob("*.htm*"))
     if not htmls: raise HTTPException(404, "That upload has expired — please choose the file again.")
+    asked = req.voice                                       # the voice chosen on the page (it may fall back, below or while voicing)
     req.voice = req.voice or config.narrator_voice()
     if not known_voice(req.voice): raise HTTPException(400, "Unknown voice.")
     if {"el:": elevenlabs, "gg:": googlevoice, "gq:": groqvoice}.get(req.voice[:3], None) and not {"el:": elevenlabs, "gg:": googlevoice, "gq:": groqvoice}[req.voice[:3]].key():
@@ -291,13 +313,19 @@ def create_job(req: JobRequest, kind: str = "video"):
         music_arg = req.music
     else: raise HTTPException(400, "Unknown music choice.")
     text = htmls[0].read_text(encoding="utf-8", errors="replace")
+    sig = video_signature(text, req, music_arg)
+    if kind == "video":                                     # this exact video was made already (and is still there): show it, nothing to redo
+        for other in sorted(jobs.values(), key=lambda o: -o["created"]):
+            if other.get("sig") == sig and other["status"] == "done" and not other.get("voice_note") and all(pathlib.Path(f).exists() for f in (other.get("files") or {"x": "/nonexistent"}).values()):
+                return {**public(other), "reused": True}
     words = sum(len(c.split()) for s in cli.load_scenes(text) for c in s["chunks"])
     jid = uuid.uuid4().hex[:10]
     seconds = words / (2.4 * req.speed)                     # rough video length
     work = PREVIEW_SECONDS * 2.2 + 15 if kind == "preview" else 40 + seconds * (1.4 if req.quality == "1080p" else 2.2)
     jobs[jid] = {"id": jid, "kind": kind, "title": cli.page_title(text, htmls[0].stem), "filename": htmls[0].name,
                  "voice": req.voice, "speed": req.speed, "music": req.music, "music_arg": music_arg,
-                 "music_volume": req.music_volume, "quality": req.quality,
+                 "music_volume": req.music_volume, "quality": req.quality, "upload_id": req.upload_id, "voice_requested": asked or req.voice, "sig": sig,
+                 "project": (folder / "project.txt").read_text().strip() if (folder / "project.txt").exists() else None,
                  "html_path": str(htmls[0]), "status": "queued", "progress": 0.0, "label": "Waiting to start",
                  "created": time.time(), "estimate": work}
     if kind == "preview":       # a new preview replaces any older one that's still waiting or running
@@ -305,6 +333,64 @@ def create_job(req: JobRequest, kind: str = "video"):
             if other.get("kind") == "preview" and other["id"] != jid: cancel_job(other["id"])
     save_jobs(); queues[kind].put(jid)
     return public(jobs[jid])
+
+
+def video_signature(text, req, music_arg):
+    """What a finished video depends on: the module, the voice, pace, music and its level, quality and the Studio's pacing."""
+    import hashlib
+    m = pathlib.Path(music_arg)
+    track = hashlib.sha1(m.read_bytes()).hexdigest()[:12] if req.music.startswith("upload:") and m.exists() else req.music
+    return hashlib.sha256(json.dumps([text, req.voice, req.speed, track, req.music_volume, req.quality, config.hold_seconds()]).encode()).hexdigest()[:24]
+
+
+@app.post("/api/jobs/{jid}/reopen")
+def reopen_job(jid: str):
+    """The module a finished video was made from, staged again on the Create page, with the settings it was made with, so another
+    voice or music can be tried on it."""
+    job = jobs.get(jid)
+    if not job: raise HTTPException(404)
+    src = pathlib.Path(job.get("html_path", ""))
+    if not src.exists():
+        raise HTTPException(410, "The module this video was made from is no longer here. Open it from the Write page, or upload it again.")
+    u = register_upload(src.name, src.read_bytes())
+    return {"upload": u, "settings": {"voice": job.get("voice_requested") or job["voice"], "speed": job["speed"], "music": job["music"],
+                                      "music_volume": job.get("music_volume", "balanced"), "quality": job.get("quality", "1440p")}}
+
+
+@app.get("/api/jobs/{jid}/package.zip")
+def package_zip(jid: str):
+    """A finished video's whole package (its folder) as one .zip, to send to someone."""
+    job = jobs.get(jid)
+    folder = pathlib.Path(job.get("folder", "")) if job else None
+    if not folder or not folder.is_dir(): raise HTTPException(404, "This video was made before videos were saved as packages.")
+    return Response(package.zip_bytes(folder), media_type="application/zip", headers={"Content-Disposition": attachment(f"{folder.name}.zip")})
+
+
+@app.post("/api/packages/open")
+def open_package(files: list[UploadFile] = File(...)):
+    """Open a video package (its folder, or a .zip of it): the module comes back as a project, its voice clips go back in the voice
+    cache, and it is staged on the Create page with the settings it was made with, so it can be made again without a voice service.
+    (A plain `def`: importing checks the page in a browser.)"""
+    got = {}
+    for f in files:
+        data = f.file.read()
+        if sum(len(v) for v in got.values()) + len(data) > 400 * 1024 * 1024: raise HTTPException(413, "That package is too large.")
+        got[f.filename or "file"] = data
+    try: pk = package.read(got)
+    except package.PackageError as e: raise HTTPException(422, str(e))
+    try: imported = import_text(pk["module_doc"] or pk["page"])
+    except HTTPException: imported = None                                 # a page not made in the Studio: it can still be made into a video
+    added = package.restore_narration(pk["narration"])
+    how = pk["how"]; music = how.get("music") or music_beds.DEFAULT
+    if pk["music"]:
+        (UPLOADS / "music").mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^\w.\- ]+", "_", pk["music"][0]); (UPLOADS / "music" / name).write_bytes(pk["music"][1]); music = f"upload:{name}"
+    elif music.startswith("upload:"): music = music_beds.DEFAULT
+    u = register_upload(f"{how.get('title') or 'module'}.html", pk["page"].encode("utf-8"))
+    if imported: (UPLOADS / u["upload_id"] / "project.txt").write_text(imported["project"])
+    return {"project": imported and imported["project"], "name": imported["name"] if imported else u["title"], "upload": u, "clips_added": added,
+            "settings": {"voice": how.get("voice"), "speed": how.get("speed", 0.9), "music": music,
+                         "music_volume": how.get("music_volume", "balanced"), "quality": how.get("quality", "1440p")}}
 
 
 @app.get("/api/jobs")
@@ -407,6 +493,13 @@ def get_settings():
 def tone_settings():
     return {"tone": config.writing_tone(), "house_style": config.house_style(), "max": config.HOUSE_STYLE_MAX,
             "tones": [{"id": k, "name": n, "desc": d} for k, (n, d, _) in config.TONES.items()]}
+
+
+@app.get("/api/settings/usage")
+def usage_settings():
+    """What each AI service has used and has left (Settings > Usage)."""
+    from html2mp4 import usage
+    return {"services": usage.summary()}
 
 
 @app.put("/api/settings/tone")
@@ -998,6 +1091,11 @@ def import_module(file: UploadFile = File(...)):
     if len(raw) > 60 * 1024 * 1024: raise HTTPException(413, "That file is too large.")
     try: page = raw.decode("utf-8")
     except UnicodeDecodeError: raise HTTPException(422, "That doesn't look like a module file.")
+    return import_text(page)
+
+
+def import_text(page):
+    """A module page (.html) or module file (.h2m.json / .yaml) made in the Studio, opened as a new project."""
     if modulefile.sniff(page): return import_module_file(page)
     data = compose.read_project(page)
     if not data:
@@ -1661,7 +1759,9 @@ def to_video(pid: str):
     p = projects.get(pid)
     if not p or not p["versions"]: raise HTTPException(404, "Design the slides first.")
     page = (projects.folder(pid) / "module.html").read_bytes()
-    return register_upload(f"{p['name']}.html", page) | {"project": pid}
+    u = register_upload(f"{p['name']}.html", page)
+    (UPLOADS / u["upload_id"] / "project.txt").write_text(pid)          # a video made from it knows its module (for its package)
+    return u | {"project": pid}
 
 
 @app.get("/api/settings/glossary")
@@ -1686,12 +1786,15 @@ def main():
     load_jobs()
     for lane in queues: threading.Thread(target=worker, args=(lane,), daemon=True).start()
     threading.Thread(target=warm_up, daemon=True).start()
-    port = free_port()
-    url = f"http://127.0.0.1:{port}"
+    # On this computer: 127.0.0.1 on the first free port from 8765. In a container (Coolify), HOST=0.0.0.0 and PORT come from the
+    # environment, and that port is used as given.
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ["PORT"]) if os.environ.get("PORT", "").isdigit() else free_port()
+    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}"
     print(f"\n  html2mp4 Studio is running at {url}\n  Videos are saved to {OUTPUT}\n  Keep this window open while you work. Press Ctrl+C to quit.\n", flush=True)
     if not os.environ.get("HTML2MP4_NO_BROWSER"):
         threading.Timer(1.2, webbrowser.open, [url]).start()
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="*")
 
 
 if __name__ == "__main__":

@@ -302,3 +302,67 @@ def test_apply_refuses_visual_changes_on_a_quick_layout(client):
     bad = client.post(f"/api/projects/{r['project']}/apply", json={"requests": [{"slides": ["s1"], "request": "bigger"}]})
     assert bad.status_code == 400 and "Design with Claude" in bad.json()["detail"]
     assert client.post("/api/projects/nope/apply", json={}).status_code == 404
+
+
+def test_an_old_video_reopens_with_its_settings_and_the_same_video_is_never_made_twice(client, monkeypatch, tmp_path):
+    """Opening a finished video brings back its module and settings (to try another voice or music on it); asking for a video that
+    was already made, with the same module and settings, returns that video straight away."""
+    import pathlib, inspect
+    from html2mp4 import cli
+    monkeypatch.setattr(studio, "save_jobs", lambda: None)
+    queued = []
+    monkeypatch.setattr(studio.queues["video"], "put", queued.append)
+    html = (pathlib.Path(studio.__file__).parents[2] / "examples" / "example.html").read_bytes()
+    up = client.post("/api/inspect", files={"file": ("example.html", html, "text/html")}).json()
+    body = {"upload_id": up["upload_id"], "voice": "af_heart", "music": "bright-groove", "music_volume": "subtle", "quality": "1080p"}
+    first = client.post("/api/jobs", json=body).json()
+    assert queued == [first["id"]] and not first.get("reused")
+    mp4 = tmp_path / "v.mp4"; mp4.write_bytes(b"x")
+    studio.jobs[first["id"]].update(status="done", files={"mp4": str(mp4), "srt": str(mp4), "vtt": str(mp4)}, duration=10)
+    again = client.post("/api/jobs", json=body).json()
+    assert again["reused"] and again["id"] == first["id"] and len(queued) == 1                   # nothing voiced or rendered
+    other = client.post("/api/jobs", json={**body, "music": "upbeat-drive"}).json()
+    assert not other.get("reused") and len(queued) == 2                                         # different music: a new video
+    studio.jobs[first["id"]]["voice_note"] = "Google's free allowance for today is used up."
+    assert not client.post("/api/jobs", json=body).json().get("reused")                         # made in a fallback voice: not it
+    r = client.post(f"/api/jobs/{first['id']}/reopen").json()
+    assert r["upload"]["title"] == up["title"] and r["upload"]["upload_id"] != up["upload_id"]
+    assert r["settings"] == {"voice": "af_heart", "speed": 0.9, "music": "bright-groove", "music_volume": "subtle", "quality": "1080p"}
+    studio.jobs[first["id"]]["html_path"] = str(tmp_path / "gone.html")
+    assert client.post(f"/api/jobs/{first['id']}/reopen").status_code == 410
+    src = inspect.getsource(cli.render_video)
+    assert 'work / f"video-{key[:16]}.mp4"' in src and "KEEP_RENDERS" in src and cli.KEEP_RENDERS >= 3   # a few voices kept to switch back to
+    for j in (first["id"], other["id"]): studio.jobs.pop(j, None)
+
+
+def test_a_video_package_has_everything_and_opens_again_without_a_voice_service(client, monkeypatch, tmp_path):
+    """Every video is saved in its own folder with its page, module file, script, settings and voice clips; opening that folder
+    (or a .zip of it) brings the module back, puts the clips back in the voice cache and returns the settings."""
+    import json as js, pathlib, zipfile, io
+    from html2mp4 import cli, package
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    page = (pathlib.Path(studio.__file__).parents[2] / "examples" / "example.html").read_text()
+    src = tmp_path / "up" / "example.html"; src.parent.mkdir(); src.write_text(page)
+    clip = tmp_path / "clips" / "gq-hannah_0.9_abc123.wav"; clip.parent.mkdir(); clip.write_bytes(b"RIFFfake"); clip.with_suffix(".json").write_text("[]")
+    folder = tmp_path / "out" / "Example"; folder.mkdir(parents=True); (folder / "Example.mp4").write_bytes(b"mp4")
+    job = {"html_path": str(src), "voice": "gq:hannah", "voice_requested": "gq:hannah", "speed": 0.9, "music": "tech-pulse", "music_volume": "subtle",
+           "quality": "1080p", "title": "Example"}
+    res = {"mp4": folder / "Example.mp4", "title": "Example", "duration": 61.2, "voice": "gq:hannah", "narration": [str(clip)]}
+    package.write(folder, job, res, module_doc=None)
+    names = sorted(p.name for p in folder.iterdir())
+    assert names == ["Example.html", "Example.mp4", "README.txt", "narration", "video.json"]                 # (a page made outside the Studio has no script inside)
+    how = js.loads((folder / "video.json").read_text())
+    assert how["format"] == package.FORMAT and how["voice"] == "gq:hannah" and how["music"] == "tech-pulse" and how["narration"] == [clip.name]
+    assert "the Hannah voice (Groq)" in (folder / "README.txt").read_text() and (folder / "narration" / clip.name).read_bytes() == b"RIFFfake"
+    z = package.zip_bytes(folder)
+    assert "Example/narration/gq-hannah_0.9_abc123.wav" in zipfile.ZipFile(io.BytesIO(z)).namelist()
+    r = client.post("/api/packages/open", files=[("files", ("Example.zip", z, "application/zip"))])
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["clips_added"] == 1 and (cli.CACHE / "tts" / clip.name).read_bytes() == b"RIFFfake"            # no voice service needed again
+    assert got["settings"] == {"voice": "gq:hannah", "speed": 0.9, "music": "tech-pulse", "music_volume": "subtle", "quality": "1080p"}
+    assert got["project"] is None and got["upload"]["title"]                       # not made in the Studio: no module, but it can be made again
+    files = [("files", (f"Example/{p.relative_to(folder)}", p.read_bytes(), "application/octet-stream")) for p in folder.rglob("*") if p.is_file()]
+    assert client.post("/api/packages/open", files=files).status_code == 200                                    # the folder itself
+    bad = client.post("/api/packages/open", files=[("files", ("x/notes.txt", b"hi", "text/plain"))])
+    assert bad.status_code == 422 and "isn't a video package" in bad.json()["detail"]

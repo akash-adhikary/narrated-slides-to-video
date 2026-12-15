@@ -123,6 +123,7 @@ Disk space: about 3 GB for Python, the voice model and Chromium. A 2–3 minute 
 ## Documentation
 
 - [Getting started](docs/getting-started.md): installation and first video, for non-technical users
+- [The script language](docs/script-language.md): every line type (heard, seen, characters, directions), markers, maps and routes, with a cheat sheet and a full example
 - [From script to slides](docs/scripts.md): script formats, brand kit, the checker, and asking for changes
 - [Characters](docs/characters.md): a mascot that talks and acts ("Spotter animate: wave"), and how to make one; the ThoughtSpot mascot comes ready-made in [examples/characters](examples/characters/README.md)
 - [Authoring modules](docs/authoring.md): the module format, for writing or editing HTML by hand

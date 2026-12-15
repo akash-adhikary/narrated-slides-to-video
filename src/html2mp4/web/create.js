@@ -35,13 +35,36 @@ function select(group, id, byUser){
   state[group] = id; if(byUser) state[group + "Chosen"] = true;
   document.querySelectorAll(`#${group === "voice" ? "voices" : "music"} .tile`).forEach(t => t.setAttribute("aria-checked", t.dataset.id === id));
   $("#volRow").classList.toggle("off", state.music === "none");
-  markGroups(); summary();
+  markGroups(); summary(); if(byUser) afterChange();
+}
+// a video is made and a setting changes: back to Preview / Create for the new version (the made one stays in Your videos)
+const fullKey = () => settingsKey() + "|" + state.quality;
+state.made = state.made || {};                                         // settings -> the finished video made with them, this session
+function afterChange(){
+  if(!state.upload || !$("#result").classList.contains("show")) { changedNote(); return; }
+  $("#player").pause(); view("create"); summary(); changedNote();
+  $("#cardCreate").scrollIntoView({behavior: "smooth", block: "center"});
+}
+function changedNote(){
+  const last = state.lastJob, n = $("#createChanged");
+  if(!last || !state.upload || last.upload !== state.upload.upload_id){ n.hidden = true; return; }
+  const name = id => (state.options.voices.find(x => x.id === id) || {}).name || id;
+  const mus = id => id === "none" ? "no music" : ((state.options.music.find(x => x.id === id) || {}).name || "your track");
+  const diff = [last.voice !== state.voice && `voice: ${name(last.voice)} → <b>${esc(name(state.voice))}</b>`,
+                last.music !== state.music && `music: ${esc(mus(last.music))} → <b>${esc(mus(state.music))}</b>`,
+                last.volume !== state.volume && `music volume → <b>${esc(state.volume)}</b>`,
+                last.quality !== state.quality && `quality → <b>${esc(state.quality)}</b>`].filter(Boolean);
+  const again = state.made[fullKey()];
+  n.hidden = !diff.length && !again;
+  n.innerHTML = again ? `You already made this version. <button class="link" type="button" id="showMade">Show it</button> (no voicing again)`
+    : `Changed since your last video: ${diff.join(", ")}. <b>Preview</b> to hear it, or <b>Create video</b> for the new version. Sentences already voiced with a voice are reused, so switching back costs nothing.`;
+  const b = $("#showMade"); if(b) b.onclick = () => showResult(again);
 }
 function seg(sel, key, after){
   document.querySelectorAll(`${sel} button`).forEach(b => b.addEventListener("click", () => {
     state[key] = isNaN(+b.dataset.v) ? b.dataset.v : parseFloat(b.dataset.v);
     document.querySelectorAll(`${sel} button`).forEach(x => x.setAttribute("aria-checked", x === b));
-    after && after(); summary();
+    after && after(); summary(); afterChange();
   }));
 }
 seg("#vol", "volume");
@@ -181,6 +204,7 @@ function pollPreview(j, key){
     pl.innerHTML = `<track kind="captions" srclang="en" label="English" src="${fileUrl(x.id, "vtt")}">`;
     pl.src = fileUrl(x.id, "mp4");
     $("#pvWait").hidden = true; $("#pvPlayerWrap").hidden = false;
+    if(x.voice_note){ $("#pvMeta").innerHTML = `<span class="voice-warn inline">Not the voice you chose: ${esc(x.voice_note)}</span>`; }
     pl.play().catch(() => {});
     summary();
   };
@@ -203,10 +227,14 @@ $("#pvCancel").addEventListener("click", async () => {
 /* ---------- create & progress ---------- */
 $("#steps").innerHTML = SHORT.map(s => `<div class="step"><i></i><span>${s}</span></div>`).join("");
 $("#go").addEventListener("click", async () => {
-  stopAudio(); $("#pvPlayer").pause(); $("#go").disabled = true;
+  stopAudio(); $("#pvPlayer").pause();
+  const made = state.made[fullKey()];
+  if(made){ showResult(made); toast("You already made this version: here it is."); return; }      // same module and settings: nothing to redo
+  $("#go").disabled = true;
   try{
     const j = await api("/api/jobs", {method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify(jobBody())});
+    if(j.reused) toast("You already made this exact video: here it is. Nothing was voiced or rendered again.");
     track(j);
   }catch(err){ toast(err.message); $("#go").disabled = false; }
 });
@@ -242,7 +270,14 @@ function renderJob(j){
   if(j.status === "failed"){ view("create"); $("#go").disabled = false; toast("The video couldn't be created"); $("#uploadErr").textContent = j.error; $("#uploadErr").classList.add("show"); $("#cardUpload").scrollIntoView({behavior:"smooth"}); }
 }
 function showResult(j){
-  view("result");
+  view("result"); $("#createChanged").hidden = true;
+  if(state.upload && j.upload_id === state.upload.upload_id){
+    const k = [j.upload_id, j.voice_requested || j.voice, j.speed, j.music, j.music_volume].join("|") + "|" + j.quality;
+    if(!j.voice_note) state.made[k] = j;                                  // a video in a fallback voice isn't the one asked for
+    state.lastJob = {upload: j.upload_id, voice: j.voice_requested || j.voice, music: j.music, volume: j.music_volume, quality: j.quality};
+  }
+  const note = $("#resNote"); note.hidden = !j.voice_note;
+  if(j.voice_note) note.innerHTML = `<b>Not the voice you chose.</b> ${esc(j.voice_note)} Choose the voice again later (or another one) and press Create video.`;
   const v = state.options.voices.find(x => x.id === j.voice);
   const m = j.music === "none" ? "No music" : (state.options.music.find(x => x.id === j.music)?.name || "Your track");
   $("#resTitle").textContent = j.title;
@@ -252,6 +287,7 @@ function showResult(j){
     pl.dataset.job = j.id; pl.innerHTML = `<track kind="captions" srclang="en" label="English" src="${fileUrl(j.id,"vtt")}">`;
     pl.src = fileUrl(j.id, "mp4");
   }
+  $("#resPkg").hidden = !j.folder; $("#resPkg").href = `/api/jobs/${j.id}/package.zip`;
   $("#resDownload").href = fileUrl(j.id, "mp4", 1); $("#resSrt").href = fileUrl(j.id, "srt", 1); $("#resVtt").href = fileUrl(j.id, "vtt", 1);
   $("#resReveal").onclick = () => fetch(`/api/jobs/${j.id}/reveal`, {method:"POST"});
 }
@@ -259,7 +295,7 @@ $("#progCancel").addEventListener("click", async () => {
   if(!state.job || !confirm("Stop creating this video? You can start it again any time.")) return;
   await fetch(`/api/jobs/${state.job}/cancel`, {method:"POST"});
 });
-$("#resAgain").addEventListener("click", () => { $("#player").pause(); view("create"); summary(); scrollTo({top:0, behavior:"smooth"}); });
+$("#resAgain").addEventListener("click", () => { $("#player").pause(); view("create"); summary(); changedNote(); $("#cardVoice").scrollIntoView({behavior:"smooth", block:"start"}); });
 
 /* ---------- library ---------- */
 async function loadLibrary(){
@@ -300,8 +336,50 @@ $("#lib").addEventListener("click", async e => {
   if(e.target.closest(".thumb") && item.querySelector("video")){
     const j = await api(`/api/jobs/${id}`); $("#cardCreate").classList.remove("locked"); showResult(j);
     $("#cardCreate").scrollIntoView({behavior:"smooth", block:"center"});
+    reopen(j);
   }
 });
+
+// an old video, opened from the list: its module and the settings it was made with come back, so "Try another voice or music"
+// works on it (changing only the music or its level reuses the picture and remixes the sound; a new voice re-times the slides)
+async function reopen(j){
+  try{
+    const r = await post(`/api/jobs/${j.id}/reopen`, {});
+    showUpload(r.upload);
+    const st = r.settings, known = (list, id) => list.some(x => x.id === id);
+    if(known(state.options.voices, st.voice)) select("voice", st.voice, false);
+    if(st.music === "none" || known(state.options.music, st.music) || st.music.startsWith("upload:")) select("music", st.music, false);
+    state.speed = st.speed;
+    [["#vol", "volume", st.music_volume], ["#qual", "quality", st.quality]].forEach(([sel, key, v]) => {
+      state[key] = v; document.querySelectorAll(`${sel} button`).forEach(b => b.setAttribute("aria-checked", b.dataset.v === v)); });
+    state.lastJob = {upload: r.upload.upload_id, voice: st.voice, music: st.music, volume: st.music_volume, quality: st.quality};
+    state.made[fullKey()] = j;
+    view("result"); summary();
+  }catch(err){ toast(err.message); }
+}
+
+// open a video package: its module, voice clips and settings come back, ready to make again (or to try another voice or music)
+async function openPackage(files){
+  if(!files.length) return;
+  const fd = new FormData();
+  for(const f of files) fd.append("files", f, f.webkitRelativePath || f.name);
+  toast("Opening the package…");
+  try{
+    const r = await api("/api/packages/open", {method: "POST", body: fd});
+    showUpload(r.upload);
+    const st = r.settings, known = (list, id) => list.some(x => x.id === id);
+    if(known(state.options.voices, st.voice)) select("voice", st.voice, false);
+    if(st.music === "none" || known(state.options.music, st.music) || st.music.startsWith("upload:")) select("music", st.music, false);
+    state.speed = st.speed;
+    [["#vol", "volume", st.music_volume], ["#qual", "quality", st.quality]].forEach(([sel, key, v]) => {
+      state[key] = v; document.querySelectorAll(`${sel} button`).forEach(b => b.setAttribute("aria-checked", b.dataset.v === v)); });
+    view("create"); summary();
+    toast(`Opened “${r.name}”${r.clips_added ? ` with ${r.clips_added} voice clips` : ""}.${r.project ? " It's also in your modules on the Write page." : ""}`);
+    $("#cardCreate").scrollIntoView({behavior: "smooth", block: "center"});
+  }catch(err){ toast(err.message); }
+}
+$("#pkgDir").addEventListener("change", e => { openPackage([...e.target.files]); e.target.value = ""; });
+$("#pkgZip").addEventListener("change", e => { openPackage([...e.target.files]); e.target.value = ""; });
 
 /* ---------- start ---------- */
 (async () => {

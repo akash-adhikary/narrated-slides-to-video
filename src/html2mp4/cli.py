@@ -273,7 +273,8 @@ def clip_path(text, voice, speed, cache, pronounce=None):
         tag += f"~{config.elevenlabs_model()}"
     elif voice.startswith("gg:"):
         from html2mp4 import config
-        tag += f"~{config.google_model()}~w2"             # w2: read as a WAV file (earlier clips have the file's metadata as noise at the end)
+        tag += f"~{config.google_model()}~p3"             # p3: a slide read as one passage (w2: read as a WAV file)
+
     elif voice.startswith("gq:"):
         from html2mp4 import groqvoice
         tag += f"~{groqvoice.MODEL.split('/')[-1]}"
@@ -295,6 +296,9 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
     for sc in scenes:
         for ci, c in enumerate(sc["chunks"]): groups.setdefault(chunk_voice(sc, ci, voice), []).append(c)
     total = sum(1 for v, cs in groups.items() for c in dict.fromkeys(cs) if _needs(c, v, speed, cache, pronounce, timings))
+    if any(cloudvoice.engine(split_voice(v)[0]) == "google" for v in groups):
+        with _TTS_LOCK: _google_passages(scenes, voice, speed, cache, pronounce, timings)
+        total = sum(1 for v, cs in groups.items() for c in dict.fromkeys(cs) if _needs(c, v, speed, cache, pronounce, timings))
     done = 0
     for v, cs in groups.items():
         key = lambda text, v=v: clip_path(text, v, speed, cache, pronounce)
@@ -310,6 +314,49 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
             _synthesize_todo(todo, v, speed, key, lambda f, d=done, n=len(todo): progress((d + f * n) / max(1, total)), lambda t: spoken(t, pronounce), need, *extra)
         done += len(todo)
     return [[sf.read(clip_path(c, chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0] for ci, c in enumerate(sc["chunks"])] for sc in scenes]
+
+
+def _google_passages(scenes, voice, speed, cache, pronounce, timings):
+    """Google voices a slide's sentences together, as one reading, so the delivery follows the thought across them; the reading is cut
+    back into sentences at the long pauses asked for between them (the timeline then sets each pause). Runs of the same voice only (a
+    character's lines are their own run). A slide that can't be read this way is left for the sentence-by-sentence path."""
+    from html2mp4 import config, googlevoice
+    model = config.google_model()
+    for sc in scenes:
+        runs, cur = [], []
+        for ci in range(len(sc["chunks"])):
+            base, st, _ = split_voice(chunk_voice(sc, ci, voice))
+            if not base.startswith("gg:"): cur = []; continue
+            if cur and split_voice(chunk_voice(sc, cur[-1], voice))[:2] != (base, st): cur = []
+            if not cur: runs.append(cur)
+            cur.append(ci)
+        for run in runs:
+            specs = [chunk_voice(sc, ci, voice) for ci in run]
+            if len(run) < 2 or not any(_needs(sc["chunks"][ci], v, speed, cache, pronounce, timings) for ci, v in zip(run, specs)): continue
+            base, st, _ = split_voice(specs[0])
+            lines = [(spoken(sc["chunks"][ci], pronounce), voice_tone(v), split_voice(v)[2] * speed / 0.9) for ci, v in zip(run, specs)]
+            try: got = googlevoice.synthesize_passage(lines, base[3:], model)
+            except cloudvoice.VoiceServiceError: raise
+            except Exception as e:  # noqa: BLE001 — a passage that fails is voiced sentence by sentence instead
+                log(f"google passage failed ({e}); voicing sentence by sentence"); got = None
+            if not got: continue
+            log(f"narrated {len(run)} sentence(s) as one passage with Google voice '{base[3:]}'")
+            for ci, v, (a, w, pause) in zip(run, specs, got):
+                words = [(_norm_word(x), t) for x, t in w if _norm_word(x)]
+                if st:
+                    n0 = len(a); a = pitch_shift(a, st, TTS_SR); k = len(a) / max(1, n0); words = [(x, t * k) for x, t in words]
+                path = clip_path(sc["chunks"][ci], v, speed, cache, pronounce)
+                _write_clip(path, a, words)
+
+
+def _write_clip(path, a, words):
+    """Keep a voiced sentence: its sound with the silence around it trimmed to 30 ms, and its word times."""
+    idx = np.where(np.abs(a) > 0.004)[0]
+    if not len(idx): idx = np.array([0, max(0, len(a) - 1)])
+    pad = int(0.03 * TTS_SR)
+    start = max(0, idx[0] - pad)
+    sf.write(path, a[start: idx[-1] + pad], TTS_SR)
+    path.with_suffix(".json").write_text(json.dumps([(w, round(max(0.0, t - start / TTS_SR), 3)) for w, t in words]))
 
 
 def chunk_voice(scene, ci, voice):
@@ -430,7 +477,14 @@ def gap_after(sc, ci):
     d = delivery_of(sc, ci)
     if "pause" in d: return d["pause"]
     t = re.sub(r"[\"”’')\s]+$", "", sc["chunks"][ci])
-    return 0.85 if t.endswith("?") else 0.75 if t.endswith(("...", "…", ":", "—", "–")) else 0.55 if t.endswith("!") else CHUNK_GAP
+    base = 0.85 if t.endswith("?") else 0.75 if t.endswith(("...", "…", ":", "—", "–")) else 0.55 if t.endswith("!") else CHUNK_GAP
+    nxt = sc["chunks"][ci + 1] if ci + 1 < len(sc["chunks"]) else ""
+    if TURN.match(re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", nxt)): base = max(base, 0.7)   # a beat before the story turns: "So…", "But…"
+    return base
+
+
+TURN = re.compile(r"(so|now|but|here's|here is|next|then|and now|okay|ok|alright|meanwhile|finally|in short|the result|the best part|"
+                  r"the catch|the twist|which means|that's why|guess what)\b[,!?.…—\s]", re.I)       # (the page's player uses the same list)
 
 
 def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None):
@@ -522,9 +576,10 @@ def render_video(html, ids, events, total, work, workers, progress=lambda f: Non
     nframes = int(round(total * FPS)); speech = [(round(x[0], 3), round(x[1], 3), x[2] if len(x) > 2 else "") for x in speech]
     acts = [(round(a, 3), round(b, 3), n, k, kind) for a, b, n, k, kind in acts]
     key = hashlib.sha256(json.dumps([RENDER_VERSION, html.read_text(), ids, events, nframes, FPS, size, crf, fast, times, speech, acts]).encode()).hexdigest()
-    video, keyfile = work / "video.mp4", work / "video.key"
-    if video.exists() and keyfile.exists() and keyfile.read_text() == key:
-        log("video unchanged — reusing cached render"); return video
+    # each timing (each narrator voice, pace…) keeps its own render, so switching back to an earlier voice reuses its picture
+    video = work / f"video-{key[:16]}.mp4"
+    if video.exists():
+        log("video unchanged — reusing cached render"); os.utime(video); return video
     workers = max(1, min(workers, nframes // (FPS * 3)))
     bounds = np.linspace(0, nframes, workers + 1).astype(int)
     segdir = work / "segments"; shutil.rmtree(segdir, ignore_errors=True); segdir.mkdir(parents=True)
@@ -552,8 +607,13 @@ def render_video(html, ids, events, total, work, workers, progress=lambda f: Non
     (segdir / "list.txt").write_text("".join(f"file '{s}'\n" for s in segs))
     run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
          "-i", segdir / "list.txt", "-c", "copy", video])
-    keyfile.write_text(key); shutil.rmtree(segdir)
+    shutil.rmtree(segdir)
+    for old in sorted(work.glob("video-*.mp4"), key=lambda f: f.stat().st_mtime)[:-KEEP_RENDERS]: old.unlink(missing_ok=True)
+    for old in (work / "video.mp4", work / "video.key"): old.unlink(missing_ok=True)     # the single render kept before
     return video
+
+
+KEEP_RENDERS = 4                                    # renders kept per module (a few voices to switch between), the oldest go first
 
 
 # ---------------------------------------------------------------- audio
@@ -839,7 +899,9 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
          "-metadata", f"title={title}", "-movflags", "+faststart", out])
     report(1.0, "Done")
     log(f"done in {time.time() - t0:.0f}s → {out}  ({total:.1f}s, captions: {srt.name}, {vtt.name})")
-    return {"mp4": out, "srt": srt, "vtt": vtt, "title": title, "duration": total, "seconds": time.time() - t0,
+    used = [clip_path(c, chunk_voice(sc, ci, voice), speed, tts_cache, pron) for sc in scenes for ci, c in enumerate(sc["chunks"])]
+    return {"mp4": out, "srt": srt, "vtt": vtt, "title": title, "duration": total, "seconds": time.time() - t0, "voice": voice,
+            "narration": list(dict.fromkeys(str(f) for f in used if f.exists())),          # the voice clips it used (for the video's package)
             "voice_note": f"{fell_back[0]} The voice on this computer was used instead." if fell_back else ""}
 
 

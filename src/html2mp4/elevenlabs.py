@@ -73,7 +73,8 @@ def account(api_key=None):
     """{'ok': True, 'used': n, 'limit': n, 'tier': name} for a working key (used/limit are None if the key may not read them)."""
     try:
         s = _request("/v1/user/subscription", api_key=api_key, timeout=15)
-        return {"ok": True, "used": s.get("character_count"), "limit": s.get("character_limit"), "tier": s.get("tier")}
+        return {"ok": True, "used": s.get("character_count"), "limit": s.get("character_limit"), "tier": s.get("tier"),
+                "resets_at": s.get("next_character_count_reset_unix")}
     except ElevenLabsError as e:
         if "didn't accept" in str(e): raise
         _request("/v1/models", api_key=api_key, timeout=15)               # a key limited to text-to-speech can still list models

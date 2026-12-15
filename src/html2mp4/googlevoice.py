@@ -9,6 +9,7 @@ import base64, os, re, time, urllib.error
 
 import numpy as np
 
+from html2mp4 import usage
 from html2mp4.cloudvoice import VoiceServiceError, fetch
 
 API = "https://generativelanguage.googleapis.com/v1beta"
@@ -54,7 +55,9 @@ def _request(path, body=None, api_key=None, timeout=90):
     k = api_key or key()
     if not k: raise GoogleVoiceError("No Google (Gemini) API key is set. Add one in Settings → Voice.", fatal=True)
     try:
-        return fetch(f"{API}{path}", body, {"x-goog-api-key": k}, timeout)
+        got = fetch(f"{API}{path}", body, {"x-goog-api-key": k}, timeout)
+        if ":generateContent" in path: usage.count_google()                # Google doesn't say what's left, so the Studio counts
+        return got
     except urllib.error.HTTPError as e:
         try: err = __import__("json").loads(e.read()).get("error", {})
         except Exception: err = {}                                         # noqa: BLE001
@@ -64,6 +67,7 @@ def _request(path, body=None, api_key=None, timeout=90):
         if e.code == 429:
             wait = re.search(r"retry in ([\d.]+)s", msg)
             daily = "per day" in msg.lower() or "PerDay" in msg
+            if daily: usage.used_up("google")
             raise GoogleVoiceError("Google's free allowance for today is used up." if daily else "Google asked to slow down (too many requests a minute).",
                                    fatal=daily) from _Wait(float(wait.group(1)) if wait else 20.0)
         if e.code == 404: raise GoogleVoiceError(f"This Google key can't use that voice model ({msg[:120]}).", fatal=True)
@@ -132,6 +136,107 @@ def decode(raw, mime=""):
     sr = int(m.group(1)) if m else SR
     if sr != SR: a = np.interp(np.arange(int(len(a) * SR / sr)) * sr / SR, np.arange(len(a)), a).astype(np.float32)
     return a
+
+
+def passage_prompt(lines, model=DEFAULT_MODEL):
+    """One slide's narration as one reading: each sentence on its own line, with its own [tone] tags, and a [long pause] between them.
+    Read together, the voice hears where the thought goes, so its rise and fall and emphasis follow the meaning instead of starting
+    afresh each sentence. The long pauses are where the reading is cut back into sentences (the video then sets each pause itself)."""
+    if not model.startswith("gemini-2.5"):
+        return "\n[long pause]\n".join(prompt(t, tone, pace, model) for t, tone, pace in lines)
+    return f"{STYLE}, as one flowing passage, with a clear pause between the sentences:\n" + "\n\n".join(t for t, _, _ in lines)
+
+
+def _silences(audio, sr=SR, least=0.12):
+    """[(start, end)] seconds of the quiet stretches inside a clip (not before the first word or after the last)."""
+    hop = int(0.01 * sr)
+    n = len(audio) // hop
+    if not n: return []
+    rms = np.sqrt((audio[:n * hop].reshape(n, hop) ** 2).mean(1))
+    loud = np.where(rms > max(0.004, 0.08 * float(np.percentile(rms, 95))))[0]
+    if not len(loud): return []
+    quiet = rms <= max(0.004, 0.08 * float(np.percentile(rms, 95)))
+    out, k = [], loud[0]
+    while k <= loud[-1]:
+        if quiet[k]:
+            j = k
+            while j <= loud[-1] and quiet[j]: j += 1
+            if (j - k) * 0.01 >= least: out.append((k * 0.01, j * 0.01))
+            k = j
+        else: k += 1
+    return out
+
+
+POS_WEIGHT, LEN_CAP, RATE_SPREAD, MIN_BREAK = 3.0, 1.5, 1.6, 0.45     # tuned on joined clips: no wrong cuts
+
+
+def split_passage(audio, texts, sr=SR):
+    """Cut a passage into its sentences at the quiet stretches the voice left between them: the ones nearest where each sentence should
+    end (by its share of the letters), preferring longer pauses. Returns [(clip, pause after it in seconds)], or None when the passage
+    can't be cut cleanly (too few pauses), so the sentences are voiced one by one instead."""
+    n = len(texts)
+    if n == 1: return [(audio, 0.0)]
+    gaps = _silences(audio, sr)
+    if len(gaps) < n - 1: return None
+    loud = np.where(np.abs(audio) > 0.01)[0]
+    a0, a1 = loud[0] / sr, loud[-1] / sr
+    w = [len(re.sub(r"\W", "", t)) + 4 for t in texts]
+    want = [a0 + (a1 - a0) * sum(w[:k + 1]) / sum(w) for k in range(n - 1)]
+    span = max(1e-6, a1 - a0)
+    def cost(k, g): s, e = gaps[g]; return POS_WEIGHT * abs((s + e) / 2 - want[k]) / span - min(e - s, LEN_CAP)
+    inf = float("inf")
+    best = [[inf] * len(gaps) for _ in range(n - 1)]; back = [[-1] * len(gaps) for _ in range(n - 1)]
+    for g in range(len(gaps)): best[0][g] = cost(0, g)
+    for k in range(1, n - 1):
+        for g in range(k, len(gaps)):
+            j = min(range(k - 1, g), key=lambda x: best[k - 1][x])
+            if best[k - 1][j] < inf: best[k][g] = best[k - 1][j] + cost(k, g); back[k][g] = j
+    g = min(range(len(gaps)), key=lambda x: best[n - 2][x])
+    if best[n - 2][g] == inf: return None
+    picks = [g]
+    for k in range(n - 2, 0, -1): picks.append(back[k][picks[-1]])
+    picks = [gaps[x] for x in reversed(picks)]
+    for (s, e), t in zip(picks, want):                                          # a cut far from where its sentence should end is a misreading,
+        if abs((s + e) / 2 - t) > max(1.2, 0.25 * span) or e - s < MIN_BREAK: return None   # and a short one isn't the break asked for
+    edges = [a0] + [x for s, e in picks for x in (s, e)] + [a1]
+    rates = [(edges[2 * k + 1] - edges[2 * k]) / wk for k, wk in enumerate(w)]   # seconds per letter of each piece: a cut in the wrong
+    mean = sum(edges[2 * k + 1] - edges[2 * k] for k in range(n)) / sum(w)       # place makes one piece far too fast and its neighbour
+    if any(not mean / RATE_SPREAD <= r <= mean * RATE_SPREAD for r in rates): return None   # far too slow: voice those one by one
+    pad = int(0.03 * sr)
+    out = []
+    for k in range(n):
+        st, en = edges[2 * k], edges[2 * k + 1]
+        if k: st -= min(0.15, (picks[k - 1][1] - picks[k - 1][0]) / 2)              # into the pause on each side: a soft start or a
+        if k < n - 1: en += min(0.15, (picks[k][1] - picks[k][0]) / 2)              # fading word end is quieter than the cut level
+        clip = audio[max(0, int(st * sr) - pad): int(en * sr) + pad]
+        out.append((clip, round(picks[k][1] - picks[k][0], 3) if k < n - 1 else 0.0))
+    return out
+
+
+def synthesize_passage(lines, voice, model=None):
+    """One slide's sentences voiced together. `lines`: [(text, tones, pace)]. Returns [(audio, words, pause after)] per sentence, or
+    None when the reading can't be cut into its sentences (the caller then voices them one by one)."""
+    model = model or DEFAULT_MODEL
+    body = {"contents": [{"parts": [{"text": passage_prompt(lines, model)}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"],
+                                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
+    for attempt in range(5):
+        try:
+            r = _request(f"/models/{model}:generateContent", body)
+            break
+        except GoogleVoiceError as e:
+            if e.fatal or attempt == 4: raise
+            wait = e.__cause__.seconds if isinstance(e.__cause__, _Wait) else 2.0 * (attempt + 1)
+            time.sleep(min(65.0, wait + 1))
+    try: part = next(p["inlineData"] for p in r["candidates"][0]["content"]["parts"] if "inlineData" in p)
+    except (KeyError, IndexError, StopIteration): return None
+    audio = decode(base64.b64decode(part["data"]), part.get("mimeType", ""))
+    texts = [t for t, _, _ in lines]
+    letters = sum(len(re.sub(r"\W", "", t)) for t in texts)
+    if not len(audio) or not 0.03 < len(audio) / SR / max(1, letters) < 0.2: return None      # far too short or long: words were skipped or added
+    parts = split_passage(audio, texts)
+    if not parts: return None
+    return [(a, estimate_words(t, a), pause) for (a, pause), t in zip(parts, texts)]
 
 
 def estimate_words(text, audio, sr=SR):

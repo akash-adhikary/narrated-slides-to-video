@@ -9,6 +9,7 @@ import io, json, os, re, time, urllib.error, urllib.request
 
 import numpy as np
 
+from html2mp4 import usage
 from html2mp4.cloudvoice import VoiceServiceError, tls
 
 API = "https://api.groq.com/openai/v1"
@@ -44,6 +45,8 @@ def _request(path, body=None, api_key=None, timeout=60, raw=False):
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=tls()) as r:
             data = r.read()
+            try: usage.note_groq(r.headers)                                # what's left, as Groq reports it with every answer
+            except Exception: pass                                         # noqa: BLE001
             return data if raw else json.loads(data)
     except urllib.error.HTTPError as e:
         try: err = json.loads(e.read()).get("error", {})
@@ -57,6 +60,7 @@ def _request(path, body=None, api_key=None, timeout=60, raw=False):
         if e.code == 429:
             wait = float(e.headers.get("retry-after") or 0) or (float(m.group(1)) if (m := re.search(r"try again in ([\d.]+)s", msg)) else 15.0)
             daily = "per day" in msg.lower() or "(rpd)" in msg.lower() or "(tpd)" in msg.lower()
+            if daily: usage.used_up("groq")
             raise GroqVoiceError("Groq's free allowance for today is used up." if daily else "Groq asked to slow down (too many requests a minute).",
                                  fatal=daily) from _Wait(wait)
         raise GroqVoiceError(f"Groq returned an error ({e.code}{': ' + msg[:160] if msg else ''}).", fatal=e.code == 403)

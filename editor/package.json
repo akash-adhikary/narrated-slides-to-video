@@ -1,0 +1,18 @@
+{
+  "name": "html2mp4-script-editor",
+  "private": true,
+  "description": "Builds the Studio's script editor (CodeMirror 6) into one file, src/html2mp4/web/vendor/codemirror.js. Only needed to change that file; the Studio itself never needs Node.",
+  "scripts": {
+    "build": "esbuild entry.js --bundle --format=iife --global-name=CM --minify --legal-comments=eof --outfile=../src/html2mp4/web/vendor/codemirror.js"
+  },
+  "devDependencies": {
+    "@codemirror/autocomplete": "^6.18.0",
+    "@codemirror/commands": "^6.7.0",
+    "@codemirror/language": "^6.10.0",
+    "@codemirror/lint": "^6.8.0",
+    "@codemirror/search": "^6.5.0",
+    "@codemirror/state": "^6.4.0",
+    "@codemirror/view": "^6.34.0",
+    "esbuild": "^0.24.0"
+  }
+}

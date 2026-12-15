@@ -97,7 +97,9 @@ Note: three cards, left to right</pre>
       <p class="fine">The first line is the title. Each narration sentence can make something appear on screen. Your narration is never reworded.</p>
     </div>
     <div class="ai-banner" id="wAiBanner" role="status" aria-live="polite" hidden><span class="ab-text"></span><ol class="ab-steps"><li data-step="reply">Reply</li><li data-step="script">Script</li><li data-step="slides">Slides</li></ol><button type="button" class="ab-x" aria-label="Dismiss">×</button></div>
-    <textarea id="wScript" class="script-area" spellcheck="true" placeholder="Paste your script here…" aria-label="Script"></textarea>
+    <div class="script-wrap">
+    <textarea id="wScript" class="script-area" spellcheck="true" placeholder="Paste your script here…" aria-label="Script"></textarea></div>
+    <div class="hl-legend" aria-hidden="true"><span class="k-heard"><b>Say:</b> heard</span><span class="k-seen"><b>Show: Image: Map:</b> seen</span><span class="k-char"><b>Spotter say:</b> character</span><span class="k-tag">[pause]</span><span class="k-dir">Note: Hold: directions, never shown or spoken</span></div>
     <div class="script-status" id="wStatus" aria-live="polite"></div>
     <div class="w-actions">
       <button class="btn-2" type="button" id="wReview"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Check my script</button>
@@ -179,6 +181,10 @@ Note: three cards, left to right</pre>
       <summary><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="m9 6 6 6-6 6"/></svg>Read the narration script</summary>
       <div class="script-body" id="scriptBody"></div>
     </details>
+    <div class="pkg-open">Have a video package (a video's folder, or a .zip of it)?
+      <label class="link" for="pkgDir">Open a package folder</label><input type="file" id="pkgDir" webkitdirectory multiple hidden>
+      <label class="link" for="pkgZip">Open a .zip</label><input type="file" id="pkgZip" accept=".zip,application/zip" hidden>
+      <small>The module, its voice and its settings come back, so you can make it again (or try another voice) without using a voice service.</small></div>
     <div class="alert" id="uploadErr" role="alert"></div>
   </section>
 
@@ -229,6 +235,7 @@ Note: three cards, left to right</pre>
         </div>
       </div>
       <div class="create">
+        <div class="changed-note" id="createChanged" hidden></div>
         <div class="create-sum" id="createSum">Add a module to get started.</div>
         <div class="actions">
           <button class="btn-2" id="pvGo" disabled><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/></svg><span id="pvGoText">Preview 10 s</span></button>
@@ -249,6 +256,7 @@ Note: three cards, left to right</pre>
 
     <div class="result" id="result">
       <div class="done-pill"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Your video is ready</div>
+      <div class="voice-warn" id="resNote" role="alert" hidden></div>
       <div class="player"><video id="player" controls playsinline preload="metadata"></video></div>
       <div class="res-row">
         <div class="res-title"><span id="resTitle"></span><div class="res-meta" id="resMeta"></div></div>
@@ -257,8 +265,9 @@ Note: three cards, left to right</pre>
       <div class="links">
         <a class="link" id="resSrt" href="#"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15h4m3 0h3M7 11h2m3 0h5"/></svg>Captions (.srt)</a>
         <a class="link" id="resVtt" href="#"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15h4m3 0h3M7 11h2m3 0h5"/></svg>Captions (.vtt)</a>
+        <a class="link" id="resPkg" href="#" hidden title="The video's whole folder: the video, captions, playable module, module file, script, voice clips and settings"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>Package (.zip)</a>
         <button class="link" id="resReveal"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Show in folder</button>
-        <button class="link" id="resAgain"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>Make another</button>
+        <button class="link" id="resAgain"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>Try another voice or music</button>
       </div>
     </div>
   </section>
@@ -345,11 +354,16 @@ Note: three cards, left to right</pre>
       sent to that service; each sentence is voiced once and kept, so replaying or re-rendering costs nothing. If ElevenLabs can't be reached
       or credits run out, the voice on this computer (Kokoro) is used instead, so a video is never stuck.
       ElevenLabs' free plan is for trying things out (non-commercial, with attribution); videos you publish need a paid plan's licence.</p>
-    <p class="fine" id="voiceOrder">With more than one key, the default narrator is ElevenLabs, then Google, then Groq, then the voice on this computer; choose any voice above to change it.</p>
+    <p class="fine" id="voiceOrder">With more than one key, the default narrator is Groq (expressive, with the most generous free allowance), then ElevenLabs, then Google, then the voice on this computer; choose any voice above to change it.</p>
     <p class="fine"><b>Direct the delivery in your script</b>: <code>[pause]</code> or <code>[pause 2s]</code> for a moment of silence,
       <code>[slow]</code> / <code>[fast]</code> for pace, and a tone such as <code>[excited]</code>, <code>[curious]</code>, <code>[warm]</code>
       or <code>[whispers]</code>. They are never shown or read aloud. Pauses already follow the writing: a question, an exclamation or a
       trailing “…” gets a longer beat.</p>
+  </section>
+
+  <section class="card" id="cardUsage" aria-labelledby="hUsage">
+    <div class="card-h"><h2 id="hUsage">Usage</h2><p>What each AI service has left, and when it resets <button class="link" type="button" id="usageRefresh">Refresh</button></p></div>
+    <div class="usage" id="usageList"><p class="fine">Loading…</p></div>
   </section>
 
   <section class="card" id="cardTone" aria-labelledby="hTone">
@@ -581,7 +595,9 @@ Note: three cards, left to right</pre>
 
 <script src="/static/common.js"></script>
 <script src="/static/create.js"></script>
+<script src="/static/vendor/codemirror.js"></script>
 <script src="/static/write.js"></script>
+<script src="/static/scripteditor.js"></script>
 <script src="/static/chat.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/media.js"></script>

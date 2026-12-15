@@ -55,6 +55,21 @@ the slide is designed; it lands in the media library as a *map*, so other slides
 the exact spot; a name the map doesn't know ("ThoughtSpot, Mountain View, California") is pinned at the town and keeps your label.
 **Add a map** in the media library makes one without a script. The place names are sent to OpenStreetMap to find them.
 
+**Routes.** Put arrows between the places and a line draws itself from one to the next, each leg as the narration reaches the place
+it goes to, and a ring pops on the pin when it arrives:
+
+```
+## How we grew
+Map: Mountain View, California → Bangalore, India → London, United Kingdom
+Say: It all started in Mountain View, California.
+Say: Then we crossed the world to Bangalore, India.        <- the first line draws here
+Say: And next stop, London.                                 <- the second here
+```
+
+`→`, `->` or `=>` all work. With dots (`·`) instead, the map is drawn plainly, and the designer adds the route only when the
+narration is about movement or a connection (a journey, expanding from one place to the next); a map that just says where things
+are stays as it is.
+
 **Remove background** no longer needs a box when the picture has a plain backdrop: the subject is found by itself, and the backdrop
 is never mistaken for the subject.
 
@@ -112,6 +127,8 @@ The chat uses your Anthropic API key. A reply costs a few cents; the panel shows
 script are sent to Anthropic, as when designing slides.
 
 ## Writing a script
+
+The full reference, with every line type, marker and a cheat sheet, is [The script language](script-language.md).
 
 Two formats are accepted. The Studio detects which one you used.
 
@@ -196,9 +213,14 @@ warm and upbeat) narrates by default, with natural inflection; each sentence is 
 flows like one read-through. The model can be **Natural** (most lifelike), **Expressive** (most emotional range, acts on tone
 markers) or **Fast** (half the credits). A Gemini API key (Google AI Studio) adds Google's 30 voices; with Flash 3.8 they act on
 tone markers too. A Groq key adds Canopy Labs' Orpheus voices (six expressive English voices; accept their terms once in Groq's playground).
-With several keys saved, the default narrator is ElevenLabs, then Google, then Groq, then the voice on this computer. Without a key, or if ElevenLabs can't be reached or the month's credits run out, the voice
+With several keys saved, the default narrator is Groq (its expressive Orpheus voices have the most generous free allowance: about 100 requests a day, roughly two modules, against Gemini's 10), then ElevenLabs, then Google, then the voice on this computer. Choose any voice in Settings to make it the default instead. Without a key, or if ElevenLabs can't be reached or the month's credits run out, the voice
 on this computer (Kokoro) is used, so a video is never stuck. Each sentence is voiced once and kept, so replaying, re-rendering or
 changing the music costs nothing; editing a sentence voices only that sentence again.
+
+Each engine takes its direction differently, and the Studio speaks to each in its own way. ElevenLabs gets every sentence with the
+ones before and after it. Google reads a whole slide as one passage (your tone markers stay on their sentences), which is what
+makes it sound like its Listen sample rather than a list of separate lines; the passage is then cut back into sentences so the slide
+still reveals on cue. Groq takes short pieces with bracketed directions, and the voice on this computer acts on pace only.
 
 ### A character that talks and acts (Spotter)
 
@@ -385,6 +407,39 @@ The review player is part of the module file itself, so it behaves the same in t
   the player says so, reconnects and carries on from the same sentence.
 - **Full screen** (⤢, or press F; Esc to leave) hides the controls when you stop moving the mouse. **Open large** opens the player in
   its own browser tab. **CC** shows captions. Space plays and pauses, the arrow keys step, and you can click the progress bar to jump.
+
+## Video packages
+
+Every video is saved in its own folder in **Narrated Videos**, with everything needed to watch it, share it and make it again:
+
+```text
+Where We Work/
+  Where We Work.mp4           the video
+  Where We Work.srt / .vtt    captions
+  Where We Work.html          the playable module (any browser; images included)
+  Where We Work.h2m.json      the module file: script, slides and every version (videos made from the Write page)
+  script.txt                  the script, in the script language
+  video.json                  how it was made: voice, music and level, quality, pacing, Studio version, date
+  narration/                  each sentence's voice clip and word timings
+  music/                      your own music track, if you used one
+  README.txt                  what each file is
+```
+
+**Package (.zip)** under a finished video downloads the whole folder as one file to send. **Open a package folder** (or **Open a
+.zip**) on the Create video page brings it back on any computer: the module joins your modules on the Write page, its voice clips go
+back into the Studio's voice cache, and the voice, music and quality it was made with are selected. Making it again uses no voice
+service at all, and you can try another voice or music on it from there.
+
+## Usage
+
+**Settings > Usage** shows what each AI service has left and when it resets, in your own time:
+
+- **Groq**: requests left today (Groq reports this with every answer; they come back one by one through the day).
+- **ElevenLabs**: characters left this month, the reset date and about how many minutes of narration that is (asked live).
+- **Google (Gemini)**: Google doesn't report what's left, so the Studio counts its own requests per day (about one per slide) and
+  shows when the free quota resets, at midnight Pacific time; if Google says the day's allowance is used up, it shows that.
+- **Claude (Anthropic)**: what this Studio has spent today and this month, added up from each call. Anthropic doesn't show a key's
+  balance to apps: your credit balance is at console.anthropic.com.
 
 ## Sharing a module
 

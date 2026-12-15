@@ -260,12 +260,13 @@ def chosen_voice():
 
 def narrator_voice():
     """The voice the narrator speaks with by default. An online voice needs its service's key: without one, the next service that has
-    a key (ElevenLabs, then Google, then Groq), else Kokoro."""
+    a key, else Kokoro. Groq comes first: its expressive Orpheus voices have the most generous free allowance (100 requests a day,
+    against Gemini's 10 and ElevenLabs' monthly credits), so everyday building uses it and the others stay for when they're chosen."""
     from html2mp4 import elevenlabs, googlevoice, groqvoice
     v = chosen_voice()
     keys = {"el:": bool(elevenlabs.key()), "gg:": bool(googlevoice.key()), "gq:": bool(groqvoice.key())}
     if v and (keys.get(v[:3], True)): return v
-    for prefix, mod in (("el:", elevenlabs), ("gg:", googlevoice), ("gq:", groqvoice)):
+    for prefix, mod in (("gq:", groqvoice), ("el:", elevenlabs), ("gg:", googlevoice)):
         if keys[prefix]: return f"{prefix}{mod.DEFAULT_VOICE}"
     return KOKORO_DEFAULT
 

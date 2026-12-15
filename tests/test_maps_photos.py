@@ -134,3 +134,39 @@ def test_the_places_on_a_map_line_are_the_authors_words():
     from html2mp4 import verify
     import inspect
     assert "maps" in inspect.getsource(verify)
+
+
+def test_a_route_is_drawn_between_the_places_one_leg_per_step(offline, tmp_path, monkeypatch):
+    """`Map: A → B` asks for a route; the overlay's arcs start and end on the pins, and each leg waits for its own step."""
+    import re
+    monkeypatch.setattr(media, "MEDIA", tmp_path / "media")
+    assert maps.places_in("Mountain View, California → Bangalore, India") == ["Mountain View, California", "Bangalore, India"]
+    assert maps.wants_route("A -> B") and maps.wants_route("A → B") and not maps.wants_route("A · B")
+    places = ["Mountain View, California", "Bangalore, India"]
+    pins = maps.pins(places)
+    assert [p["name"] for p in pins] == places and all(0 < p["x"] < 1600 and 0 < p["y"] < 1000 for p in pins)
+    svg = maps.route_svg(places)
+    d = re.search(r'd="M(\d+) (\d+) Q\d+ \d+ (\d+) (\d+)"', svg).groups()
+    lift = max(34, int(1000 * 0.055)) * 0.95
+    assert abs(int(d[0]) - pins[0]["x"]) <= 1 and abs(int(d[1]) - (pins[0]["y"] - lift)) <= 1      # from the first pin's head
+    assert abs(int(d[2]) - pins[1]["x"]) <= 1 and abs(int(d[3]) - (pins[1]["y"] - lift)) <= 1      # to the next one's
+    assert svg.count('class="route draw"') == 1 and 'pathLength="1"' in svg and 'viewBox="0 0 1600 1000"' in svg and "MAP_ID" in svg
+
+    asked = script.parse("Title: T\n## Growth\nMap: Mountain View, California → Bangalore, India\nSay: We began in Mountain View.\nSay: Then Bangalore.\n")
+    plain = script.parse("Title: T\n## Offices\nMap: Mountain View, California · Bangalore, India\nSay: Our offices.\n")
+    one = script.parse("Title: T\n## Home\nMap: Bangalore, India\nSay: Home.\n")
+    class Stop(Exception): pass
+    monkeypatch.setattr(design, "_brand_text", lambda *a, **k: (_ for _ in ()).throw(Stop()))
+    for m in (asked, plain, one):
+        with pytest.raises(Stop): design.design(m, {}, glossary={"banned": [], "pronunciations": {}, "approved": []})
+    a, p = design._scenes_text(asked, ["s1"]), design._scenes_text(plain, ["s1"])
+    assert "The author asked for a route" in a and 'class="map-route"' in a and "MAP_ID" not in a
+    assert "Use it ONLY if the narration here is about movement" in p and 'class="map-route"' in p
+    assert "map-route" not in design._scenes_text(one, ["s1"])                    # one place: nothing to connect
+
+
+def test_route_legs_wait_for_their_own_step_even_inside_a_shown_map():
+    from html2mp4 import compose
+    css = compose.MOTION_CSS if hasattr(compose, "MOTION_CSS") else open(compose.__file__).read()
+    assert ".map-route .route[data-c]:not(.on){stroke-dashoffset:1}" in css and ".map-route .route-end.on" in css
+    assert "use that exact markup" in open(design.__file__).read()

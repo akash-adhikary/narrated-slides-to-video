@@ -158,6 +158,16 @@ MOTION_CSS = """
 /* drawing: add class draw and pathLength="1" to an SVG path/line/circle/rect; it traces itself in when its element appears */
 .draw{stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset var(--draw,1.1s) cubic-bezier(.4,0,.2,1) calc(var(--d,0s) + .12s)}
 .on .draw,.draw.on{stroke-dashoffset:0}
+/* a route on a map: each leg (an arc, then a dot where it arrives) waits for its own step, even once the map is showing */
+.map-wrap{position:relative;line-height:0}
+.map-wrap > img{display:block;width:100%;height:auto}
+.map-route{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.map-route [data-c]{opacity:1;transform:none;filter:none}
+.map-route .route{fill:none;stroke:var(--accent);stroke-width:9;stroke-linecap:round;--draw:1.4s;filter:drop-shadow(0 3px 4px rgba(0,0,0,.35))}
+.map-route .route[data-c]:not(.on){stroke-dashoffset:1}
+.map-route .route-end{fill:none;stroke:var(--accent);stroke-width:7;opacity:0;transform-box:fill-box;transform-origin:center;transform:scale(.3);
+  transition:opacity .35s ease calc(var(--d,0s) + 1.3s), transform .6s cubic-bezier(.34,1.56,.64,1) calc(var(--d,0s) + 1.3s)}
+.map-route .route-end.on{opacity:1;transform:scale(1)}
 /* count-up: <span class="count" style="--to:40"></span> counts from 0 to --to when it appears */
 @property --n{syntax:'<integer>';initial-value:0;inherits:false}
 .count{--n:0;display:inline-block;font-variant-numeric:tabular-nums;counter-reset:cnt var(--n);transition:--n 1.5s cubic-bezier(.2,.7,.2,1) calc(var(--d,0s) + .15s)}
@@ -429,8 +439,12 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function gapAfter(si, ci){
     var d = dlOf(si, ci), t = (scenes[si].chunks[ci] || '').replace(/["”’')\s]+$/, '');
     if (d.pause != null) return parseFloat(d.pause) || 0;
-    return /\?$/.test(t) ? 0.85 : /(\.\.\.|…|:|—|–)$/.test(t) ? 0.75 : /!$/.test(t) ? 0.55 : 0.45;
+    var g = /\?$/.test(t) ? 0.85 : /(\.\.\.|…|:|—|–)$/.test(t) ? 0.75 : /!$/.test(t) ? 0.55 : 0.45;
+    var nx = (scenes[si].chunks[ci + 1] || '').replace(/^\s*(\[[^\]]*\]\s*)+/, '');
+    if (TURN.test(nx)) g = Math.max(g, 0.7);                // a beat before the story turns: "So…", "But…" (the video uses the same list)
+    return g;
   }
+  var TURN = /^(so|now|but|here's|here is|next|then|and now|okay|ok|alright|meanwhile|finally|in short|the result|the best part|the catch|the twist|which means|that's why|guess what)\b[,!?.…—\s]/i;
   function beforeOf(si, ci){ return parseFloat(dlOf(si, ci).before) || 0; }
   function settle(my){
     var next = flat[pos + 1], leaving = next && next[0] !== flat[pos][0], h = scenes[flat[pos][0]].hold;
