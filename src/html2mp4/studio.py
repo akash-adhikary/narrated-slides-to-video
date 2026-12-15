@@ -262,7 +262,7 @@ def worker(lane):
                               preview_seconds=PREVIEW_SECONDS if preview else None, progress=progress,
                               cancel=cancels.setdefault(jid, threading.Event()),
                               nice=0 if preview else 10, pausable=not preview,   # full videos yield to previews
-                              hold=config.hold_seconds())
+                              hold=config.hold_seconds(), cast=job.get("cast_specs") or None)
             if not preview:
                 try: make_package(folder, job, res)
                 except Exception as e: cli.log(f"couldn't finish the video's package ({type(e).__name__}: {e}); the video itself is fine")  # noqa: BLE001
@@ -369,7 +369,27 @@ def register_upload(filename, data):
     words = sum(len(c.split()) for s in scenes for c in s["chunks"])
     sentences = sum(len(s["chunks"]) for s in scenes)
     return {"upload_id": uid, "filename": filename, "title": cli.page_title(text, path.stem),
-            "scenes": scenes, "sentences": sentences, "words": words}
+            "scenes": scenes, "sentences": sentences, "words": words, "cast": cast_of(text, scenes)}
+
+
+def cast_of(text, scenes):
+    """The characters who speak in a module, each with the voice the page gives them, as the Create page offers them:
+    [{name, lines, choice (a voice id, or a character preset), pitch ("0", "+4"…), sex, picture (library id or None)}]."""
+    m = re.search(r"var voices = (\{.*?\});", text)
+    try: voices = json.loads(m.group(1)) if m else {}
+    except ValueError: voices = {}
+    lines = {}
+    for sc in scenes:
+        for who in (sc.get("who") or {}).values(): lines[who] = lines.get(who, 0) + 1
+    out = []
+    for name, spec in voices.items():
+        if name not in lines: continue
+        preset = next((pid for pid, (_n, _d, base, st, pace) in cli.CHARACTER_VOICES.items() if cli.join_voice(base, st, pace) == spec), None)
+        base, st, _pace = cli.split_voice(spec)
+        it = media.actor(name)
+        out.append({"name": name, "lines": lines[name], "choice": preset or base, "pitch": "0" if preset or not st else f"{st:+g}",
+                    "sex": compose.voice_sex(spec), "picture": it["id"] if it else None})
+    return out
 
 
 @app.post("/api/inspect")
@@ -442,10 +462,16 @@ class JobRequest(BaseModel):
     music: str = music_beds.DEFAULT
     music_volume: str = "balanced"
     quality: str = "1440p"
+    cast: dict[str, str] = {}                         # a character's voice for this video ({"Spotter": "gq:troy +2"}); others keep their own
+
+
+PREVIEW_QUALITY = "1080p"                  # a preview is for hearing and checking: Full HD is quicker to make, whatever the video's quality
 
 
 @app.post("/api/preview")
-def create_preview(req: JobRequest): return create_job(req, kind="preview")
+def create_preview(req: JobRequest):
+    req.quality = PREVIEW_QUALITY
+    return create_job(req, kind="preview")
 
 
 @app.post("/api/jobs")
@@ -454,6 +480,11 @@ def create_job(req: JobRequest, kind: str = "video"):
     htmls = list(folder.glob("*.htm*"))
     if not htmls: raise HTTPException(404, "That upload has expired — please choose the file again.")
     asked = req.voice                                       # the voice chosen on the page (it may fall back, below or while voicing)
+    cast_specs = {}
+    for name, choice in (req.cast or {}).items():
+        try: cast_specs[str(name)[:40]] = script.voice_id(choice)
+        except script.ScriptError: raise HTTPException(400, f"There's no voice “{choice}” for {name}.")
+    req.cast = {k: v for k, v in (req.cast or {}).items() if k in cast_specs}
     req.voice = req.voice or config.narrator_voice()
     if not known_voice(req.voice): raise HTTPException(400, "Unknown voice.")
     if {"el:": elevenlabs, "gg:": googlevoice, "gq:": groqvoice}.get(req.voice[:3], None) and not {"el:": elevenlabs, "gg:": googlevoice, "gq:": groqvoice}[req.voice[:3]].key():
@@ -477,7 +508,7 @@ def create_job(req: JobRequest, kind: str = "video"):
     work = PREVIEW_SECONDS * 2.2 + 15 if kind == "preview" else 40 + seconds * (1.4 if req.quality == "1080p" else 2.2)
     jobs[jid] = {"id": jid, "kind": kind, "title": cli.page_title(text, htmls[0].stem), "filename": htmls[0].name,
                  "voice": req.voice, "speed": req.speed, "music": req.music, "music_arg": music_arg,
-                 "music_volume": req.music_volume, "quality": req.quality, "upload_id": req.upload_id, "voice_requested": asked or req.voice, "sig": sig, "owner": workspace.owner(), "ws": workspace.current(),
+                 "music_volume": req.music_volume, "quality": req.quality, "upload_id": req.upload_id, "voice_requested": asked or req.voice, "sig": sig, "cast": req.cast, "cast_specs": cast_specs, "owner": workspace.owner(), "ws": workspace.current(),
                  "project": (folder / "project.txt").read_text().strip() if (folder / "project.txt").exists() else None,
                  "html_path": str(htmls[0]), "status": "queued", "progress": 0.0, "label": "Waiting to start",
                  "created": time.time(), "estimate": work}
@@ -493,7 +524,8 @@ def video_signature(text, req, music_arg):
     import hashlib
     m = pathlib.Path(music_arg)
     track = hashlib.sha1(m.read_bytes()).hexdigest()[:12] if req.music.startswith("upload:") and m.exists() else req.music
-    return hashlib.sha256(json.dumps([text, req.voice, req.speed, track, req.music_volume, req.quality, config.hold_seconds()]).encode()).hexdigest()[:24]
+    return hashlib.sha256(json.dumps([text, req.voice, req.speed, track, req.music_volume, req.quality, config.hold_seconds(),
+                                      sorted((req.cast or {}).items())]).encode()).hexdigest()[:24]
 
 
 @app.post("/api/jobs/{jid}/reopen")
@@ -507,7 +539,7 @@ def reopen_job(jid: str):
         raise HTTPException(410, "The module this video was made from is no longer here. Open it from the Write page, or upload it again.")
     u = register_upload(src.name, src.read_bytes())
     return {"upload": u, "settings": {"voice": job.get("voice_requested") or job["voice"], "speed": job["speed"], "music": job["music"],
-                                      "music_volume": job.get("music_volume", "balanced"), "quality": job.get("quality", "1440p")}}
+                                      "music_volume": job.get("music_volume", "balanced"), "quality": job.get("quality", "1440p"), "cast": job.get("cast") or {}}}
 
 
 @app.get("/api/jobs/{jid}/package.zip")
@@ -543,7 +575,7 @@ def open_package(files: list[UploadFile] = File(...)):
     if imported: (uploads_dir() / u["upload_id"] / "project.txt").write_text(imported["project"])
     return {"project": imported and imported["project"], "name": imported["name"] if imported else u["title"], "upload": u, "clips_added": added,
             "settings": {"voice": how.get("voice"), "speed": how.get("speed", 0.9), "music": music,
-                         "music_volume": how.get("music_volume", "balanced"), "quality": how.get("quality", "1440p")}}
+                         "music_volume": how.get("music_volume", "balanced"), "quality": how.get("quality", "1440p"), "cast": how.get("cast") or {}}}
 
 
 @app.get("/api/jobs")
@@ -1511,7 +1543,7 @@ def narration_voice():
     """The voice the review player's Studio voice speaks with: the default narrator, unless ElevenLabs just failed for good (then Kokoro,
     until the Studio restarts or the voice settings change)."""
     v = config.narrator_voice()
-    return config.KOKORO_DEFAULT if cloudvoice.online(v) and EL_DOWN.get("voice") == v else v
+    return cli.fallback_voice(v) if cloudvoice.online(v) and EL_DOWN.get("voice") == v else v
 
 
 EL_DOWN = {}

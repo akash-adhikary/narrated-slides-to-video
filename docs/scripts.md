@@ -214,7 +214,7 @@ flows like one read-through. The model can be **Natural** (most lifelike), **Exp
 markers) or **Fast** (half the credits). A Gemini API key (Google AI Studio) adds Google's 30 voices; with Flash 3.8 they act on
 tone markers too. A Groq key adds Canopy Labs' Orpheus voices (six expressive English voices; accept their terms once in Groq's playground).
 With several keys saved, the default narrator is Groq (its expressive Orpheus voices have the most generous free allowance: about 100 requests a day, roughly two modules, against Gemini's 10), then ElevenLabs, then Google, then the voice on this computer. Choose any voice in Settings to make it the default instead. Without a key, or if ElevenLabs can't be reached or the month's credits run out, the voice
-on this computer (Kokoro) is used, so a video is never stuck. Each sentence is voiced once and kept, so replaying, re-rendering or
+on this computer (Kokoro) is used, so a video is never stuck. (With a Groq key, a voice that runs out is replaced by a Groq voice of the same gender first, for the narrator and the characters alike.) Each sentence is voiced once and kept, so replaying, re-rendering or
 changing the music costs nothing; editing a sentence voices only that sentence again.
 
 Each engine takes its direction differently, and the Studio speaks to each in its own way. ElevenLabs gets every sentence with the
@@ -243,6 +243,10 @@ Spotter animate: wave                                               <- he does s
 
 An action is a beat of its own: the narration pauses while it plays (a wave takes about two seconds), then carries on. An action
 at the start of a slide opens the slide with Spotter. The preview player and the video follow exactly the same timing.
+
+**For one video,** the **Characters** section of the Create video page (under the narrator) lists everyone who speaks besides the
+narrator, with their voice in this module: pick another voice or pitch there, and **Listen**. It applies to that video only;
+**Make it Spotter's voice everywhere** saves it as the character's voice instead.
 
 **Voices.** A character speaks with the voice set for it in **Settings > Media library > its picture > Voice** (Puppy by default: a bright,
 quick, boyish voice made from Puck lifted six semitones; Pup High, Buddy and Sunny are the others; **Listen** plays a sample). Any
