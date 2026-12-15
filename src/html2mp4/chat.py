@@ -121,6 +121,10 @@ name and a description. You may also see images the person attached to their mes
 - To show places on a real map, add `Map: PLACE · PLACE` under the slide's heading (for example `Map: Mountain View, California ·
   Bangalore, India`; a street address pins the exact spot). The studio makes the map (OpenStreetMap, pinned and labelled) when the
   slide is designed, and adds it to the library. Use it when a slide names offices, cities or countries, instead of a drawn map.
+  Never ask for a map in a `Note:`, `Show:` or `On screen:` ("a simple map", "a world map"): without a `Map:` line the designer
+  sketches a crude one of its own, two dots on an outline. Whenever a slide needs a map, write the `Map:` line, taking the places the
+  slide names. If the "Studio notes" in the context say a slide asks for a map but has no `Map:` line, say so and suggest the line
+  (with the places the slide names), or add it if the person has asked you to fix or improve the script.
 - To edit an image, use `image_ops`. Each op makes a NEW image in the library (the original stays). Ops: `crop` (box = the area to
   keep), `trim` (cut away transparent edges), `resize` (size = longest side in pixels), `rotate` (degrees), `flip` (direction
   "horizontal" or "vertical"), `remove_background` (box = the subject to keep, or null to let the studio find it), `convert`
@@ -239,6 +243,9 @@ def context(current, designed, slides, module=None):
                      + current.strip() + "\n</script>")
         try: m = script.parse(current)
         except script.ScriptError: m = None
+        if m and m.slides and script.hints(m):
+            parts.append("Studio notes about this script (things the person has not been told yet, worth mentioning):\n"
+                         + "\n".join(f"- {h['slide']}: {h['message']}" for h in script.hints(m)))
         if m and m.slides:
             parts.append("Slide ids and what the person sees in their slide list (that list counts the title slide as slide 1, so s1 is "
                          "listed as slide 2; when they say \"slide N\" they almost always mean the number in that list):\n"
@@ -283,6 +290,16 @@ def diff(old_text, new_text):
     return rows
 
 
+def new_map_hints(old_text, new_module):
+    """If an edit introduces a slide that asks for a map without a Map: line, what to tell the assistant so it writes the line instead."""
+    try: before = {h["message"] for h in script.hints(script.parse(old_text))} if old_text and old_text.strip() else set()
+    except script.ScriptError: before = set()
+    new = [h for h in script.hints(new_module) if h["message"] not in before]
+    if not new: return ""
+    return ("Before I apply that: " + " ".join(h["message"] for h in new) + " Return the corrected edits (or the complete script) with a `Map:` line "
+            "for each, using the places the slide names, and the same reply.")
+
+
 def turn(messages, current_script="", designed=False, slides=None, on_reply=None, call=None, module=None, library="", images=()):
     """`library`: the media library as text; `images`: [(id, name, jpeg bytes)] the person attached (or named), for Claude to see."""
     """One assistant turn. `messages` is the conversation so far ([{role, content}], the last one from the person).
@@ -312,7 +329,11 @@ def turn(messages, current_script="", designed=False, slides=None, on_reply=None
                 new = apply_edits(current_script or "", answer["edits"]).strip()
                 if new == (current_script or "").strip(): new = ""
             if not new: answer["script"] = None; bad = None; break
-            script.parse(new); answer["script"] = new + "\n"; bad = None; break
+            parsed = script.parse(new)
+            fix = new_map_hints(current_script, parsed) if attempt == 0 else ""
+            if fix:                                                    # it asked for a map in a note: one nudge to write the Map: line
+                msgs = msgs + [{"role": "assistant", "content": json.dumps(answer)}, {"role": "user", "content": fix}]; continue
+            answer["script"] = new + "\n"; bad = None; break
         except (script.ScriptError, ValueError) as e:
             bad = str(e)
             msgs = msgs + [{"role": "assistant", "content": json.dumps(answer)},
