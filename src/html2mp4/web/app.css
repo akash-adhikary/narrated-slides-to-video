@@ -869,9 +869,8 @@ body[data-viewing] .script-editor{opacity:.8}
 .auth-form .btn{margin-top:6px;width:100%}
 .auth-err{margin:0;padding:9px 12px;border-radius:10px;background:var(--err-soft);color:var(--err);font-size:13.5px}
 .auth-foot{text-align:center;color:var(--muted);font-size:12.5px;margin-top:18px}
-.user-chip{display:inline-flex;align-items:center;gap:10px;margin-left:auto;font-size:13px}
-.user-chip .who{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-weight:600}
-body[data-signed-in] .top-in .top-link{margin-left:0}
+.user-chip{display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:13px}
+.user-chip .who{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent-ink);font-weight:700;font-size:13px;text-transform:uppercase;cursor:default}
 .admin-only-note{margin:0 0 16px;padding:11px 14px;border-radius:12px;background:var(--accent-soft);color:var(--ink-2);font-size:14px}
 .admin-sub{color:var(--muted);font-size:14px;margin:-8px 0 18px}
 .admin-add{display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap}
@@ -889,7 +888,15 @@ body[data-signed-in] .top-in .top-link{margin-left:0}
 .admin-acts .danger{color:var(--err)}
 .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600}
 .pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.off{background:var(--err-soft);color:var(--err)}.pill.wait{background:var(--accent-soft);color:var(--accent)}
-@media (max-width:900px){ .user-chip .who{display:none} }
+/* the signed-in header has more in it (Admin, the name, Sign out): all on one line, the name as an initial, a quiet Sign out */
+.top .tabs a,.top .top-link,.top .brand,.user-chip .link{white-space:nowrap}
+body[data-signed-in] .top-in .top-link{margin-left:auto}
+.user-chip{margin-left:0;padding-left:14px;border-left:1px solid var(--line)}
+.user-chip .link{height:auto;min-height:0;padding:6px 10px;border:0;border-radius:8px;background:none;box-shadow:none;font-size:13px;font-weight:500;color:var(--muted)}
+.user-chip .link:hover{background:var(--line-2);color:var(--ink)}
+@media (max-width:820px){ body[data-signed-in] .top-link{display:none} .user-chip{margin-left:auto} }
+@media (max-width:640px){ body[data-signed-in] .top .brand{display:none} .user-chip{padding-left:0;border-left:0} }
+@media (max-width:560px){ body[data-signed-in] .top-in{padding:12px 12px;gap:6px} body[data-signed-in] .tabs{margin-left:0} body[data-signed-in] .tabs a{padding:6px 7px;font-size:13px} body[data-signed-in] .mark,.user-chip .who{display:none} }
 body[data-signed-in] #resReveal,body[data-signed-in] #lib [data-act=reveal]{display:none}    /* the server's folders aren't on your computer */
 
 /* Create page: each character's voice for this video */

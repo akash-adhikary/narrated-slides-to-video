@@ -303,8 +303,8 @@ Note: three cards, left to right</pre>
     </form>
     <div class="key-actions"><button class="link" id="keyTest" type="button">Test connection</button><button class="link" id="keyRemove" type="button">Remove saved key</button>
       <a class="link" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Get a key</a></div>
-    <p class="fine">The key is stored on this computer only, in <code>~/.config/html2mp4</code>, readable only by your user account.
-      When you design slides from a script, the script text is sent to Anthropic. Making videos stays entirely on this computer.</p>
+    <p class="fine"><span class="key-where">The key is stored on this computer only, in <code>~/.config/html2mp4</code>, readable only by your user account.</span>
+      When you design slides from a script, the script text is sent to Anthropic. <span class="made-where">Making videos stays entirely on this computer.</span></p>
   </section>
 
   <section class="card" id="cardNarrator" aria-labelledby="hVoice">
@@ -354,7 +354,7 @@ Note: three cards, left to right</pre>
       <a class="link" href="https://console.groq.com/keys" target="_blank" rel="noopener">Get a key</a></div>
     <p class="fine">Groq speaks with Canopy Labs' Orpheus: six expressive English voices that act on tone markers such as <code>[excited]</code>.
       The first time, accept the Orpheus terms once in Groq's playground. Long sentences are voiced in parts and joined.</p>
-    <p class="fine">The keys are stored on this computer only, like the Anthropic key. When a module is voiced with ElevenLabs or Google, its narration text is
+    <p class="fine"><span class="key-where">The keys are stored on this computer only, like the Anthropic key.</span> When a module is voiced with ElevenLabs or Google, its narration text is
       sent to that service; each sentence is voiced once and kept, so replaying or re-rendering costs nothing. If ElevenLabs can't be reached
       or credits run out, the voice on this computer (Kokoro) is used instead, so a video is never stuck.
       ElevenLabs' free plan is for trying things out (non-commercial, with attribution); videos you publish need a paid plan's licence.</p>

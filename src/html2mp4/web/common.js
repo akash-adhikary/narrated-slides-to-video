@@ -50,9 +50,11 @@ async function showSignedIn(){
   if(me.user.is_admin && tabs && !tabs.querySelector('a[href="/admin"]')) tabs.insertAdjacentHTML("beforeend", `<a href="/admin">Admin</a>`);
   let chip = $("#userChip");
   if(!chip){ chip = document.createElement("span"); chip.className = "user-chip"; chip.id = "userChip"; document.querySelector(".top-in").append(chip); }
-  chip.innerHTML = `<span class="who" title="Signed in as ${esc(me.user.username)}">${esc(me.user.username)}</span><button class="link" type="button" id="signOut">Sign out</button>`;
+  chip.innerHTML = `<span class="who" title="Signed in as ${esc(me.user.username)}" aria-label="Signed in as ${esc(me.user.username)}">${esc(me.user.username[0])}</span><button class="link" type="button" id="signOut">Sign out</button>`;
   $("#signOut").addEventListener("click", async () => { await fetch("/api/auth/logout", {method: "POST"}); location.assign("/login"); });
   document.querySelectorAll(".lib-h > span").forEach(e => { if(/Narrated Videos folder/.test(e.textContent)) e.textContent = "Private to you"; });
+  document.querySelectorAll(".made-where").forEach(e => { e.textContent = "Videos are made on the Studio's server."; });
+  document.querySelectorAll(".key-where").forEach(e => { e.textContent = "Keys are stored on the Studio's server, used for the whole team, and can be changed only by an admin."; });
   const settings = $("#page-settings");
   if(settings && !me.user.is_admin && !$("#adminOnlyNote"))
     settings.insertAdjacentHTML("afterbegin", `<div class="admin-only-note" id="adminOnlyNote">Settings are shared by the whole team for now, so only an admin can change them. You can still see how things are set up.</div>`);
