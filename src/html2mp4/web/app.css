@@ -735,7 +735,43 @@ body[data-page="write"] .ai{display:block}
 .house{display:block;margin:18px 0 6px;font-weight:600}
 .house small{display:block;font-weight:400;color:var(--muted)}
 #houseStyle{width:100%;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-2);color:inherit;font:inherit;resize:vertical}
-.tone-pick{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
-.tone-pick select{height:30px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text, inherit);font:inherit;padding:0 6px}
+details.tonepick summary b{font-weight:600}
+details.tonepick.off{pointer-events:none;opacity:.5}
+details.tonepick .tone-menu{left:auto;right:0;width:min(420px,92vw);max-height:min(70vh,520px);overflow:auto;top:calc(100% + 6px);bottom:auto;padding:8px}
+.tone-menu .tm-intro,.tone-menu .tm-foot{margin:4px 8px 8px;font-size:12.5px;color:var(--muted);line-height:1.45}
+.tone-menu .tm-foot{margin:8px 8px 2px}
+.tone-menu .tm-row{display:flex;align-items:center;gap:8px;border-radius:10px;padding:2px 6px 2px 0}
+.tone-menu .tm-row:hover{background:var(--line-2)}
+.tone-menu .tm-row.on{background:var(--accent-soft)}
+.share-menu .tone-menu .tm-pick,.tone-menu .tm-pick{flex:1;min-width:0;display:block;text-align:left;background:none;border:0;padding:8px 10px;cursor:pointer;font:inherit;color:var(--ink)}
+.tone-menu .tm-pick:disabled{cursor:default;opacity:.6}
+.tone-menu .tm-pick b{display:block;font-size:14px;font-weight:600}
+.tone-menu .tm-pick small{display:block;color:var(--muted);font-size:12px}
+.tone-menu .tm-row:hover .tm-pick,.tone-menu .tm-row.on .tm-pick{background:none}
+.tone-menu .tm-tag{flex:none;font-style:normal;font-size:12px;color:var(--muted);white-space:nowrap;display:inline-flex;align-items:center}
+.tone-menu .tm-tag.ok{color:var(--ok, #1f8a4c)}.tone-menu .tm-tag.cur{color:var(--accent);font-weight:600}.tone-menu .tm-tag.bad{color:var(--err)}
+.tone-menu .tm-tag .spin,.ai-working .spin,.ai-banner .spin{display:inline-block;width:11px;height:11px;margin-right:6px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--g1);animation:ai-rot .8s linear infinite}
+.share-menu .tone-menu .tm-again,.tone-menu .tm-again{flex:none;width:auto;font-size:12px;color:var(--accent);background:none;border:0;padding:4px 6px;cursor:pointer;border-radius:6px}
+.tone-menu .tm-again:hover{text-decoration:underline;background:none}
 @media (max-width:760px){ .tone-grid{grid-template-columns:1fr 1fr} }
 @media (max-width:480px){ .tone-grid{grid-template-columns:1fr} }
+
+/* the assistant at work: a bar over the script until the script and slides are done, and a line in the chat after its reply */
+.ai-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 8px;padding:9px 12px;border-radius:12px;font-size:13.5px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink)}
+.ai-banner.working{border-color:transparent;background:linear-gradient(90deg,var(--accent-soft),var(--surface-2));}
+.ai-banner.done{background:var(--ok-soft);border-color:transparent;color:var(--ok)}
+.ai-banner.failed{background:var(--err-soft);border-color:transparent;color:var(--err)}
+.ai-banner .ab-text{flex:1;min-width:200px;display:inline-flex;align-items:center}
+.ai-banner .ab-steps{display:flex;gap:4px;margin:0;padding:0;list-style:none;font-size:12px}
+.ai-banner .ab-steps li{padding:2px 9px;border-radius:999px;background:var(--surface);color:var(--muted);border:1px solid var(--line)}
+.ai-banner .ab-steps li.on{color:var(--accent);border-color:var(--accent);font-weight:600}
+.ai-banner .ab-steps li.ok{color:var(--ok);border-color:transparent;background:var(--ok-soft)}
+.ai-banner .ab-steps li.ok::before{content:"✓ "}
+.ai-banner .ab-steps li.skip{opacity:.45}
+.ai-banner .ab-x{background:none;border:0;color:inherit;font-size:18px;line-height:1;cursor:pointer;opacity:.6;padding:0 2px}
+.ai-banner .ab-x:hover{opacity:1}
+.ai-banner.working .ab-x{display:none}
+.script-area.ai-busy{opacity:.55;cursor:progress;background-image:linear-gradient(100deg,transparent 30%,var(--accent-soft) 50%,transparent 70%);background-size:200% 100%;animation:ai-shimmer 1.6s linear infinite}
+@keyframes ai-shimmer{from{background-position:150% 0}to{background-position:-50% 0}}
+.ai-working{display:flex;align-items:center;gap:2px;font-size:13px;color:var(--muted);padding:6px 2px}
+@media (prefers-reduced-motion:reduce){.script-area.ai-busy{animation:none}}

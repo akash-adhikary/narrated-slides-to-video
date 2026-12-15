@@ -110,11 +110,28 @@ def synthesize(text, voice, model=None, pace=1.0, tone=()):
             if e.fatal or attempt == 4: raise
             wait = e.__cause__.seconds if isinstance(e.__cause__, _Wait) else 2.0 * (attempt + 1)
             time.sleep(min(65.0, wait + 1))
-    try: data = next(p["inlineData"]["data"] for p in r["candidates"][0]["content"]["parts"] if "inlineData" in p)
+    try: part = next(p["inlineData"] for p in r["candidates"][0]["content"]["parts"] if "inlineData" in p)
     except (KeyError, IndexError, StopIteration):
         raise GoogleVoiceError("Google returned no sound for a sentence (it may have been blocked as unsafe).")
-    audio = np.frombuffer(base64.b64decode(data), "<i2").astype(np.float32) / 32768.0
+    audio = decode(base64.b64decode(part["data"]), part.get("mimeType", ""))
     return audio, estimate_words(text, audio)
+
+
+def decode(raw, mime=""):
+    """Google's sound as float32 at 24 kHz. The 2.5 models send bare 16-bit samples (audio/L16); the newer ones send a whole WAV file,
+    with a header before the sound and a Content Credentials (C2PA) block after it. Read as bare samples, that block (several KB of
+    text) plays as a loud burst at the end of every clip, so a WAV is read by its chunks and only its sound is kept."""
+    if raw[:4] == b"RIFF" or "wav" in mime.lower():
+        import io, soundfile as sf
+        a, sr = sf.read(io.BytesIO(raw), dtype="float32")
+        if a.ndim > 1: a = a.mean(1)
+        if sr != SR: a = np.interp(np.arange(int(len(a) * SR / sr)) * sr / SR, np.arange(len(a)), a).astype(np.float32)
+        return a
+    m = re.search(r"rate=(\d+)", mime)
+    a = np.frombuffer(raw[:len(raw) // 2 * 2], "<i2").astype(np.float32) / 32768.0
+    sr = int(m.group(1)) if m else SR
+    if sr != SR: a = np.interp(np.arange(int(len(a) * SR / sr)) * sr / SR, np.arange(len(a)), a).astype(np.float32)
+    return a
 
 
 def estimate_words(text, audio, sr=SR):

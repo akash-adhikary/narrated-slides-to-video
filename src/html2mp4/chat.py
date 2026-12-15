@@ -283,7 +283,10 @@ def diff(old_text, new_text):
     return rows
 
 
-def turn(messages, current_script="", designed=False, slides=None, on_reply=None, call=None, module=None, library="", images=()):
+WRITING = re.compile(r'"edits"\s*:\s*\[\s*\{|"script"\s*:\s*"')
+
+
+def turn(messages, current_script="", designed=False, slides=None, on_reply=None, call=None, module=None, library="", images=(), on_stage=None):
     """`library`: the media library as text; `images`: [(id, name, jpeg bytes)] the person attached (or named), for Claude to see."""
     """One assistant turn. `messages` is the conversation so far ([{role, content}], the last one from the person).
     Returns {reply, script, summary, visual_requests, suggestions, changes, cost}; `script` has been parsed and is safe to use."""
@@ -303,7 +306,10 @@ def turn(messages, current_script="", designed=False, slides=None, on_reply=None
     msgs[-1] = {"role": "user", "content": blocks + [{"type": "text", "text": text}] if blocks else text}
     cost, answer, bad = 0.0, None, None
     for attempt in range(2):
-        def on_text(t): on_reply and on_reply(partial_reply(t))
+        said = {"writing": False}
+        def on_text(t):
+            on_reply and on_reply(partial_reply(t))
+            if on_stage and not said["writing"] and WRITING.search(t): said["writing"] = True; on_stage("script")   # the reply is said; now the script
         answer, usage = call(SYSTEM, None, SCHEMA, effort="low", max_tokens=16000, on_text=on_text, messages=msgs)
         cost += ai.cost(usage)
         new = (answer.get("script") or "").strip()

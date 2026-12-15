@@ -159,10 +159,18 @@ chat or in "Ask for a change".
 
 **Settings > Writing tone** sets how the assistant writes: **Professional**, **Friendly**, **Chill startup** (relaxed and
 conversational, informal but crisp: the default), **Witty**, **Sassy** or **Inspiring**. Add **house style** notes for the words
-your team uses or avoids. Each module can choose its own tone from the **Tone** menu next to **Build it with AI**; **Rewrite in this
-tone** asks the assistant to rewrite the narration in it while keeping every fact, slide, on-screen text, image, map and marker. The
-tone never changes facts, and lines you wrote yourself are only rewritten when you ask. The slide designer uses it only for the few
-words it adds itself (an eyebrow label or a short heading).
+your team uses or avoids.
+
+Each module has a **Tone** menu next to **Build it with AI**. When a module with slides opens, the other tones are written ahead
+from your script in the background (about half a minute, a few cents of Claude), so switching is one click: the script changes to
+that tone and **Update slides** puts it in the video. Only the narration changes; every slide, title, on-screen text, image, map and
+fact stays, with the same number of lines per slide (a version that changes any of these is not used). Your own version is kept as
+the tone it was written in, so you can always switch back. **Rewrite** writes one tone again from scratch. Editing the script by
+hand starts afresh: the tones are written again from your edited script.
+
+Every tone stays on the topic: the fun comes from the subject itself, with at most one joke or aside per slide, so Witty and Sassy
+are engaging without wandering off. The slide designer uses the tone only for the few words it adds itself (an eyebrow label or a
+short heading).
 
 ### Pauses, pace and tone
 

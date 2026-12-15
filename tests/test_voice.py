@@ -364,3 +364,20 @@ def test_settings_save_a_verified_groq_key_and_narrator_order(monkeypatch):
     assert config.narrator_voice().startswith("gg:")                                 # Google comes before Groq
     assert client.put("/api/settings/voice", json={"voice": "gq:troy"}).json()["narrator"] == "gq:troy"
     assert client.delete("/api/settings/groq-key").json()["narrator"].startswith("gg:")
+
+
+def test_google_wav_is_read_by_its_chunks_so_its_metadata_isnt_heard():
+    """Gemini 3.x sends a WAV with a C2PA (Content Credentials) block after the sound; read as bare samples it was a loud burst."""
+    import io, struct, numpy as np, soundfile as sf
+    from html2mp4 import googlevoice
+    tone = (0.3 * np.sin(np.arange(2400) * 0.05)).astype(np.float32)
+    buf = io.BytesIO(); sf.write(buf, tone, 24000, format="WAV", subtype="PCM_16"); wav = buf.getvalue()
+    meta = b"C2PA" + struct.pack("<I", 2000) + (b"http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia" * 30)[:2000]
+    wav = wav[:4] + struct.pack("<I", len(wav) - 8 + len(meta)) + wav[8:] + meta
+    a = googlevoice.decode(wav, "audio/wav")
+    assert len(a) == 2400 and np.abs(a).max() < 0.31                       # only the sound: no header click, no burst at the end
+    raw = (tone * 32767).astype("<i2").tobytes()
+    assert len(googlevoice.decode(raw, "audio/L16;codec=pcm;rate=24000")) == 2400   # the 2.5 models' bare samples still work
+    assert len(googlevoice.decode(raw, "audio/L16;rate=12000")) == 4800
+    from html2mp4 import cli
+    assert "~w2" in cli.clip_path("Hi", "gg:Puck", 0.9, cli.CACHE).name     # clips made before the fix aren't reused

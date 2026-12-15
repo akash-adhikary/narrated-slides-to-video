@@ -273,7 +273,7 @@ def clip_path(text, voice, speed, cache, pronounce=None):
         tag += f"~{config.elevenlabs_model()}"
     elif voice.startswith("gg:"):
         from html2mp4 import config
-        tag += f"~{config.google_model()}"
+        tag += f"~{config.google_model()}~w2"             # w2: read as a WAV file (earlier clips have the file's metadata as noise at the end)
     elif voice.startswith("gq:"):
         from html2mp4 import groqvoice
         tag += f"~{groqvoice.MODEL.split('/')[-1]}"

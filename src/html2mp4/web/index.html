@@ -70,8 +70,8 @@
       <details class="share imgpick" id="wImgPick"><summary class="link" title="Put an image from your media library on the slide you're writing">Insert image</summary>
         <div class="share-menu ip-menu" id="wImgMenu"></div></details>
       <button class="link" type="button" id="wHelp">How to write it</button>
-      <span class="tone-pick" title="How the assistant writes this module, and the few words the slide designer adds"><label for="wTone">Tone</label>
-        <select id="wTone"></select><button class="link" type="button" id="wToneRewrite" hidden>Rewrite in this tone</button></span>
+      <details class="share tonepick" id="wTonePick"><summary class="link" title="Switch the narration between writing tones">Tone: <b id="wToneName">Chill startup</b></summary>
+        <div class="share-menu tone-menu" id="wToneMenu"></div></details>
       <small class="saved" id="wSaved" aria-live="polite"></small>
     </div>
     <div class="help" id="wHelpBox" hidden>
@@ -96,6 +96,7 @@ Note: three cards, left to right</pre>
       </div>
       <p class="fine">The first line is the title. Each narration sentence can make something appear on screen. Your narration is never reworded.</p>
     </div>
+    <div class="ai-banner" id="wAiBanner" role="status" aria-live="polite" hidden><span class="ab-text"></span><ol class="ab-steps"><li data-step="reply">Reply</li><li data-step="script">Script</li><li data-step="slides">Slides</li></ol><button type="button" class="ab-x" aria-label="Dismiss">×</button></div>
     <textarea id="wScript" class="script-area" spellcheck="true" placeholder="Paste your script here…" aria-label="Script"></textarea>
     <div class="script-status" id="wStatus" aria-live="polite"></div>
     <div class="w-actions">
@@ -356,9 +357,9 @@ Note: three cards, left to right</pre>
     <div class="tone-grid" id="toneGrid" role="radiogroup" aria-label="Default writing tone"></div>
     <label class="house" for="houseStyle">House style <small>Optional: words you use or avoid, how you talk to people. The assistant follows it in every tone.</small></label>
     <textarea id="houseStyle" rows="3" maxlength="600" placeholder="e.g. We say “folks”, not “employees”. Spotter is “he”. Keep jokes about data, never about people."></textarea>
-    <p class="fine">The default for new modules; each module can choose its own next to <b>Build it with AI</b>. The tone shapes what the
-      assistant writes and the short labels the slide designer adds. It never changes the facts, and narration you wrote yourself is
-      only rewritten when you ask (<b>Rewrite in this tone</b>).</p>
+    <p class="fine">The default for new modules. In each module, the <b>Tone</b> menu next to <b>Build it with AI</b> has every tone
+      written ahead from your script, so you can switch with one click (only the narration changes). The tone shapes what the assistant
+      writes and the short labels the slide designer adds; it never changes the facts, and every tone stays on the topic.</p>
   </section>
 
   <section class="card" aria-labelledby="hQual">
@@ -508,7 +509,7 @@ Note: three cards, left to right</pre>
       <label class="md-l" id="mdVoiceL">Voice <small>(what it sounds like when it speaks in a script)</small>
         <span class="md-voice"><select id="mdVoice"></select><select id="mdPitch" aria-label="Pitch" title="Lift a narrator voice to make it sound more like a character">
           <option value="0">Natural pitch</option><option value="+2">A little higher</option><option value="+4">Higher, playful</option><option value="+6">Cartoon</option><option value="-2">A little lower</option></select>
-          <button class="link" type="button" id="mdVoiceTry">Listen</button></span></label>
+          <button class="link" type="button" id="mdVoiceTry">Listen</button><button class="btn-2 sm" type="button" id="mdVoiceSave">Save voice</button></span></label>
       <div class="md-actions" id="mdActions" hidden>
         <h4>What it can do <small>a script asks for these: “Spotter animate: wave”</small></h4>
         <div class="md-chips" id="mdActionList"></div>

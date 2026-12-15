@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, media, modulefile, music as music_beds, projects, review, script, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, media, modulefile, music as music_beds, projects, review, script, tones, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -725,7 +725,7 @@ def run_image_ops(job, ops):
 def run_chat(job, body, designed, slides, module=None):
     try:
         res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module,
-                        library=media.catalog_text(), images=chat_images(body))
+                        library=media.catalog_text(), images=chat_images(body), on_stage=lambda st: job.update(stage="Writing the changes into your script…", writing=True))
         if res.get("image_ops"):
             job.update(reply=res["reply"], stage="Editing images…")
             res["media"], c = run_image_ops(job, res["image_ops"]); res["cost"] = round(res["cost"] + c, 4)
@@ -1420,6 +1420,44 @@ def update_script(pid: str, body: ScriptIn):
         return {"job": start_design(pid, mode="reassemble", remap=remap, note="Script edited (no slide redesigned)"), "changed": []}
     return {"job": start_design(pid, only=ids or None, feedback=edit_note(old, body.script, ids, remap), remap=remap,
                                 note=f"Script edited ({len(ids)} slide{'s' if len(ids) != 1 else ''} redesigned)"), "changed": ids}
+
+
+class TonesIn(BaseModel):
+    script: str
+    start: bool = True                  # write the tones not written yet
+    tone: str = ""                      # with `force`: write this one again ("Rewrite again")
+    force: bool = False
+
+
+@app.post("/api/projects/{pid}/tones")
+def tone_versions(pid: str, body: TonesIn):
+    """The script in each writing tone: which are ready, which are being written; starts writing the missing ones."""
+    p = projects.get(pid)
+    if not p: raise HTTPException(404)
+    if body.tone and body.tone not in config.TONES: raise HTTPException(400, "There's no such tone.")
+    try: m = script.parse(body.script)
+    except script.ScriptError: m = None
+    if not m or not m.slides: return {**tones.status(pid, ""), "usable": False}
+    if (body.start or body.force) and config.api_key_status()["set"]:
+        return {**tones.prepare(pid, body.script, p.get("tone") or config.writing_tone(), only=body.tone or None, force=body.force), "usable": True}
+    return {**tones.status(pid, body.script), "usable": True}
+
+
+class TonePickIn(BaseModel):
+    script: str
+    tone: str
+
+
+@app.post("/api/projects/{pid}/tones/pick")
+def pick_tone(pid: str, body: TonePickIn):
+    """Switch the module to a tone: its version of the script (to put in the editor), and the module's tone set to it."""
+    if not projects.get(pid): raise HTTPException(404)
+    d = tones.family(pid, body.script)
+    text = tones.script_for(d, body.tone) if d and body.tone in config.TONES else None
+    if text is None: raise HTTPException(409, "That tone isn't ready yet.")
+    projects.set_tone(pid, body.tone)
+    projects.save_draft(pid, text)
+    return {"script": text, "tone": body.tone}
 
 
 class AddSlideIn(BaseModel):

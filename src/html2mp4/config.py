@@ -347,12 +347,13 @@ TONES = {   # id -> (name, one line for the picker, how to write it)
                      "Relaxed and conversational, like a smart teammate explaining over coffee: contractions, casual phrasing (\"here's the thing\", "
                      "\"honestly\"), a quick joke or playful aside now and then, mixed with crisp, accurate facts. Informal but never sloppy; no "
                      "corporate jargon (\"leverage\", \"synergy\", \"best-in-class\")."),
-    "witty":        ("Witty", "Clever, playful, a punchline now and then",
-                     "Clever and playful: wordplay, surprising analogies, a well-timed punchline every slide or two, while every point still "
-                     "lands clearly. The humour serves the lesson; one joke at a time."),
+    "witty":        ("Witty", "Clever and playful, jokes that stay on topic",
+                     "Clever and playful: wordplay and surprising analogies drawn from the topic itself, a light punchline on some slides, "
+                     "while every point lands clearly. The humour serves the lesson; one joke at a time, never a detour."),
     "sassy":        ("Sassy", "Bold and cheeky, with attitude",
-                     "Bold, cheeky and confident, with a bit of attitude: short punchy lines, playful eye-rolls at the old way of doing things "
-                     "and at the problem (never at the viewer, a person, a group or a competitor by name), and a confident wink at the end."),
+                     "Bold, cheeky and confident, with a bit of attitude about the topic: short punchy lines, a playful eye-roll at the old way "
+                     "of doing things or at the problem (never at the viewer, a person, a group or a competitor by name), and a confident wink at "
+                     "the end. The attitude is in how the point is made, never a side trip away from it."),
     "inspiring":    ("Inspiring", "Upbeat and motivating, big picture",
                      "Upbeat and motivating: energy, momentum and the bigger picture, with vivid, active verbs and a rallying close."),
 }
@@ -384,6 +385,9 @@ def tone_text(tone=None):
     name, _, how = TONES[t]
     out = f"Writing tone: {name}. {how}"
     if house_style(): out += f"\nHouse style from the team (follow it): {house_style()}"
+    out += ("\nStay on the topic, whatever the tone: every line teaches or moves the point forward, and the fun comes from the subject "
+            "itself (a sharp comparison, a playful aside about the problem), not from tangents. At most one joke or aside per slide, and "
+            "never at the cost of the point; fun and engaging, but the viewer always knows what they just learned.")
     out += ("\nEvery tone keeps the facts exactly right, stays kind and inclusive, and is written for the ear (no emoji, no hashtags, "
             "no text-speak). Humour never touches people's pay, jobs, health, identity or anything sensitive, and a serious subject "
             "(safety, compliance, a loss) is handled straight whatever the tone.")
