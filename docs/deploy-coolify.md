@@ -64,6 +64,31 @@ are on the server.
 
 Backups: for now the `/data` volume stays on the server's own disk (no S3). Coolify can add a scheduled S3 backup later.
 
+## Where it runs now: the VM, behind the BizApps Portal
+
+The pilot runs on `vdi-ts-akashad.thoughtspot.int` (Docker Compose, not Coolify) and is reached at
+**https://bizapps.thoughtspot.dev/studio/**.
+
+- **Container:** `~/spotter-studio` on the VM is a clone of this branch. `docker-compose.override.yml` (on the VM only, not in git)
+  publishes it on `127.0.0.1:8765` only, turns sign-in on, sets `HTML2MP4_BASE_PATH=/studio` (see `basepath.py`), and caps it at
+  4 CPUs and 8 GB. Its `.env` (owner-readable only) holds `ADMIN_USERNAME`, `ADMIN_INITIAL_PASSWORD` and `SECRET_KEY`.
+- **BizApps Portal** (`~/arr-governance-portal`, Flask on port 5001, which bizapps.thoughtspot.dev forwards to): its `/studio` route
+  passes requests through to the container, streaming both ways, and its home page has a Narrated Slides Studio card
+  (`narrated_studio` in `TILE_ROLES`). Restart it fully detached, or it dies with the SSH session that started it:
+
+  ```bash
+  cd ~/arr-governance-portal && ./run.sh stop; sleep 30; setsid nohup ./run.sh start > /dev/null 2>&1 < /dev/null &
+  ```
+
+- **Direct address:** Apache also serves it at `https://vdi-ts-akashad.thoughtspot.int:8443/studio/` (`/etc/httpd/conf.d/spotter-studio.conf`,
+  the VM's self-signed certificate, firewall port 8443).
+
+To update it: push to `studio-coolify`, then on the VM
+
+```bash
+cd ~/spotter-studio && git pull --ff-only && docker compose up -d --build
+```
+
 ## Setting it up with Coolify's API
 
 Coolify's REST API (`https://ts.coolify.thoughtspot.com/api/v1`) can do all of the above. Create a token in Coolify under
