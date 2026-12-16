@@ -602,7 +602,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
           showPrep(s); timer = setTimeout(function(){ poll(id); }, 600);
         }).catch(function(e){ if (!cancelled) reject(e); });
       }
-      fetch(base + '/narration' + (VERSION ? '?v=' + encodeURIComponent(VERSION) : ''), {method: 'POST'}).then(json).then(function(j){
+      fetch(base + '/narration' + (VERSION ? '?v=' + encodeURIComponent(VERSION) : ''), {method: 'POST', headers: {'X-Studio-Request': '1'}}).then(json).then(function(j){
         if (cancelled) return;
         if (j.ready) finish(j.ready); else poll(j.id);
       }).catch(function(e){ if (!cancelled) reject(e); });

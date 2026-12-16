@@ -2,7 +2,7 @@
 import json, pathlib
 import pytest
 from playwright.sync_api import sync_playwright
-from html2mp4 import compose, config, script
+from html2mp4 import auth, compose, config, script
 
 SCRIPT = "Title: T\n## One\nShow: Alpha · Beta\nSay: First the alpha.\nSay: Then the beta.\nSay: And the gamma last.\nSay: Finally the delta."
 
@@ -47,6 +47,8 @@ def player(tmp_path):
         def route(r):
             url, method = r.request.url.split("?")[0], r.request.method
             if url.endswith("/m.html"): return r.fulfill(status=200, content_type="text/html", body=html)
+            if method not in auth.SAFE and r.request.headers.get(auth.CSRF_HEADER) != "1":             # as the hosted Studio's sign-in gate does
+                return r.fulfill(status=403, content_type="application/json", body=json.dumps({"detail": "This request is missing the Studio's request header."}))
             if method == "POST" and url.endswith("/narration"):
                 state["posts"] += 1
                 if state["down"] > 0: state["down"] -= 1; return r.abort()                       # the Studio is restarting: connection refused
