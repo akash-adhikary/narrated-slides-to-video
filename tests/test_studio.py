@@ -366,3 +366,11 @@ def test_a_video_package_has_everything_and_opens_again_without_a_voice_service(
     assert client.post("/api/packages/open", files=files).status_code == 200                                    # the folder itself
     bad = client.post("/api/packages/open", files=[("files", ("x/notes.txt", b"hi", "text/plain"))])
     assert bad.status_code == 422 and "isn't a video package" in bad.json()["detail"]
+
+
+def test_the_studio_voice_preview_never_uses_a_paid_voice(monkeypatch):
+    monkeypatch.setattr(studio.config, "narrator_voice", lambda: "gq:hannah")
+    assert studio.narration_voice() == studio.config.KOKORO_DEFAULT
+    scenes = studio.preview_scenes([{"chunks": ["a", "b"], "voices": {1: "gq:austin", 0: "bm_daniel"}}, {"chunks": ["c"]}])
+    assert scenes[0]["voices"][1] == studio.cli.join_voice("am_puck", 0, 1.10) and scenes[0]["voices"][0] == "bm_daniel"
+    assert not studio.cloudvoice.online(scenes[0]["voices"][1])

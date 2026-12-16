@@ -143,7 +143,7 @@ async function sendMessage(text){
   const pid = W.project;                                       // this reply belongs to the module it was asked in, even if you move on
   aiEl.input.value = ""; autosize();
   const att = (C.attach || []).splice(0); if(typeof renderAttach === "function") renderAttach();
-  const said = att.length ? `${text}\n\n(Attached: ${att.map(a => `“${a.name}”`).join(", ")})` : text;
+  const said = att.length ? `${text}\n\n(Attached: ${att.map(a => `“${a.name}”` + ((a.at || "").trim() ? ` → show it at the words “${a.at.trim()}”` : "")).join("; ")})` : text;
   C.items.push({role: "user", text, images: att.map(a => ({id: a.id, name: a.name, preview: a.preview})), said}); C.busy = true; C.stage = "Thinking…";
   const bot = {role: "assistant", text: "", streaming: true}; C.items.push(bot); render();
   aiProgress("reply", "The assistant is working on it. Wait for it to finish before editing your script.");

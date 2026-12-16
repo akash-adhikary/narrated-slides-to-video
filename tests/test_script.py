@@ -106,3 +106,15 @@ def test_no_map_hint_when_there_is_a_map_line_or_no_real_map():
     assert _hints("Title: T\n\n## A\nMap: London, United Kingdom\nNote: show the map\nSay: Hi.\n") == []
     assert _hints("Title: T\n\n## A\nNote: a roadmap and a heatmap, plus a mind map and a process map\nSay: Hi.\n") == []
     assert _hints("Title: T\n\n## A\nNote: three cards\nSay: Hi.\n") == []
+
+
+def test_an_image_can_be_tied_to_the_words_it_appears_on():
+    m = parse("Title: T\n\n## Offices\nImage: Mountain View office @ \"our Bangalore office\" · Logo\nSay: We opened our Bangalore office last year.\n")
+    s = m.slides[0]
+    assert s.images == ["Mountain View office", "Logo"] and s.image_cues == {"Mountain View office": "our Bangalore office"}
+    assert parse("Title: T\n\n## A\nImage: Logo\nSay: Hello.\n").slides[0].image_cues == {}
+
+
+def test_words_for_an_image_must_be_in_the_narration():
+    with pytest.raises(ScriptError, match="aren't in the narration"):
+        parse("Title: T\n\n## A\nImage: Logo @ \"the moon\"\nSay: Hello there.\n")

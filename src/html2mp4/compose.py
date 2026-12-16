@@ -552,7 +552,16 @@ PLAYER_JS = r"""/*h2m:player-js*/
     timers.push(setTimeout(function(){ if (token === my) { talking(false); revealAll(); after(my); } }, (text.split(/\s+/).length / 2.5 + 0.8) / rate * 1000));
   }
   function pause(){ playing = false; token++; clearTimers(); stopAudio(); clipsRun(false); ui(); }
-  function resume(){ playing = true; if (pos >= flat.length - 1 && !cued.length) pos = 0; clipsRun(true); playStep(); }
+  // A character's own voice (Groq, ElevenLabs, ...) only exists in the studio voice; the browser can't make it. So when a page has speakers,
+  // switch the studio voice on by itself the first time it plays (the browser voice carries on until it's ready).
+  var autoStudio = false;
+  function wantStudio(){
+    if (autoStudio || !STUDIO || mode === 'studio' || studio) return; autoStudio = true;
+    if (!scenes.some(function(s){ return Object.keys(s.who || {}).length; })) return;
+    notice('This page has characters with their own voices, so the studio voice is being prepared.', 5000);
+    prepareStudio().catch(function(){});
+  }
+  function resume(){ wantStudio(); playing = true; if (pos >= flat.length - 1 && !cued.length) pos = 0; clipsRun(true); playStep(); }
   function go(i){ pos = Math.max(0, Math.min(flat.length - 1, i)); if (playing) playStep(); else { token++; clearTimers(); stopAudio(); showStep(false); } }
 
   play.onclick = function(){ if (playing) pause(); else resume(); };

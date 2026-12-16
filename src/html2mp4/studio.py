@@ -781,12 +781,15 @@ class ChatIn(BaseModel):
     attachments: list[str] = []           # media-library ids of images attached to the last message
 
 
+MAX_ATTACHED = 12                       # pictures the assistant can look at in one message (they are small, scaled-down copies)
+
+
 def chat_images(body):
     """Images Claude should see with this message: the attached ones, and up to two library images the message names."""
     last = str(body.messages[-1].get("content", "")) if body.messages else ""
-    picks = [media.get(i) for i in body.attachments[:4]]
+    picks = [media.get(i) for i in body.attachments[:MAX_ATTACHED]]
     for it in media.listing():
-        if len(picks) >= 6: break
+        if len(picks) >= MAX_ATTACHED + 2: break
         if it["id"] not in body.attachments and (it["name"].casefold() in last.casefold() or it["id"] in last) and it["format"] != "svg":
             if sum(1 for p in picks if p and p["id"] not in body.attachments) < 2: picks.append(it)
     out = []
@@ -1370,10 +1373,20 @@ NARRATION_SPEED = 0.90
 
 
 def narration_voice():
-    """The voice the review player's Studio voice speaks with: the default narrator, unless ElevenLabs just failed for good (then Kokoro,
-    until the Studio restarts or the voice settings change)."""
+    """The voice the review player's Studio voice speaks with. It is only a preview, so it is always a voice on this computer (Kokoro):
+    the paid voices (ElevenLabs, Google, Groq) are for the finished video, and listening while writing must not use them up."""
     v = config.narrator_voice()
-    return config.KOKORO_DEFAULT if cloudvoice.online(v) and EL_DOWN.get("voice") == v else v
+    return config.KOKORO_DEFAULT if cloudvoice.online(v) else v
+
+
+def preview_scenes(scenes):
+    """The scenes with every speaker's paid voice swapped for a voice on this computer (their own pitch and pace are kept)."""
+    _, _d, base, _st, pace = cli.CHARACTER_VOICES[script.DEFAULT_CHARACTER_VOICE]
+    fallback = cli.join_voice(base, 0, pace)                                     # the character voice at its natural pitch
+    for sc in scenes:
+        v = sc.get("voices")
+        if v: sc["voices"] = {ci: (fallback if cloudvoice.online(x) else x) for ci, x in v.items()}
+    return scenes
 
 
 EL_DOWN = {}
@@ -1385,7 +1398,7 @@ def narration_plan(pid, v):
     p = projects.get(pid)
     page = projects.version_html(pid, v or p["current"]) if p else None
     if page is None: raise HTTPException(404, "That module wasn't found.")
-    scenes = cli.load_scenes(page)
+    scenes = preview_scenes(cli.load_scenes(page))
     pron = config.glossary().get("pronunciations", {})
     cache = cli.CACHE / "tts"
     files = [[cli.clip_path(c, cli.chunk_voice(sc, ci, narration_voice()), NARRATION_SPEED, cache, pron) for ci, c in enumerate(sc["chunks"])] for sc in scenes]
@@ -1469,7 +1482,7 @@ def align_slides(old_text, new_text):
     ids that need designing. Adding or removing a slide in the middle therefore doesn't redesign the slides after it."""
     import difflib
     old, new = script.parse(old_text), script.parse(new_text)
-    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
+    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(sorted(s.image_cues.items())), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
     remap, changed = {}, []
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [key(x) for x in old.slides], [key(x) for x in new.slides], autojunk=False).get_opcodes():
         if op == "equal":

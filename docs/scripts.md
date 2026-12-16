@@ -83,6 +83,18 @@ Image: Spotter dog (talking)
 Say: Hi! I'm Spotter.
 ```
 
+**Showing an image on exact words.** Add `@ "words"` after the image's name and it appears as the narrator says those words:
+
+```
+Image: Bangalore office @ "our Bangalore office" · Mountain View office @ "Mountain View"
+```
+
+The words must be copied exactly from that slide's narration (the Studio tells you if they aren't).
+
+**Several pictures at once.** In the assistant, attach as many pictures as you like (the paperclip, or paste or drop them in), type the
+words each one belongs to in the box beside it, and send once. The assistant adds every picture to its slide in one go, and the slides
+are redesigned once, not after each picture.
+
 **Insert image** above the script adds that line to the slide you're writing. The designer places the image (beside the content,
 never stretched, never over text) and may use one where it clearly fits, such as the mascot on the opening slide. The image is put
 into the module itself, so the playable HTML, the module file and every version carry the exact image they were made with.

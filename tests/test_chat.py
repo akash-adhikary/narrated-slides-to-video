@@ -199,3 +199,12 @@ def test_a_map_problem_the_script_already_had_is_not_nagged_about_on_every_edit(
     f = Fake({"reply": "Added a slide.", "script": other, "summary": ["Added Extra"]})
     r = chat.turn([{"role": "user", "content": "add an Extra slide"}], current_script=MAPLESS, call=f)
     assert len(f.calls) == 1 and "## Extra" in r["script"]
+
+
+def test_many_pictures_are_all_shown_to_the_assistant_in_one_message():
+    f = Fake({"reply": "Done."})
+    imgs = [(f"id{i}", f"Photo {i}", b"\xff\xd8jpeg") for i in range(8)]
+    chat.turn([{"role": "user", "content": "Add these. (Attached: “Photo 0” → show it at the words “our office”)"}], images=imgs, call=f)
+    blocks = f.calls[0]["messages"][-1]["content"]
+    assert sum(b["type"] == "image" for b in blocks) == 8 and "Image “Photo 7”:" in [b.get("text") for b in blocks]
+    assert len(f.calls) == 1 and "@ \"exact words\"" in f.calls[0]["system"]

@@ -693,6 +693,10 @@ body[data-page="write"] .ai{display:block}
   .ai-form{flex-wrap:wrap}
   .ai-att{order:-1;flex:1 1 100%;display:flex;gap:6px;flex-wrap:wrap;padding:2px 0 4px}
   .ai-chip-img{display:inline-flex;align-items:center;gap:6px;padding:3px 4px 3px 3px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:12px;max-width:180px}
+  .ai-att.many{flex-direction:column;max-height:34vh;overflow-y:auto}
+  .ai-att.many .ai-chip-img{max-width:none;width:100%}
+  .ai-chip-img input{flex:1 1 auto;min-width:120px;font-size:12px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
+  .ai-att-note{color:var(--muted);font-size:11.5px}
   .ai-chip-img img{width:28px;height:28px;object-fit:cover;border-radius:6px}
   .ai-chip-img b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ai-chip-img button{width:20px;height:20px;border-radius:6px;color:var(--muted)}.ai-chip-img button:hover{background:var(--line-2);color:var(--ink)}

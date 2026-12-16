@@ -152,7 +152,7 @@ def test_the_assistant_can_see_attachments_and_edit_images(client, monkeypatch):
         if j["status"] != "running": break
         __import__("time").sleep(0.05)
     assert j["status"] == "done", j
-    assert seen["blocks"][0]["type"] == "image" and "The media library" in seen["blocks"][-1]["text"] and up["id"] in seen["blocks"][-1]["text"]
+    assert seen["blocks"][0]["type"] == "text" and seen["blocks"][1]["type"] == "image" and "The media library" in seen["blocks"][-1]["text"] and up["id"] in seen["blocks"][-1]["text"]
     made = j["result"]["media"]
     assert made[0]["item"]["name"] == "Banner subject" and made[0]["item"]["kind"] == "mascot"
     assert made[1]["item"]["name"] == "Banner square" and made[1]["item"]["w"] == made[1]["item"]["h"]           # "previous" chained onto the crop

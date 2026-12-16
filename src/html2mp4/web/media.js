@@ -202,8 +202,11 @@ $("#wImgMenu").addEventListener("click", e => {
 /* ---------- attaching images in the assistant ---------- */
 C.attach = [];
 function renderAttach(){
-  const a = $("#aiAtt"); a.hidden = !C.attach.length;
-  a.innerHTML = C.attach.map((it, k) => `<span class="ai-chip-img"><img src="${it.preview}" alt=""><b>${esc(it.name)}</b><button type="button" data-k="${k}" aria-label="Remove">×</button></span>`).join("");
+  const a = $("#aiAtt"); a.hidden = !C.attach.length; a.classList.toggle("many", C.attach.length > 1);
+  a.innerHTML = C.attach.map((it, k) => `<span class="ai-chip-img"><img src="${it.preview}" alt=""><b>${esc(it.name)}</b>`
+    + `<input type="text" data-w="${k}" value="${esc(it.at || "")}" placeholder="Show it at these words (optional)" aria-label="The words in the script where ${esc(it.name)} appears" maxlength="120">`
+    + `<button type="button" data-k="${k}" aria-label="Remove">×</button></span>`).join("")
+    + (C.attach.length > 1 ? `<small class="ai-att-note">${C.attach.length} pictures: the assistant adds them all in one go.</small>` : "");
 }
 async function attachFiles(files){
   const imgs = [...files].filter(f => /^image\//.test(f.type) || /\.svg$/i.test(f.name)); if(!imgs.length) return;
@@ -213,6 +216,8 @@ async function attachFiles(files){
   render();
 }
 $("#aiFile").addEventListener("change", e => { attachFiles(e.target.files); e.target.value = ""; });
+$("#aiAtt").addEventListener("input", e => { const w = e.target.closest("[data-w]"); if(w && C.attach[+w.dataset.w]) C.attach[+w.dataset.w].at = w.value; });
+$("#aiAtt").addEventListener("keydown", e => { if(e.key === "Enter" && e.target.closest("[data-w]")){ e.preventDefault(); const n = $("#aiAtt").querySelectorAll("[data-w]")[+e.target.dataset.w + 1]; (n || aiEl.input).focus(); } });
 $("#aiAtt").addEventListener("click", e => { const b = e.target.closest("[data-k]"); if(b){ C.attach.splice(+b.dataset.k, 1); renderAttach(); } });
 aiEl.input.addEventListener("paste", e => { const f = [...(e.clipboardData || {}).files || []]; if(f.length){ e.preventDefault(); attachFiles(f); } });
 aiEl.panel.addEventListener("dragover", e => { if([...e.dataTransfer.types].includes("Files")){ e.preventDefault(); aiEl.panel.classList.add("drop"); } });

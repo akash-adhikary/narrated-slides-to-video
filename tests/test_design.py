@@ -269,3 +269,9 @@ def test_glossary_round_trip():
     assert config.glossary() == {"pronunciations": {}, "banned": [], "approved": []}
     config.set_glossary({"pronunciations": {"R&D": "R and D", " ": "x"}, "banned": ["Old", ""]})
     assert config.glossary()["pronunciations"] == {"R&D": "R and D"} and config.glossary()["banned"] == ["Old"]
+
+
+def test_changing_one_slide_sends_and_checks_only_that_slide_and_its_neighbours():
+    ids = [f"s{i}" for i in range(1, 11)]
+    assert design._with_neighbours(ids, ["s5"]) == ["s4", "s5", "s6"]
+    assert design._with_neighbours(ids, ["s1"]) == ["s1", "s2"] and design._with_neighbours(ids, ["s10", "s2"]) == ["s1", "s2", "s3", "s9", "s10"]
