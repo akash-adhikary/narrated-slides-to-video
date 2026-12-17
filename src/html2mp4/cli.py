@@ -50,7 +50,7 @@ class Cancelled(Exception):
 
 class ConversionError(Exception):
     """A problem with the input or settings, with a message meant for the person converting."""
-RENDER_VERSION = 13                     # bump to invalidate cached video renders
+RENDER_VERSION = 16                     # bump to invalidate cached video renders
 
 FPS = 30
 # Output size; the stage is rendered natively at that scale (vector-sharp, never upscaled). 1440p keeps colour detail at
@@ -71,6 +71,8 @@ FADE_OUT     = 0.8                      # sound fades at the very end (the pictu
 
 from html2mp4 import compose as _compose
 PAGE_CSS = "#bar,#start,#capbox,#notice{display:none!important}#frame{inset:0!important}#stage{transform:none!important}"
+PAGE_CSS += ("#h2m-burn{position:absolute;left:210px;right:210px;bottom:14px;text-align:center;z-index:9;font:500 23px/1.34 var(--bfont,system-ui);color:#fff;white-space:pre-line}"
+             "#h2m-burn span{display:inline-block;padding:5px 16px 6px;border-radius:10px;background:rgba(0,0,0,.66)}.h2m-burned .dots{visibility:hidden}")
 
 PAGE_JS = """
 (ids) => {
@@ -136,7 +138,7 @@ PAGE_JS = """
     setWordTimes: times => scenes.forEach((s, si) => items[si].forEach(e => {
       const cue = (e.getAttribute('data-cue') || '').split(/\\s+/).map(norm).filter(Boolean);
       if (!cue.length || h2mStarts(e, beats[si]) === 'show') return;          // its beat decides when it shows, not a word
-      if (!h2mByWord(s, e.dataset.c)) return;
+      if (!h2mByWord(s, e.dataset.c) && !e.hasAttribute('data-exact')) return;      // (data-exact: a person put it on that word)
       const words = ((times[si] || [])[+e.dataset.c]) || [];
       let at = 0;
       for (let i = 0; i + cue.length <= words.length; i++)
@@ -153,7 +155,7 @@ PAGE_JS = """
     size: () => [stage.offsetWidth, stage.offsetHeight],
     spans: () => items.map(list => { const m = {}; list.forEach(e => { const c = +e.dataset.c; m[c] = Math.max(m[c] || 0, span(e)); }); return m; }),
     reset: () => {
-      scenes.forEach(s => s.classList.remove('active'));
+      scenes.forEach(s => s.classList.remove('active', 'past'));
       items.flat().forEach(e => e.classList.remove('on'));
       document.getAnimations().forEach(a => {   // finish() throws on infinite (looping) animations; rewind those instead
         if (Number.isFinite(a.effect.getComputedTiming().endTime)) a.finish(); else a.currentTime = 0;
@@ -163,12 +165,20 @@ PAGE_JS = """
     show: (si, ci, t, nb) => {                // same rule as the page's own render(); ci -1 opens a slide that starts with an action: its characters only
       if (!scenes[si].classList.contains('active')) slideStart = t;      // a slide's video clips play from when it appears
       seek(t);
-      scenes.forEach((s, i) => s.classList.toggle('active', i === si));
+      scenes.forEach((s, i) => { s.classList.toggle('active', i === si); s.classList.toggle('past', i < si); });
       items.forEach((list, i) => list.forEach(e => h2mPlace(e, beats[i], i < si ? 1e9 : i === si ? ci : -2, i < si ? 1e9 : i === si ? (nb || 0) : 0)));
       if (ci < 0) scenes[si].querySelectorAll('[data-speaker]').forEach(e => { for (let n = e; n && n !== stage; n = n.parentElement) if (n.hasAttribute('data-c')) n.classList.add('on'); });
+      h2mPresenter(ids[si]);
+      h2mCamera(scenes[si], beats[si], ci, nb || 0);
       seek(t);
     },
-    actors: () => scenes.map(s => [...new Set([...s.querySelectorAll('[data-speaker]')].map(e => e.getAttribute('data-speaker')))]),   // who is on each slide
+    // captions printed into the picture, under the slide (its progress dots make room for them)
+    caption: text => {
+      let c = document.getElementById('h2m-burn');
+      if (!c) { c = document.createElement('div'); c.id = 'h2m-burn'; stage.appendChild(c); stage.classList.add('h2m-burned'); }
+      c.innerHTML = ''; if (text) { const s = document.createElement('span'); s.textContent = text; c.appendChild(s); }
+    },
+    actors: () => scenes.map(s => [...new Set([...s.querySelectorAll('[data-speaker]'), ...((p => p && !p.classList.contains('away') ? p.querySelectorAll('[data-speaker]') : [])(h2mPresenter(s.id)))].map(e => e.getAttribute('data-speaker')))]),   // who is on each slide
     // a talking character moves only while the voice does: `speaking` is null (silence), "" (the narrator) or a speaker's name.
     // Video clips on the active slide show the exact moment since the slide appeared (each frame waits for the clip to get there).
     // `act` is what a character is doing right now, [name, action, kind, seconds into it, seconds it lasts], or null
@@ -182,7 +192,7 @@ PAGE_JS = """
       document.querySelectorAll('video.h2m-act.on').forEach(v => v.classList.remove('on'));
       document.querySelectorAll('.h2m-sprite').forEach(e => { if (e.style.transform) { e.style.transform = ''; e.style.transition = ''; } });
       if (act && active) {
-        const el = active.querySelector('[data-speaker="' + act[0] + '"]');
+        const el0 = h2mActor(active, act[0]), el = el0 && (el0.closest('.h2m-actor') || el0);
         if (el) {
           const sprite = el.classList.contains('h2m-sprite') ? el : (el.querySelector('.h2m-sprite') || el);
           const v = act[2] === 'clip' ? el.querySelector('video[data-act="' + act[1] + '"]') : null;
@@ -825,10 +835,11 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
             t += secs
         for ci, text in enumerate(sc["chunks"]):
             todo = _acts_before(sc, ci, present, si); along = todo[-1] if goes_with(sc, ci, todo) else None; ends = 0.0
-            for k, (name, act, kind, secs, *_) in enumerate(todo):
+            for k, (name, act, kind, secs, *_) in enumerate(todo):                  # (_: how it goes with the line: with, first or along)
                 if not name: beat(ci, act, secs); continue
-                if ci == 0 and not opened: events.append((max(0.0, t - VISUAL_LEAD), si, -1)); opened = True       # the slide appears with its characters
+                if ci == 0 and not opened and not (_ and _[0] == "along"): events.append((max(0.0, t - VISUAL_LEAD), si, -1)); opened = True       # the slide appears with its characters
                 if acts_out is not None: acts_out.append((t, t + secs, name, act, kind))
+                if _ and _[0] == "along": continue                              # a companion's reaction: under the narration, nothing waits
                 if along and k == len(todo) - 1: ends = t + secs; t += TOGETHER_LEAD; continue
                 t += secs + ACT_GAP
             a = audio[si][ci]
@@ -938,7 +949,7 @@ def mouth_at(mouth, t):
 
 
 def render_segment(job):
-    html, ids, events, f0, f1, total, out, q, (width, height), crf, fast, stop, threads, nice, pause, times, speech, acts, mouth, jaws = job
+    html, ids, events, f0, f1, total, out, q, (width, height), crf, fast, stop, threads, nice, pause, times, speech, acts, mouth, jaws, burn = job
     if nice: os.nice(nice)              # background renders yield the CPU to interactive work (previews)
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
@@ -955,7 +966,7 @@ def render_segment(job):
             "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp",
             *x264(crf, fast, threads), out],
             stdin=subprocess.PIPE)
-        ei = 0
+        ei, shown = 0, None
         for f in range(f0, f1):
             if stop is not None and stop.is_set(): break
             while pause is not None and pause.is_set() and not stop.is_set(): time.sleep(0.2)
@@ -963,6 +974,9 @@ def render_segment(job):
             while ei < len(events) and events[ei][0] <= t:
                 et, si, ci, nb = (*events[ei], 0)[:4]
                 page.evaluate(f"__html2mp4.show({si},{ci},{et},{nb})"); ei += 1
+            if burn:
+                words = next((x for a, b, x in burn if a <= t < b), "")
+                if words != shown: page.evaluate("w => __html2mp4.caption(w)", words); shown = words
             who = next((w for a, b, w in speech if a <= t < b), None)
             act = next(([n, k, kind, round(t - st, 4), round(en - st, 4)] for st, en, n, k, kind in acts if st <= t < en), None)
             level, at = mouth_at(mouth, t) if who is not None else (None, None)
@@ -981,13 +995,13 @@ def render_segment(job):
 
 
 def render_video(html, ids, events, total, work, workers, progress=lambda f: None, size=(1920, 1080), crf=CRF, fast=False,
-                 cancel=None, nice=0, pausable=False, times=None, speech=(), acts=(), mouth=(), jaws=None):
+                 cancel=None, nice=0, pausable=False, times=None, speech=(), acts=(), mouth=(), jaws=None, burn=None):
     """`speech`: [(start, end, who)] seconds when someone is speaking ("" = the narrator, or the speaker's name): a talking
     character moves only then (a character that is a named speaker only while that speaker talks)."""
     nframes = int(round(total * FPS)); speech = [(round(x[0], 3), round(x[1], 3), x[2] if len(x) > 2 else "") for x in speech]
     acts = [(round(a, 3), round(b, 3), n, k, kind) for a, b, n, k, kind in acts]
     mouth = [(round(x[0], 3), *x[1:]) for x in mouth]               # when each sentence starts, and how open the mouth is at each frame of it
-    key = hashlib.sha256(json.dumps([RENDER_VERSION, html.read_text(), ids, events, nframes, FPS, size, crf, fast, times, speech, acts, mouth, jaws]).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([RENDER_VERSION, html.read_text(), ids, events, nframes, FPS, size, crf, fast, times, speech, acts, mouth, jaws, burn]).encode()).hexdigest()
     # each timing (each narrator voice, pace…) keeps its own render, so switching back to an earlier voice reuses its picture
     video = work / f"video-{key[:16]}.mp4"
     if video.exists():
@@ -1003,7 +1017,7 @@ def render_video(html, ids, events, total, work, workers, progress=lambda f: Non
         q, stop, pause = mgr.Queue(), mgr.Event(), mgr.Event()
         futures = [ex.submit(render_segment, (str(html), ids, events, int(bounds[i]), int(bounds[i + 1]), total,
                                               str(segdir / f"{i:03}.mp4"), q, size, crf, fast, stop, threads, nice,
-                                              pause if pausable else None, times, speech, acts, mouth, jaws))
+                                              pause if pausable else None, times, speech, acts, mouth, jaws, burn))
                    for i in range(workers)]
         done = 0
         while not all(f.done() for f in futures):
@@ -1128,7 +1142,8 @@ def balanced_cues(text, max_chars=80):
     return [text]
 
 
-def captions(clips, srt, vtt):
+def caption_cues(clips):
+    """[(start, end, text of at most two lines)] for everything said."""
     cues = []
     for t, a, text, *_ in clips:
         sentences = []                                                 # break at sentence ends,
@@ -1140,6 +1155,17 @@ def captions(clips, srt, vtt):
             k = len(grp)
             lines = textwrap.wrap(grp, max(len(grp) // 2 + 6, 24)) if len(grp) > 42 else [grp]
             cues.append((t + dur * acc / chars, t + dur * (acc + k) / chars, "\n".join(lines))); acc += k
+    return cues
+
+
+def burned_cues(clips):
+    """The captions for printing into the picture: each stays a quarter second longer, unless the next one is there."""
+    c = caption_cues(clips)
+    return [(round(a, 3), round(min(b + 0.25, c[i + 1][0] if i + 1 < len(c) else 1e9), 3), x) for i, (a, b, x) in enumerate(c)]
+
+
+def captions(clips, srt, vtt):
+    cues = caption_cues(clips)
 
     def ts(x, sep):
         ms = int(round(x * 1000)); return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}{sep}{ms % 1000:03}"
@@ -1224,7 +1250,7 @@ STEPS = [("voice", "Recording the voiceover", 0.14), ("layout", "Timing the anim
 
 def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAULT, music_volume="balanced",
             scenes_limit=None, workers=None, progress=None, quality="1440p", preview_seconds=None, cancel=None,
-            nice=0, pausable=False, hold=0.0, cast=None):
+            nice=0, pausable=False, hold=0.0, cast=None, burn=False):
     """Convert one module. `progress(fraction, label)` is called as work advances. Returns a summary dict.
 
     music_volume: "subtle" | "balanced" | "present", or dB under the voice while it speaks.
@@ -1232,6 +1258,7 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
     cancel: a threading.Event; when set, the conversion stops at the next sentence or frame and raises Cancelled.
     nice: run the frame renderers at lower OS priority (e.g. 10) so they don't starve interactive work.
     pausable: let RENDER_PAUSE hold this render's frame workers (used for full videos while a preview is made).
+    burn: print the captions into the picture (for places that play videos muted, without a captions button).
     hold: extra seconds every finished slide stays up before the next (a slide's own `Hold:` line wins)."""
     if quality not in QUALITIES: raise ConversionError(f"Unknown quality '{quality}' — use {', '.join(QUALITIES)}.")
     music_level = MUSIC_VOLUMES[music_volume] if music_volume in MUSIC_VOLUMES else float(music_volume)
@@ -1319,7 +1346,8 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
     video = render_video(html, ids, events, total, work, workers, step("frames"), cancel=cancel, nice=nice, pausable=pausable,
                          size=QUALITIES[quality], fast=bool(preview_seconds), times=times,
                          speech=[(t, t + len(a) / TTS_SR, who) for t, a, _, who in clips],
-                         mouth=[(t, lv := mouth_levels(a), mouth_path(lv, talk[who]) if who in talk else None) for t, a, _, who in clips], jaws=jaws, acts=[x for x in acts_tl if x[0] < total])
+                         mouth=[(t, lv := mouth_levels(a), mouth_path(lv, talk[who]) if who in talk else None) for t, a, _, who in clips], jaws=jaws, acts=[x for x in acts_tl if x[0] < total],
+                         burn=burned_cues(clips) if burn else None)
     step("audio")
     wav = master_audio(clips, total, music_path, music_level, work)
     step("finish")

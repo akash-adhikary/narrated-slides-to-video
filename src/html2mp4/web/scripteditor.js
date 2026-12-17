@@ -12,17 +12,17 @@
 
   /* what each line is */
   const NAME = "[A-Z][A-Za-z0-9'’-]{1,19}";
-  const NOT_NAMES = new Set(["narrator", "narration", "scene", "note", "show", "say", "title", "subtitle", "hold", "feel", "image", "hide", "highlight", "visual", "voice", "on", "the", "we", "you", "it", "he", "she", "they", "this", "that", "here", "map", "screen"]);
+  const NOT_NAMES = new Set(["narrator", "narration", "scene", "note", "show", "say", "title", "subtitle", "hold", "feel", "image", "hide", "highlight", "focus", "companion", "presenter", "visual", "voice", "on", "the", "we", "you", "it", "he", "she", "they", "this", "that", "here", "map", "screen"]);
   const ACT = new RegExp(`^(${NAME})(\\s+(?:say|speak|bubble|caption|animate|act|says|speaks|bubbles|captions|animates|acts|print|prints|write|writes|type|types|perform|performs)\\s*:|\\s*:\\s*(?:animate|animates|act|acts)\\b|\\s+(?:say|speak|bubble|caption|animate|act)\\b)`, "i");
   const RULES = [
     [/^\s*(title|subtitle)\s*:/i, "title"],
     [/^\s*(say|narration|narrator|voice[- ]?over|vo|script|says?)\s*:/i, "heard"],
     [/^\s*(show|on[- ]screen(?: text)?|screen|bullets?)\s*:/i, "seen"],
     [/^\s*(image|map)\s*:/i, "seen media"],
-    [/^\s*(show now|hide|highlight)\s*:/i, "seen beat"],
+    [/^\s*(show now|hide|highlight|focus)\s*:/i, "seen beat"],
     [/^\s*(\[\s*(pause|beat|short pause|long pause|breath)[^\[\]]*\]\s*)+$/i, "beat"],
     [/^\s*(note|visual|design)\s*:/i, "direction"],
-    [/^\s*(hold|voice|feel)\s*:/i, "direction"],
+    [/^\s*(hold|voice|feel|companion|presenter)\s*:/i, "direction"],
     [/^\s*\/\//, "direction comment"],
   ];
   const HEAD = /^(##\s|scene\s+\d+)/i;
@@ -79,7 +79,7 @@
   async function lib(){ if(!library){ try{ const r = await api("/api/media"); const items = Array.isArray(r) ? r : (r.items || []);
     library = {images: items.filter(i => !i.action_of).map(i => i.name), chars: [...new Set(items.filter(i => i.speaker).map(i => i.speaker))]}; }catch(e){ library = {images: [], chars: []}; } }
     setTimeout(() => library = null, 60000); return library; }
-  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Show now: ", "make something appear right here"], ["Hide: ", "make it leave right here"], ["Highlight: ", "bring it forward right here"],
+  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Show now: ", "make something appear right here"], ["Focus: ", "move the camera in on something; Focus: off goes back"], ["Presenter: ", "a character that hosts the whole video, e.g. Spotter, left, large"], ["Companion: ", "keep a character in the corner of every slide"], ["Hide: ", "make it leave right here"], ["Highlight: ", "bring it forward right here"],
     ["[pause 2s]", "a silence right here"], ["Image: ", "a picture from the media library; add @ \"words\" to show it as they are said"],
     ["Map: ", "places on a real map (→ for a route)"], ["Note: ", "a hint for the designer"], ["Feel: ", "the feeling this slide is told with, e.g. proud"], ["Hold: ", "seconds the slide stays up"], ["## ", "a new slide"],
     ["// ", "a comment"], ["Voice: ", "a character's voice: Name = voice"]];
@@ -93,7 +93,7 @@
     if(img){ const l = await lib(); return {from: cx.pos - img[1].length, options: l.images.map(n => ({label: n, type: "variable", detail: "media library"}))}; }
     const feel = before.match(/^\s*feel\s*:\s*([a-z]*)$/i);
     if(feel) return {from: cx.pos - feel[1].length, options: FEELS.map(f => ({label: f, type: "keyword", detail: "the voices act on this"}))};
-    const beat = before.match(/^\s*(?:show now|hide|highlight)\s*:\s*(.*)$/i);
+    const beat = before.match(/^\s*(?:show now|hide|highlight|focus)\s*:\s*(.*)$/i);
     if(beat){                                                           // what this slide already names, then the library's pictures
       const names = new Set(); let a = line.number, z = line.number;
       while(a > 1 && !HEAD.test(cx.state.doc.line(a).text)) a--; while(z < cx.state.doc.lines && !HEAD.test(cx.state.doc.line(z + 1).text)) z++;

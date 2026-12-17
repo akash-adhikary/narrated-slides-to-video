@@ -78,16 +78,20 @@ The rules are few:
 | `Image: name` | seen | A picture from the media library, by name. |
 | `Map: place · place` | seen | A real map with the places pinned. |
 | `Map: place → place` | seen | The same, with a route that draws itself between them. |
+| `Map: dots: place · place` | seen | The world as glowing dots with a pin on each place, instead of a street map. |
 | `Spotter say: …` | character | The character says it, in its own voice. Not printed. |
 | `Spotter bubble: …` | character | Said aloud and printed in a speech bubble. |
 | `Show now: name` | sequence | It appears exactly here, between the lines above and below. |
 | `Hide: name` | sequence | It leaves exactly here. |
 | `Highlight: name` | sequence | It comes forward, until the next `Highlight:`. |
+| `Focus: name` | sequence | The camera moves in on it, until `Focus: off` or the next `Focus:`. |
 | `[pause 2s]` on its own line | sequence | A silence exactly here. |
 | `Spotter animate: wave` | character | The character does something between two sentences. |
 | `Note: …` | direction | A hint for the slide designer. Never shown or spoken. |
 | `Hold: 3` | direction | The finished slide stays up 3 seconds longer. |
 | `Voice: Spotter = Puck` | direction | The voice a character uses in this script. |
+| `Presenter: Spotter` | direction | At the top: the character hosts the whole video from a corner. `left`/`right`, `small`/`medium`/`large`, `close-up`. |
+| `Companion: Spotter` | direction | At the top: the character sits small in the corner of every slide it isn't on. |
 | `// …` | comment | For you only. Ignored completely. |
 
 ## The title slide

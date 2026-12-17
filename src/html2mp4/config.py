@@ -122,6 +122,28 @@ HOLDS = {"standard": 0.0, "comfortable": 1.5, "relaxed": 3.0}     # extra second
 def motion(): return load().get("motion", "lively")
 
 
+BACKGROUNDS = ("living", "still")                               # slow light and specks behind every slide, or the plain background
+
+
+def background(): return load().get("background") if load().get("background") in BACKGROUNDS else "living"
+
+
+def set_background(value):
+    if value not in BACKGROUNDS: raise ValueError("background must be living or still")
+    data = load(); data["background"] = value; save(data)
+
+
+TRANSITIONS = ("push", "zoom", "fade")                           # how one slide gives way to the next
+
+
+def transition(): return load().get("transition") if load().get("transition") in TRANSITIONS else "push"
+
+
+def set_transition(value):
+    if value not in TRANSITIONS: raise ValueError("transition must be push, zoom or fade")
+    data = load(); data["transition"] = value; save(data)
+
+
 def hold(): return load().get("hold", "standard") if load().get("hold") in HOLDS else "standard"
 
 

@@ -10,7 +10,7 @@ from the script.
 """
 import base64, concurrent.futures, dataclasses, html, re, threading, time
 
-from html2mp4 import ai, compose, config, script, verify
+from html2mp4 import ai, compose, config, kit, script, verify, watch, workspace
 
 MAX_FIX_ROUNDS = 2
 MAX_PARALLEL = 4                 # simultaneous Claude calls when slides are designed or fixed side by side
@@ -35,6 +35,12 @@ Use plain HTML and inline SVG only.
   sentence brings only one element, it appears as the sentence starts (a cue on it is ignored), so the picture never lags the idea. Don't leave a long part of a sentence with nothing
   arriving when it names something you could show.
 - `data-d="0.3"` adds a small stagger (0 to 1 second) after the cue. Never use it to sync with speech; use data-cue.
+- This is watched, not read: the screen must never sit still while the voice carries on. Something new arrives at least every 4 seconds of talking: every
+  sentence brings a picture, a drawing, key words from it, or a drawn mark on what is already there (a ring, an underline, an arrow, a tick: its own small
+  element with its own data-c and data-cue). The heading is never alone: something to look at comes with sentence 0 too, even when the main thing comes
+  later (draw the situation the sentence describes: a maze of reports for "frustration", a ticking timer for "one minute").
+- `data-focus` on an element (with a data-c) makes the camera move in on it once it has appeared, for the rest of that sentence, then back out. Use it
+  for a screenshot, a map or a chart when its sentence is about it (at least 3 seconds of talking), at most once or twice a slide. Nothing else is needed.
 - The slide heading carries data-c="0". Reveal what each sentence talks about when it talks about it. Sentences that
   need no visual reveal nothing. Elements without data-c are visible from the start; only use that for quiet backdrop shapes.
 - Put data-c on the outermost element that should appear (a card), not on every child inside it.
@@ -44,8 +50,9 @@ Use plain HTML and inline SVG only.
   every side; let text wrap (never white-space:nowrap); give long labels room for two lines. Keep at least 24px between
   boxes, and nothing may overlap (add data-overlay only for deliberate layering such as a glow).
 - Everything must stay inside the 1120x560 body area, clear of the footer.
-- A slide should hold one idea. Prefer 2 to 6 clear blocks. Leave generous whitespace; fill the area sensibly (don't
-  leave a large empty band, and don't cram).
+- A slide should hold one idea. Prefer 2 to 6 clear blocks, and make them BIG: the finished slide reaches across at least three quarters of the 1120 px
+  and down at least two thirds of the 560 px. Never leave content huddled in the top left with the rest empty. A slide with little on it is one large,
+  centred idea (t-title or t-display, with a drawing), not small text in a corner.
 - Pick the layout that suits what the slide says (see "Layout variety" below). Arrows between steps come from the
   `flow` class; diagrams (hub and spoke, cycles, timelines) are drawn inside one SVG. Never place loose lines, arrows or
   decorative rules with absolute positions or on top of other boxes.
@@ -57,7 +64,8 @@ Use plain HTML and inline SVG only.
 
 # Type (only these sizes exist; the checker rejects any other)
 Use the classes `t-display` (96px), `t-title` (64px), `t-heading` (44px), `t-lead` (28px), `t-body` (22px), `t-small`
-(16px) or `font-size:var(--fs-heading)` etc. Slide headings use t-heading. Never go below 16px. Use `t-eyebrow` for
+(16px) or `font-size:var(--fs-heading)` etc. Slide headings use t-heading. It is a video, often watched
+small: `t-small` is only for eyebrow labels and a photo's caption; everything a viewer should read is t-body or larger. Use `t-eyebrow` for
 small uppercase labels. Fonts are set by the classes; never write font-family.
 
 # Colour
@@ -78,6 +86,15 @@ Style text with the t-* classes. Text must sit fully inside its shape. Give each
   the narration. Never add facts, numbers, names, examples or claims that aren't in the script. Do not copy long
   narration sentences onto the slide. Never use a banned term.
 - Do not draw the brand logo or footer; they are added automatically.
+- Compose each slide like a frame of a film, not a page: after the heading, ONE main element sits in the middle of the area and is big (at least 60 percent of its width or
+  half its height); supporting pieces gather round it. Never start at the top left and stop, leaving the bottom or the right empty: centre the composition vertically in the space under the heading.
+- A slide that fills up over many sentences (a hub, a timeline, a grid of cards) must not look unfinished until its last one: show its whole structure from sentence 0, with each later
+  thing's place as a dashed frame that can clearly be seen (`class="card"`, `border:2px dashed var(--accent)`, opacity .4 to .5, no data-c, behind it in the same grid cell; few and large: one frame for a group, not one per logo), and let the content fill the frames as it is named.
+- Nothing meaningless: no empty speech bubbles, no placeholder bars or dots standing in for text, no scattered question marks or decorative marks, no icon that doesn't mean something said
+  in the narration. If you have nothing real to show for a sentence, show its key words large.
+
+- The author's design note and description are instructions, not ideas: build what they describe (a timer that ticks down is a timer, a large quote is
+  large, words that gather into a book end up in the book). If part of one can't be done, do the nearest thing that shows the same idea.
 
 # Images from the media library
 The brand's own images (mascots, logos, product icons, office photos) may be listed under "Media library" below. They are the
@@ -94,6 +111,7 @@ only pictures you can use: `<img data-asset="ID" alt="what it shows" class="..."
   three photos may overlap a little, like prints laid on a desk. Label one with a short caption only if the script names who or where
   it is (in the body font, small, on the print's bottom border or a strip of "tape"). Never put filters, gradients, glows, colour
   overlays or text over a photo, never crop off a face or the top of a head, and never lay one in a rounded glossy card.
+- A picture with words in it (a screenshot, an announcement, an award page) is shown at least 480px wide so it can be read, with data-focus on it; crop nothing.
 - A map (kind "map") is a real street map with its places already pinned and labelled: show it large, framed like a screenshot (rounded
   corners, thin light border, soft shadow; a slight tilt is fine), appearing with the sentence that names the places. Never cover its pins,
   labels or the credit in its bottom-right corner, and never draw your own pins or labels on it. When a slide gives you a route overlay
@@ -214,7 +232,7 @@ Each heading carries data-c="0"; each item appears on the words that name it.
 
 def system_for(motion="lively"):
     """The designer's system prompt: the rules, the motion kit for the chosen motion style, the layout catalogue and worked examples."""
-    return SYSTEM_RULES + (MOTION_CALM if motion == "calm" else MOTION_LIVELY) + LAYOUTS + EXAMPLES
+    return SYSTEM_RULES + (MOTION_CALM if motion == "calm" else MOTION_LIVELY) + kit.RULES + LAYOUTS + EXAMPLES
 
 SYSTEM = system_for('lively')
 
@@ -234,12 +252,16 @@ CRITIQUE_SCHEMA = {"type": "object", "properties": {"problems": {"type": "array"
 CRITIQUE_SYSTEM = """You are a meticulous design reviewer. You are shown screenshots of finished training slides (each at the
 moment everything has appeared) and the brand rules they must follow. Report only problems a viewer would notice:
 weak hierarchy, awkward or uneven spacing, large empty areas, crowded blocks, misaligned items, lines or decoration that
-look bad, text that is hard to read, a layout that doesn't suit its content, a slide that looks different in style from the
+look bad, meaningless filler (an empty speech bubble, placeholder lines, scattered symbols: always `must`), content huddled in the top left with the rest empty (`must`), text that is hard to read, a layout that doesn't suit its content, a slide that looks different in style from the
 others, or a brand-rule violation. Mark `must` only for clear defects; everything else is `nice`. For each problem give a
 concrete `fix`. Also flag, as `nice`, a slide whose content suggests a diagram, flow, timeline or illustration but that is just text in
 plain boxes, and a module where most slides use the same card grid. If the slides look good, return no problems.
 
-Slides are animated in the video, but you only see each one's final state: don't judge motion. Ignore the footer strip (logo, progress dots): it is added automatically and already follows the brand rules. Screenshots
+When a slide is shown at several steps with what its author asked for, compare the two: if something the author described isn't there, or is a weak stand-in
+(a still label instead of a timer, small text instead of a large quote), report it as `must`, naming what was asked and how to build it with plain HTML, SVG,
+`draw`, `count` and the script's own words. An author's wish that the pictures can't show (a sound, an exact movement) is not a problem.
+
+Slides are animated in the video, but you only see still moments: don't judge motion. Ignore the footer strip (logo, progress dots): it is added automatically and already follows the brand rules. Screenshots
 are shrunk, so don't judge small sizes from them; the type sizes and contrast are checked separately by measurement."""
 
 
@@ -281,7 +303,9 @@ def _scenes_text(module, ids):
         if s.cast():
             from html2mp4 import media
             for who in s.cast():
-                it = media.actor(who)
+                it = media.actor(who); lead = script.presenter_of(module)
+                if it and lead and who.casefold() == lead[0].casefold(): lines.append(f"{who} speaks or acts here as the presenter (already on screen: don't draw them)."); continue
+                if it and it.get("looks") in ("left", "right"): lines.append(f"{who} looks to the {it['looks']}: put them on the {'right' if it['looks'] == 'left' else 'left'} of the slide, so they look at the content and never away from it.")
                 lines.append(f"Character on this slide: {who}" + (f" (image ID `{it['id']}`: show it with <img data-asset=\"{it['id']}\" alt=\"{who}\" ...>)" if it else
                                                                  " (there is no library image for it yet: leave it out)"))
         lines.append("Narration steps:")
@@ -293,11 +317,11 @@ def _scenes_text(module, ids):
         seq = script.beats(s)
         if seq:
             from html2mp4 import media
-            for k, x in {script.beat_key(x): x for _, _, x in seq}.items():
-                mine = [op for _, op, y in seq if script.beat_key(y) == k and op != "highlight"]; it = media.get(x)
+            for k, x in script.beat_names(s).items():
+                mine = [op for _, op, y in seq if script.beat_key(y) == k and op not in ("highlight", "focus")]; it = media.get(x)
                 what = f"the library image “{it['name']}” (ID `{it['id']}`)" if it else f"the on-screen text “{x}”" if x in s.show else f"“{x}”: draw what the script means by it"
                 lines.append(f"Timed by the script: {what}. Give its one outer element data-c=\"0\" data-beat=\"{k}\" and no data-cue: " +
-                             ("it stays hidden until the script shows it" if mine[:1] == ["show"] else "it is there from the start" if mine else "it is highlighted when the script says so") + (", and it is hidden again later." if "hide" in mine else "."))
+                             ("it stays hidden until the script shows it" if mine[:1] == ["show"] else "it is there from the start" if mine else "it is brought forward when the script says so (a Focus moves the camera in on it: nothing to draw)") + (", and it is hidden again later." if "hide" in mine else "."))
             lines.append("The sequence: " + "; ".join(f"{'before step ' + str(at) if at < len(s.say) else 'after the last step'}: {op} “{x}”" for at, op, x in seq))
         acts = [a for a in s.acts if a["who"]]
         if acts:
@@ -421,14 +445,15 @@ def _span(ids):
 
 
 def design(module, brand, *, glossary=None, reference=None, previous=None, only=None, feedback="", progress=None, polish=True,
-           timing_note="", activity=None, thought=None, effort=None, motion=None, script_text=None, tone=None):
+           timing_note="", activity=None, thought=None, effort=None, motion=None, script_text=None, tone=None, watching=False, locked=()):
     """Design (or revise) slides. Returns {"html", "slides", "issues", "cost", "calls", "log"}. `tone`: the module's writing tone (None: the
-    Studio's default), for the few words the designer adds itself (an eyebrow label, a heading)."""
+    Studio's default), for the few words the designer adds itself (an eyebrow label, a heading). `watching`: also watch the finished slides as a viewer
+    would (still screens, empty space, unreadable pictures, design notes not followed) and improve what is found, for up to two rounds."""
     glossary = glossary or config.glossary()
     efforts = {**EFFORT, **(effort or {})}
     motion = motion or config.motion()
     ids = slide_ids(module)
-    only = [i for i in (only or ids) if i in ids]
+    only = [i for i in (only or ids) if i in ids and i not in locked]          # `locked`: slides the person is happy with, left exactly as they are
     targeted = set(only) != set(ids)                                   # a change to some slides: only those are checked, reviewed and sent in full
     slides = {k: dict(v) for k, v in (previous or {}).items() if k in ids}
     run = Run(progress, activity, thought)
@@ -437,6 +462,12 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
         if sid not in only: continue
         for line in getattr(s, "maps", []):
             run.say(0.02, f"Making the map: {line}")
+            if maps.wants_dots(line):
+                try: spots = [maps.geocode(x) for x in maps.places_in(line)]
+                except maps.MapError as e: raise script.ScriptError(f"Slide “{s.title}”: {e}")
+                s.map_notes = getattr(s, "map_notes", []) + ["Show the world map of dots, large (760px wide or more), with exactly these pins, each with the step and words that name its place: "
+                    + " ".join(f'<i data-pin="{x["lat"]:.2f},{x["lon"]:.2f}" data-label="{html.escape(x["name"], quote=True)}" data-c="STEP" data-cue="WORDS"></i>' for x in spots)]
+                continue
             try: it = maps.ensure(line)
             except maps.MapError as e: raise script.ScriptError(f"Slide “{s.title}”: {e}")
             if it["name"] not in s.images: s.images.append(it["name"])
@@ -467,6 +498,11 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
                + (f"\nA module previously designed for this brand. Match its visual language (colour use, type, shapes, spacing), not its content:\n<reference>\n{ref}\n</reference>\n" if ref else ""),
                "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
     head = f"Module: “{module.title}”" + (f" ({module.subtitle})" if module.subtitle else "") + "\n"
+    lead = script.presenter_of(module)
+    if lead:
+        wide = 1120 - script.presenter_zone(lead)
+        head += (f"{lead[0]} presents this whole video: the Studio keeps them on screen, standing in the bottom-{lead[1]} corner of every slide. Never draw {lead[0]} yourself, on any slide, even where they speak. "
+                 f"Because of that, the body area of EVERY slide in this module is {wide}x560 px, not 1120x560: wherever these instructions say 1120, use {wide}. Compose for that width and fill it.\n")
 
     # 1. the design (or the revision)
     missing = [i for i in only if i not in slides]
@@ -509,7 +545,9 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
     # Mechanical problems get MAX_FIX_ROUNDS fix rounds. The design review then runs once the checks are clean (when something
     # was designed or revised; polish="always" also reviews an unchanged design) and gets one fix round of its own.
     issues, page, reviewed = [], "", (not polish) or (polish is True and not (revising or missing))
-    rounds_left, review_rounds_left, n = MAX_FIX_ROUNDS, 1, 0
+    rounds_left, review_rounds_left, n = MAX_FIX_ROUNDS, 2 if watching else 1, 0
+    best = {}                                                       # slide -> (how it watched, its design): an improvement that watches worse isn't kept
+    seen, clean = {}, None                                          # clean: the slides as they last passed every check, before an improvement
     while True:
         run.say(0.45 + 0.02 * n, "Checking every slide, step by step"); n += 1
         run.event("check", "Rendering every step of every slide to check fit, overlap, type sizes and contrast.")
@@ -520,9 +558,28 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
             run.event("check", f"The checker found {len(errors)} problem{'s' if len(errors) != 1 else ''}:")
             for i in errors[:6]: run.event("check", f"  {slide_label(i.slide) if i.slide else 'module'}" + (f", step {i.step}" if i.step else "") + f": {i.message[:140]}")
             if len(errors) > 6: run.event("check", f"  …and {len(errors) - 6} more.")
-        if not errors and not reviewed:
+        if not errors and watching:
+            run.say(0.5, "Watching the slides as a viewer would")
+            try: seen = watch.watch(page, module, only=only if targeted else None, shots=not reviewed)
+            except Exception as e: run.event("review", f"The slides couldn't be watched through ({type(e).__name__})."); seen = {"issues": [], "still": 0}      # noqa: BLE001 — the design itself is fine
+            worse = []
+            for sid, v in (seen.get("slides") or {}).items():
+                if sid in best and v["score"] > best[sid][0] + 1.5: worse.append(sid)
+                else: best[sid] = (v["score"], dict(slides[sid]))
+            if worse and not [i for i in issues if i.severity == "error"]:
+                run.event("fix", f"The change to {_span(worse)} watches worse than before it, so the earlier design is kept.")
+                for sid in worse: slides[sid] = dict(best[sid][1])
+                page, issues, shots = _check(module, brand, slides, banned, motion, script_text, glossary, only=only if targeted else None)
+                try: seen = watch.watch(page, module, only=only if targeted else None, shots=False)
+                except Exception: seen = {"issues": [], "still": 0}                                  # noqa: BLE001
+                seen["issues"] = [i for i in seen["issues"] if i.slide not in worse or review_rounds_left == 0]      # (it has had its try; the others may have another)
+            for i in seen["issues"]: i.severity = "error" if review_rounds_left else "warn"
+            issues += seen["issues"]; errors = [i for i in issues if i.severity == "error"]
+            run.event("review", f"Watched it through: {seen['still']:.0f} seconds with nothing new on screen" + (f", and {len(seen['issues'])} things to improve:" if seen["issues"] else ". Nothing to improve."))
+            for i in seen["issues"][:8]: run.event("review", f"  {slide_label(i.slide)}: {i.message[:150]}")
+        if not [i for i in errors if i.kind not in WATCHED] and not reviewed:
             reviewed = True
-            problems = expand_module_wide(_critique(run, module, brand_text, shots, slides), ids)
+            problems = expand_module_wide(_critique(run, module, brand_text, shots, slides, seen.get("shots")), ids)
             if set(only) != set(ids):                      # a targeted change doesn't touch (or re-judge) the other slides
                 problems = [x for x in problems if x["slide"] in only or not x["slide"]]
             issues += [verify.Issue(p["slide"], 0, "design", "error", f"{p['problem']} Fix: {p['fix']}") for p in problems if p["severity"] == "must"]
@@ -531,19 +588,29 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
             run.event("review", "The design review found nothing to fix." if not problems else
                       f"The design review noted {sum(p['severity'] == 'must' for p in problems)} to fix and {sum(p['severity'] == 'nice' for p in problems)} suggestions.")
         if not errors: break
-        review_only = all(i.kind == "design" for i in errors)
+        review_only = all(i.kind == "design" or i.kind in WATCHED for i in errors)
         if review_only:
             if review_rounds_left == 0: break
-            review_rounds_left -= 1
+            review_rounds_left -= 1; clean = {k: dict(v) for k, v in slides.items()}
         else:
             if rounds_left == 0: break
             rounds_left -= 1
-        bad = sorted({i.slide for i in errors if i.slide in slides})
+        bad = sorted({i.slide for i in errors if i.slide in slides and i.slide not in locked})
         if not bad: break
         run.say(0.6 + 0.04 * n, f"Fixing {_span(bad)}")
         run.event("fix", f"Fixing {_span(bad)}" + (" side by side." if len(bad) > 1 else "."))
         run.total = len(bad); run.written = set()
-        _fix_slides(run, system, module, slides, errors, shots, bad, efforts["review_fix" if review_only else "fix"], brand_text)
+        try: _fix_slides(run, system, module, slides, errors, shots, bad, efforts["review_fix" if review_only else "fix"], brand_text)
+        except ai.AIError as e:
+            if not (watching and clean): raise
+            run.event("fix", f"The improvement couldn't be finished ({e}). The slides stay as they were before it."); slides.update(clean); page, issues, shots = _check(module, brand, slides, banned, motion, script_text, glossary, only=only if targeted else None); break
+    broke = sorted({i.slide for i in issues if i.severity == "error" and i.kind not in WATCHED and i.kind != "design" and i.slide in (clean or {})})
+    if broke:                                                          # an improvement that doesn't pass the checks is worse than none: those slides go back
+        run.event("fix", f"The improvement of {_span(broke)} didn't pass the checks, so the version before it is kept.")
+        for sid in broke: slides[sid] = clean[sid]
+        page, issues, shots = _check(module, brand, slides, banned, motion, script_text, glossary, only=only if targeted else None)
+    for i in issues:
+        if i.kind in WATCHED: i.severity = "warn"
     run.say(1.0, "Done")
     run.event("done", f"Done. About ${run.cost:.2f} of Claude usage.")
     return {"html": page, "slides": slides, "issues": issues, "cost": run.cost, "calls": run.calls, "log": run.log}
@@ -556,7 +623,7 @@ def _run_batches(run, batches, make, slides, name_of, parallel_ok):
         results = [make(b, name_of(b)) for b in batches]
     else:
         with concurrent.futures.ThreadPoolExecutor(min(MAX_PARALLEL, len(batches))) as ex:
-            futures = [ex.submit(make, b, name_of(b)) for b in batches]
+            futures = [ex.submit(workspace.bound(make), b, name_of(b)) for b in batches]
             results = [f.result() for f in futures]
     for batch, data in results: _merge(slides, data, batch)
 
@@ -579,7 +646,7 @@ def _fix_slides(run, system, module, slides, errors, shots, bad, effort, brand_t
         run.say(0.6 + 0.2 * len(run.written) / max(1, len(bad)), f"Fixing the slides ({len(run.written)} of {len(bad)} fixed)")
         return sid, data
     with concurrent.futures.ThreadPoolExecutor(min(MAX_PARALLEL, len(bad))) as ex:
-        results = [f.result() for f in [ex.submit(one, sid) for sid in bad]]
+        results = [f.result() for f in [ex.submit(workspace.bound(one), sid) for sid in bad]]
     for sid, data in results: _merge(slides, data, [sid])
 
 
@@ -633,8 +700,10 @@ def _character_issues(module, slides):
     for sid, sl in zip(ids, module.slides):
         if sid not in slides or not sl.cast(): continue
         inner = slides[sid]["html"]; words = _visible_words(inner)
+        lead = script.presenter_of(module)
         for who in sl.cast():
             it = media.actor(who)
+            if it and lead and who.casefold() == lead[0].casefold(): continue        # on every slide already
             if it is None: out.append(verify.Issue(sid, 0, "character", "warn", f"{sid}: there is no character in the media library that speaks as “{who}”, so it can't appear. Set “Speaks as” on its image in Settings > Media library.")); continue
             if f'data-asset="{it["id"]}"' not in inner and f"data-asset='{it['id']}'" not in inner:
                 out.append(verify.Issue(sid, 0, "character", "error", f"{sid}: {who} speaks or acts here but isn't on the slide. Show him with <img data-asset=\"{it['id']}\" alt=\"{who}\" data-c=\"0\"> (large, on his own side)."))
@@ -651,12 +720,19 @@ def _character_issues(module, slides):
     return out
 
 
-def _critique(run, module, brand_text, shots, slides):
+WATCHED = ("still", "empty", "small", "unreadable", "presenter")
+
+
+def _critique(run, module, brand_text, shots, slides, moments=None):
     run.say(0.5, "Reviewing the design")
     run.event("review", "A design reviewer is looking at screenshots of the finished slides.")
     blocks = [{"type": "text", "text": f"Brand:\n{brand_text}\nThe finished slides follow, one screenshot each."}]
-    for sid in slide_ids(module):
-        if (sid, "last") in shots: blocks += [{"type": "text", "text": f"Slide {sid}:"}, _image(shots[(sid, "last")][1])]
+    for sid, s in zip(slide_ids(module), module.slides):
+        if (moments or {}).get(sid):                                # the slide at its start, middle and end, with what the author asked for
+            asked = "; ".join(x for x in (s.note, s.screen) if x)
+            blocks.append({"type": "text", "text": f"Slide {sid}. The author asked for: {asked or '(no note)'}. It is said: " + " ".join(s.say)})
+            for step, jpeg in moments[sid]: blocks += [{"type": "text", "text": f"{sid} at step {step}:"}, _image(jpeg)]
+        elif (sid, "last") in shots: blocks += [{"type": "text", "text": f"Slide {sid}:"}, _image(shots[(sid, "last")][1])]
     try:
         return run.call(CRITIQUE_SYSTEM, blocks, CRITIQUE_SCHEMA, EFFORT["critique"], name="Design review")["problems"]
     except ai.AIError:

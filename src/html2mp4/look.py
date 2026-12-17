@@ -72,7 +72,7 @@ def describe(things):
     """What is on a slide and what makes each thing appear, in words."""
     rows = []
     for t in things:
-        when = (f"timed by the script's Show now / Hide / Highlight “{t['beat']}”" if t["beat"] else f"with narration step {t['step']}" + (f", on the words “{t['cue']}”" if t["cue"] else ""))
+        when = (f"timed by the script's Show now / Hide / Highlight / Focus “{t['beat']}”" if t["beat"] else f"with narration step {t['step']}" + (f", on the words “{t['cue']}”" if t["cue"] else ""))
         rows.append(f"- “{t['what']}”: {when}; at x {t['x']}, y {t['y']}, {t['w']}×{t['h']} (the slide is 1280×720){'' if t['on'] else '; not on screen in this picture'}")
     return "\n".join(rows) or "- nothing"
 

@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Make a copy** of a module (Write > Your modules): its script, slides and every version, to try something without touching the original.
+- **Your modules** shows the newest six, with **View more** and a search by name or title.
+- **`Presenter: Spotter`** at the top of a script makes a character the host of the whole video: large in a bottom corner of every slide (`left` or `right`; `small`, `medium`, `large`), talking on its lines and reacting to each slide's mood, with its laugh, its thinking face or a nod. Nothing waits for a reaction.
+- **A living background:** slow light and drifting specks behind every slide, so no moment looks frozen (Settings > Motion to turn it off).
+- **Ready-made moving parts** the designer uses from your `Note:`: a countdown that ticks and lands on the logo, a moving strip of logos, a rising line with milestones, and a world map of dots (`Map: dots: Mountain View, California · Bangalore, India`).
+- **Timing by hand:** under Slides, **Timing** shows the words of a slide with what appears at each; drag a label to another word. Free.
+- **Lock a slide** you like, and nothing redesigns it until you unlock it.
+- **Draw an illustration** (Media library, or ask the assistant): Claude draws it in your brand's colours, for a few cents.
+- **The assistant can make a script more fun:** a hook, a light joke, and an ending that answers the opening.
+- **What it costs, before you press:** updating, applying and improving now say how many slides will be redesigned and roughly what that costs.
+- **The Studio watches the slides before you do.** A new design is checked the way a viewer sees it: a screen that sits still while the voice carries on, a heading left alone, a mostly empty slide, real content in the smallest type, a screenshot too small to read, and a `Note:` that wasn't followed. Claude then improves what was found, for up to two rounds. On the Welcome module the still time it measures went from 64 seconds to 0. **Check it** under the slides runs the same check on any module for free, and **Improve with Claude** fixes what it finds.
+- **A camera.** `Focus: name` in a script moves in on that thing until `Focus: off`; the designer can also mark a screenshot, map or chart so the camera moves in while its sentence is said.
+- **Slides change with a movement** (slide across, zoom through, or the old fade): Settings > Motion.
+- **`Companion: Spotter`** at the top of a script keeps a character small in the corner of every slide it isn't already on, reacting once a slide. Nothing waits for it.
+- **Captions printed into the video** (Create > Captions > Always visible), for places that play videos muted.
 - **Search and folding in the media library.** Settings > Media library can be folded away, its groups (characters, photos, logos, each pack) fold on their own, and a search finds things by name, company, type or description. **Insert image** has the same search.
 - **Two fallback Google keys** (Settings > Voice), from projects with billing on. They take over in order when the first key has nothing left today, with the same voice, under one monthly limit. A key on the free plan is recognised when it is saved, and Usage shows what they have cost.
 - **Picture packs** ([docs](docs/packs.md)): a shared folder of pictures, such as customer logos, that the Studio adds to the media library by itself. The assistant lists them compactly, so a big pack doesn't crowd out your own pictures.
@@ -19,6 +34,11 @@ All notable changes to this project are documented here. The format follows
 - **`Voice: Spotter = same, pitch +2, pace 1.1`** changes a character's own voice a little. The assistant uses it, instead of swapping the voice for another one.
 
 ### Fixed
+- **The camera never freezes on a shot:** it drifts slowly while it is looked at, and is back on the whole slide after about five seconds, however long the sentence.
+- **Empty slides are caught properly:** a slide that stays nearly bare for more than seven seconds is sent back even if it fills up later, and only what can really be seen counts.
+- **An improvement that watches worse than the slide it replaces is thrown away.**
+- Text hidden behind a card or a picture is now found by the checker.
+- A character that spoke on the title slide without an action was cut off in the top-left corner.
 - **The assistant could say "no redesign needed" when there was one.** The card under its reply now says which slides Apply will redesign, worked out from the script itself.
 - **Several things shown or hidden in a row** now go almost together, instead of half a second apart each.
 - **Something tied to words later in a sentence could appear too early.** "Over a thousand customers, and a product line…" showed the products with the number, then nothing for seconds. When a sentence already shows something as it starts, the rest now waits for its words. A sentence with a single graphic still shows it at once.

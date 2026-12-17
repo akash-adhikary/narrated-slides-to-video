@@ -22,7 +22,7 @@ MEASURE_JS = r"""
   const slide = document.getElementById(sid);
   const out = {issues: [], texts: [], sizes: {}};
   const eff = e => { let o = 1; for (let n = e; n && n.nodeType === 1; n = n.parentElement) { const cs = getComputedStyle(n);
-      if (cs.display === 'none' || cs.visibility === 'hidden') return 0; o *= parseFloat(cs.opacity); } return o; };
+      if (cs.display === 'none' || cs.visibility === 'hidden') return 0; if (n.matches('[data-fx=wipe][data-c]:not(.on)')) return 0; o *= parseFloat(cs.opacity); } return o; };
   const ctx = document.createElement('canvas').getContext('2d');
   const rgba = css => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1);
       const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
@@ -101,6 +101,16 @@ MEASURE_JS = r"""
     const a = nodes[i], b = nodes[j]; if (a.el === b.el) continue;
     const o = over(a.r, b.r); if (o.w > 2 && o.h > 2)
       out.issues.push({kind: 'overlap', message: `“${label(a.t)}” overlaps “${label(b.t)}”.`});
+  }
+  // text hidden behind something drawn later (a card, a picture): what is really on top where the text is?
+  for (const {el, t, r} of nodes) {
+    let hid = 0, by = null;
+    for (const x of [.1, .5, .9]) { const top = document.elementFromPoint(r.left + r.width * x, r.top + r.height / 2);
+      if (!top || !slide.contains(top) || el.contains(top) || top.contains(el)) continue;
+      for (let b = top; b && b !== slide && !b.contains(el); b = b.parentElement) {
+        if (b.hasAttribute('data-overlay') || eff(b) < .5) break;
+        if (b.tagName === 'IMG' || (b instanceof HTMLElement && rgba(getComputedStyle(b).backgroundColor)[3] > .5)) { hid++; by = b; break; } } }
+    if (hid) out.issues.push({kind: 'overlap', message: `“${label(t)}” is hidden behind “${label(by.textContent || by.getAttribute('alt') || 'a picture')}”. Move one of them.`});
   }
   const boxes = [...slide.querySelectorAll('[data-c]')].filter(e => e instanceof HTMLElement && eff(e) > .05 && hasBox(e) && e.textContent.trim() && !e.hasAttribute('data-overlay'));
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {

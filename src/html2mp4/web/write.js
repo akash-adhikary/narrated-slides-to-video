@@ -1,5 +1,7 @@
 // The Write page: a script becomes slides, you review and refine them, then hand them to the video page.
 const W = {project: null, outline: null, parseTimer: null, jobTimer: null, current: null, keySet: false, quality: "balanced"};
+// What a redesign costs, from what they have cost: a slide on its own is dearer than one of many (they share the brand and the checks).
+const costOf = n => { const lo = n <= 2 ? .25 * n : .5 + .2 * (n - 2), hi = n <= 2 ? .6 * n : 1.2 + .28 * (n - 2); return `$${lo.toFixed(2)} to $${hi.toFixed(2)}`; };
 const COST_HINT = {balanced: "Usually 2 to 4 minutes and about $0.60 in Claude usage.", thorough: "Usually 4 to 5 minutes and about $0.90 in Claude usage."};
 const KINDS = {typo: "Typo", clarity: "Clearer wording", risk: "Careful wording", pronounce: "Pronunciation"};
 const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
@@ -33,7 +35,7 @@ async function parseNow(){
   const text = box.value;
   if(!text.trim()){ W.outline = null; $("#wStats").textContent = ""; showHints([]); $("#wStatus").textContent = ""; $("#wStatus").className = "script-status"; updateButtons(); return; }
   try{
-    const o = W.outline = await post("/api/write/parse", {script: text});
+    const o = W.outline = await post("/api/write/parse", {script: text, project_id: W.project || ""}); W.redo = o.redesigns;
     $("#wStats").textContent = `${o.slides.length} slides · ${o.sentences} sentences · about ${Math.max(1, Math.round(o.seconds / 60))} min`;
     $("#wStatus").className = "script-status ok"; $("#wStatus").textContent = `“${o.title}”: ready to design.`;
     showHints(o.hints);
@@ -52,7 +54,8 @@ function updateButtons(){
   $("#wBasic").hidden = !!W.designed;
   $("#wDesignText").textContent = !W.designed ? "Design slides" : W.mode === "basic" ? "Design with Claude" : "Update slides";
   $("#wCostHint").innerHTML = !W.keySet ? `Designing needs an API key. <a href="#settings">Add one in Settings</a>.`
-    : W.designed ? "Only the slides you changed are redesigned." : COST_HINT[W.quality];
+    : W.designed ? (box.value === W.saved ? "Only the slides you change are redesigned." : W.redo == null ? "Only the slides you changed are redesigned." : W.redo ? `Redesigns ${W.redo} slide${W.redo > 1 ? "s" : ""}, about ${costOf(W.redo)}.` : "Free: no slide is redesigned.")
+    : ((W.outline || {}).slides || []).length ? `${((W.outline || {}).slides).length} slides, about ${costOf(W.outline.slides.length)}, checked and improved by itself. Usually 4 to 9 minutes.` : COST_HINT[W.quality];
 }
 $("#wExample").addEventListener("click", async () => { box.value = (await api("/api/write/example")).script; draft.set(box.value); parseNow(); });
 $("#wFile").addEventListener("change", e => {
@@ -265,6 +268,8 @@ async function openProject(pid, version){
       + o.slides.map(s => `<option value="add:${s.id}">New slide after ${num(s.id)} · ${esc(s.title)}</option>`).join("") + `</optgroup>` : "");
   if([...$("#fbScope").options].some(x => x.value === keep)) $("#fbScope").value = keep;
   fbMode();
+  $("#tmg").hidden = true; setTimeout(slideTools, 0);
+  if(watchReset.at !== `${p.id}/${W.version}`){ watchReset.at = `${p.id}/${W.version}`; watchReset(); }
   const total = p.versions.reduce((a, v) => a + (v.cost || 0), 0);
   $("#rvCost").textContent = total ? `Claude usage so far: about $${total.toFixed(2)}` : "";
   updateButtons();
@@ -312,7 +317,7 @@ addEventListener("message", e => {
   if(e.source !== $("#rvFrame").contentWindow || !e.data || e.data.html2mp4 !== "step" || !W.rows) return;
   const i = W.rows.findIndex(r => e.data.pos >= r.first && e.data.pos <= r.last);
   W.seen = i >= 0 ? {slide: W.rows[i].id, step: e.data.pos - W.rows[i].first} : null;                // what is in front of the person: the assistant sees it too
-  document.querySelectorAll("#rvSlides button").forEach((b, k) => b.classList.toggle("on", k === i));
+  document.querySelectorAll("#rvSlides button").forEach((b, k) => b.classList.toggle("on", k === i)); slideTools();
   const ol = $("#rvSlides"), on = ol.querySelector("button.on");        // keep the playing slide in view inside the list, without moving the page
   if(on){ const top = on.offsetTop, bottom = top + on.offsetHeight;
     if(top < ol.scrollTop) ol.scrollTop = top - 4; else if(bottom > ol.scrollTop + ol.clientHeight) ol.scrollTop = bottom - ol.clientHeight + 4; }
@@ -343,6 +348,57 @@ $("#fbGo").addEventListener("click", () => {
   }
   startJob(post(`/api/projects/${W.project}/revise`, {feedback: text, scope: scope ? [scope] : []}).then(r => { $("#fbText").value = ""; return {...r, project: W.project}; }));
 });
+// ---- one slide: lock it, or move when things appear
+const sideSlide = () => { const b = $("#rvSlides button.on") || $("#rvSlides button"), r = b && W.rows[+b.dataset.i]; return r && r.id !== "s0" ? r.id : null; };
+async function slideTools(){
+  const sid = W.viewing || W.mode === "basic" ? null : sideSlide(), t = $("#rvTools"); t.hidden = !sid; if(!sid) return;
+  const on = !!((W.current.locks || []).includes(sid)); $("#rvLock").textContent = on ? "Unlock" : "Lock"; $("#rvLock").title = on ? "Let this slide be redesigned again" : "Keep this slide exactly as it is, whatever else is redesigned";
+  document.querySelectorAll("#rvSlides button").forEach(b => { const r = W.rows[+b.dataset.i]; b.classList.toggle("locked", !!r && (W.current.locks || []).includes(r.id)); });
+}
+$("#rvLock").addEventListener("click", async () => {
+  const sid = sideSlide(), on = (W.current.locks || []).includes(sid);
+  try{ await post(`/api/projects/${W.project}/slides/${sid}/lock`, {locked: !on}, "PUT"); W.current.locks = on ? W.current.locks.filter(x => x !== sid) : [...(W.current.locks || []), sid]; slideTools();
+    toast(on ? "Unlocked" : "Locked. Nothing will redesign this slide until you unlock it."); }catch(err){ toast(err.message); }
+});
+const TM = {sid: null, say: [], parts: [], moved: {}, held: null};
+$("#rvTiming").addEventListener("click", async () => {
+  const sid = sideSlide();
+  try{ const r = await api(`/api/projects/${W.project}/slides/${sid}/timing`); Object.assign(TM, {sid, say: r.say, parts: r.parts, moved: {}, held: null}); drawTiming(); $("#tmg").hidden = false; $("#tmg").scrollIntoView({behavior: "smooth", block: "nearest"}); }
+  catch(err){ toast(err.message); }
+});
+function drawTiming(){
+  $("#tmgTitle").textContent = `Timing of ${slideTitle(TM.sid)}`; $("#tmgSave").disabled = !Object.keys(TM.moved).length;
+  const pill = p => `<button type="button" class="tp${p.beat ? " fixed" : ""}${TM.held === p.i ? " held" : ""}${TM.moved[p.i] ? " moved" : ""}" ${p.beat ? `title="Timed by a Show now or Hide line in the script"` : `draggable="true"`} data-p="${p.i}">${esc(p.text)}</button>`;
+  $("#tmgBody").innerHTML = TM.say.map((s, c) => `<p class="tl"><i>${c + 1}</i>` + s.split(/\s+/).map((w, k) =>
+      TM.parts.filter(p => p.c === c && (p.word || 0) === k).map(pill).join("") + `<span class="tw" data-c="${c}" data-w="${k}">${esc(w)}</span>`).join(" ") + `</p>`).join("");
+}
+function dropAt(i, el){ const p = TM.parts.find(x => x.i === i), c = +el.dataset.c, w = +el.dataset.w; if(!p || p.beat) return; p.c = c; p.word = w || null; TM.moved[i] = {c, word: w || null}; TM.held = null; drawTiming(); }
+$("#tmgBody").addEventListener("dragstart", e => { const p = e.target.closest(".tp"); if(p) e.dataTransfer.setData("text/plain", p.dataset.p); });
+$("#tmgBody").addEventListener("dragover", e => { const w = e.target.closest(".tw"); document.querySelectorAll(".tw.over").forEach(x => x !== w && x.classList.remove("over")); if(w){ e.preventDefault(); w.classList.add("over"); } });
+$("#tmgBody").addEventListener("drop", e => { const w = e.target.closest(".tw"); if(w){ e.preventDefault(); dropAt(+e.dataTransfer.getData("text/plain"), w); } });
+$("#tmgBody").addEventListener("click", e => { const p = e.target.closest(".tp:not(.fixed)"), w = e.target.closest(".tw"); if(p){ TM.held = TM.held === +p.dataset.p ? null : +p.dataset.p; drawTiming(); } else if(w && TM.held !== null) dropAt(TM.held, w); });
+$("#tmgClose").addEventListener("click", () => { $("#tmg").hidden = true; });
+$("#tmgSave").addEventListener("click", async () => {
+  const b = $("#tmgSave"); b.disabled = true; b.textContent = "Saving…";
+  try{ await post(`/api/projects/${W.project}/slides/${TM.sid}/timing`, {changes: TM.moved}, "PUT"); $("#tmg").hidden = true; await openProject(W.project); toast("Saved as a new version"); }
+  catch(err){ toast(err.message); b.disabled = false; }
+  finally{ b.textContent = "Save timing"; }
+});
+// how the slides watch: measured on request (free); then Claude improves what was found, as a new version
+function watchReset(){ $("#rvWatchList").hidden = true; $("#rvImprove").hidden = true; $("#rvWatchGo").hidden = false; $("#rvWatchNote").textContent = "Looks for still screens, empty space, small text and pictures nobody can read. Free."; }
+$("#rvWatchGo").addEventListener("click", async () => {
+  if(W.viewing){ toast("Go back to the current version first."); return; }
+  const b = $("#rvWatchGo"), pid = W.project, v = W.version; b.disabled = true; b.textContent = "Watching…";
+  try{
+    const r = await api(`/api/projects/${pid}/watch`); if(W.project !== pid || W.version !== v) return;
+    const n = r.issues.length, still = Math.round(r.still);
+    $("#rvWatchNote").textContent = n ? `${still} of ${Math.round(r.seconds)} seconds have nothing new on screen. ${n} thing${n > 1 ? "s" : ""} to improve on ${r.slides.length} slide${r.slides.length > 1 ? "s" : ""}.` : "Nothing to improve: something is always happening, the slides are full, and everything can be read.";
+    $("#rvWatchList").innerHTML = r.issues.map(i => `<li><b>${slideName(i.slide)}</b>: ${esc(i.message)}</li>`).join(""); $("#rvWatchList").hidden = !n;
+    $("#rvImprove").hidden = !n; $("#rvImprove").textContent = `Improve with Claude, about ${costOf(r.slides.length)}`; $("#rvImprove").title = `Claude redesigns the slides listed, for about ${costOf(r.slides.length)}. Saved as a new version.`;
+  }catch(err){ toast(err.message); }
+  finally{ b.disabled = false; b.textContent = "Check it"; }
+});
+$("#rvImprove").addEventListener("click", () => startJob(post(`/api/projects/${W.project}/improve`, {}).then(r => ({...r, project: W.project}))));
 $("#rvUse").addEventListener("click", async () => {
   if(W.viewing){ toast("Restore this version, or go back to the current one, to make a video."); return; }
   try{ const u = await post(`/api/projects/${W.project}/to-video`, {}); showUpload(u); location.hash = "#create"; toast("Slides ready. Choose a voice and music."); }
@@ -493,17 +549,29 @@ $("#nameForm").addEventListener("submit", async e => {
 });
 
 /* ---------- your modules ---------- */
+const MODS_SHOWN = 6;                                    // the newest few; the rest are behind "View more" and the search
 async function loadModules(){
-  const list = W.list = await api("/api/projects").catch(() => []);
-  $("#modules").hidden = !list.length;
+  W.list = await api("/api/projects").catch(() => []); drawModules();
+}
+function drawModules(){
+  const all = W.list || [], q = $("#modSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const found = all.filter(m => q.every(w => `${m.name} ${m.title || ""}`.toLowerCase().includes(w))), list = q.length || W.allMods ? found : found.slice(0, MODS_SHOWN);
+  $("#modules").hidden = !all.length; $("#modSearch").hidden = all.length <= MODS_SHOWN;
+  $("#modCount").textContent = all.length > MODS_SHOWN ? `${all.length} modules, newest first` : "Saved in your Narrated Videos folder";
   $("#modList").innerHTML = list.map(m => `<article class="mod ${m.id === W.project ? "open" : ""}" data-id="${esc(m.id)}">
     <div class="mod-t">${esc(m.name)}</div><div class="mod-m">${m.title && m.title !== m.name ? `“${esc(m.title)}” · ` : ""}${m.designed ? `${m.versions} version${m.versions > 1 ? "s" : ""}` : "Not designed yet"} · ${ago(m.updated)}</div>
-    <div class="mod-a"><button class="link" data-act="open">Open</button>${m.designed ? `<button class="link" data-act="video">Make video</button>` : ""}<button class="link rm" data-act="del">Delete</button></div></article>`).join("");
+    <div class="mod-a"><button class="link" data-act="open">Open</button>${m.designed ? `<button class="link" data-act="video">Make video</button>` : ""}<button class="link" data-act="copy" title="A copy with its script, slides and every version, to try something without touching this one">Make a copy</button><button class="link rm" data-act="del">Delete</button></div></article>`).join("")
+    || `<p class="mod-none">No module matches “${esc($("#modSearch").value.trim())}”.</p>`;
+  const more = $("#modMore"), hidden = found.length - MODS_SHOWN; more.hidden = !!q.length || hidden <= 0;
+  more.textContent = W.allMods ? "Show fewer" : `View ${hidden} more`;
 }
+$("#modSearch").addEventListener("input", drawModules);
+$("#modMore").addEventListener("click", () => { W.allMods = !W.allMods; drawModules(); });
 $("#modList").addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if(!b) return;
   const id = b.closest(".mod").dataset.id;
   if(b.dataset.act === "open") location.hash = `#write/${encodeURIComponent(id)}`;
+  if(b.dataset.act === "copy"){ b.disabled = true; try{ const r = await post(`/api/projects/${id}/copy`, {}); $("#modSearch").value = ""; await loadModules(); toast(`Made “${r.name}”. It's first in your modules.`); }catch(err){ toast(err.message); b.disabled = false; } }
   if(b.dataset.act === "video"){ try{ showUpload(await post(`/api/projects/${id}/to-video`, {})); location.hash = "#create"; }catch(err){ toast(err.message); } }
   if(b.dataset.act === "del" && confirm("Delete this module and all its versions? Videos you've made from it are not affected.")){
     await api(`/api/projects/${id}`, {method: "DELETE"}); if(W.project === id){ draft.pending = null; location.hash = "#write"; } loadModules();

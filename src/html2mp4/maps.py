@@ -43,7 +43,7 @@ def _get(url, timeout=20):
 
 def places_in(text):
     """'Mountain View, CA · Bangalore, India' -> ['Mountain View, CA', 'Bangalore, India']."""
-    return [p.strip(" .") for p in SPLIT.split(text or "") if p.strip(" .")]
+    return [p.strip(" .") for p in SPLIT.split(DOTS.sub("", text or "")) if p.strip(" .")]
 
 
 def geocode(place):
@@ -124,6 +124,14 @@ def _pin(draw, x, y, s):
     draw.polygon([(x, y), (cx - r * 0.82, cy + r * 0.55), (cx + r * 0.82, cy + r * 0.55)], fill=PIN)
     draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=PIN)
     draw.ellipse([cx - r * 0.38, cy - r * 0.38, cx + r * 0.38, cy + r * 0.38], fill=(255, 255, 255))
+
+
+DOTS = re.compile(r"^\s*dots?\s*:\s*", re.I)
+
+
+def wants_dots(text):
+    """"Map: dots: Mountain View, California · Bangalore, India": the world as dots with glowing pins, instead of a street map."""
+    return bool(DOTS.match(text or ""))
 
 
 def wants_route(text): return bool(ARROW.search(text or ""))

@@ -61,6 +61,14 @@ def thread(target, *args, **kwargs):
     return t
 
 
+def bound(fn):
+    """`fn`, working in the current workspace on whatever thread it is called (a thread pool's threads start without one)."""
+    ws = _current.get()
+    def run(*args, **kwargs):
+        with using(ws): return fn(*args, **kwargs)
+    return run
+
+
 def mine(job):
     """Whether a job (a dict with an "owner") belongs to whoever is asking. On a laptop everything is everyone's."""
     ws = _current.get()

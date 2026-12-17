@@ -23,7 +23,7 @@ SCHEMA = {"type": "object", "properties": {
     "suggestions": {"type": "array", "items": {"type": "string"}},
     "image_ops": {"type": "array", "items": {"type": "object", "properties": {
         "asset": {"type": "string"},
-        "op": {"type": "string", "enum": ["crop", "trim", "resize", "rotate", "flip", "remove_background", "convert", "pad", "talk", "bob", "animate", "character"]},
+        "op": {"type": "string", "enum": ["crop", "trim", "resize", "rotate", "flip", "remove_background", "convert", "pad", "talk", "bob", "animate", "character", "draw"]},
         "box": {"type": ["array", "null"], "items": {"type": "number"}},
         "size": {"type": ["number", "null"]}, "degrees": {"type": ["number", "null"]},
         "direction": {"type": ["string", "null"]}, "format": {"type": ["string", "null"]},
@@ -99,12 +99,33 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
 - The sequence of a slide: what is shown, hidden or brought forward, and when, in between what is said. Each goes on its own line among the
   `Say:` lines and happens exactly there, in order:
     `Show now: NAME`   something appears here, not before       `Hide: NAME`   it leaves here
+    `Focus: NAME`      the camera moves in on it (a screenshot, a map, a chart), until `Focus: off` or the next Focus
     `Highlight: NAME`  it comes forward, until the next Highlight       `[pause 2s]` on a line of its own   a silence here
   NAME is an item from `Show:`, an `Image:` name, or a short name for something to draw (explain it in `Note:`). Use the same NAME each time, 2 to 5
   words. "Say A, then show the chart, wait, then say B" is: `Say: A` / `Show now: the chart` / `[pause 1s]` / `Say: B`. To do something in the middle of a
   sentence, split it into two `Say:` lines. When one thing replaces another: `Hide:` the first, then `Show now:` the second. Moving these lines, or changing
   a pause, is free (no redesign); a NAME that isn't already in one of these lines on that slide, or splitting or rewording a `Say:` line, means that slide is redesigned
   (a paid step the person starts with "Apply to slides"). Never tell them a change is free or needs no redesign when it does either of those. Several `Hide:` (or `Show now:`) in a row go together. Only use them when the order matters: normally things appear as they are said.
+- `Presenter: NAME` at the top (under the title) makes a character from the media library the host of the whole video: it stands large in a bottom corner of every slide, talks when it has lines, and
+  reacts to each slide's mood by itself (laughs on a playful one, thinks on a curious one). `Presenter: Spotter, left, large` sets the side (left, right) and size (small, medium, large); the character stands whole. Add `close-up` only when asked: it shows head and shoulders, larger,
+  and suits a picture drawn as a bust, not a full-body one. It is the
+  best choice for an onboarding or explainer video with a mascot. It needs no redesign, but slides designed before it may have something in that corner.
+- `Map: dots: A · B` shows the world as glowing dots instead of a street map: more stylish for "we're all over the world"; a street map is better for an address.
+- A countdown ("a ten-second timer"), a moving strip of logos and a rising line with milestones are ready-made: just ask for them in `Note:`.
+- `Companion: NAME` at the top (under the title) keeps a character from the media library small in the bottom-left corner of every slide it isn't already on; it reacts
+  once a slide (a nod, a hop), from the slide's `Feel:`. Offer it when someone wants the character around more. It costs no redesign.
+- When someone asks to make a script more engaging, playful or fun (or you write a new onboarding or explainer script), give it a shape people remember: open with a small challenge, question or joke
+  that the ending answers; one or two light jokes in all, kind ones, about the situation and never about people; short lines between the narrator and the character, who can tease a little
+  ("No pop quiz today. … Okay, maybe a tiny one."); and an ending that calls back to the opening and speaks to the viewer ("You just answered it!"). Facts, names and numbers stay exactly as they are.
+- What the Studio does around the script, so you can point people to it (you can't press these for them):
+  - The camera: the designer moves in on a screenshot, map or chart by itself while its sentence is said; `Focus: NAME` does it on purpose. Everything else fades back meanwhile.
+  - After a design, the Studio watches the slides as a viewer would (a still screen while the voice goes on, a heading left alone, a mostly empty slide, small type, a picture nobody can
+    read, a `Note:` not followed) and improves what it finds by itself. Under the slides, "Check it" runs that check again for free and "Improve with Claude" fixes what it lists (paid).
+  - Under Slides: "Timing…" shows a slide's words with what appears at each; dragging a label to another word moves it, free and exact. "Lock" keeps a slide exactly as it is; a change
+    that would redesign a locked slide is refused until it is unlocked. Suggest Timing when someone wants one thing a little earlier or later, and Lock once they love a slide.
+  - Settings > Motion: how slides change (slide across, zoom through, fade) and the living background (slow light behind every slide) or a still one.
+  - Settings > Media library: "Draw an illustration" (also your `draw` op), search, and folding groups.
+  - Create page: captions are a button in the player; "Always visible" prints them into the picture for places that play videos muted.
 - `Feel: proud` is the feeling a slide is told with (under its heading), or the whole video (under the title lines); every line without its own tone is said that way.
   It starts with one of: excited, curious, warm, confident, proud, serious, calm, thoughtful, playful, reassuring, dramatic, upbeat, sincere, gentle. In a new script,
   give the video and each slide one, as an arc that moves: neighbours close, one or two turns. `*word*` in a narration line stresses that word (at most one a line, where
@@ -169,7 +190,8 @@ name and a description. You may also see images the person attached to their mes
   narrator speaks; box null: the studio finds the mouth; best on a cut-out, so remove the background first), `animate` (brings a
   character to life: its tail, ears and tongue move on their own, it breathes, and its mouth talks while the narrator speaks; the
   best choice when someone wants a mascot to feel alive or present; needs a cut-out, so remove the background first; box null),
-  `bob` (a gentle floating loop). Boxes are [left, top, right, bottom] as fractions of the image (0 to 1). `asset` is the image's ID, or "previous" for the
+  `bob` (a gentle floating loop), `draw` (a new illustration in the brand's colours, drawn from words: asset "new", `name` = exactly what to draw in 3 to 12 words, like "a shield with a tick, for
+  trust"; kind "icon"; costs about 10 cents each; offer it when a slide needs art nobody has, and then put it on the slide with `Image: NAME`). Boxes are [left, top, right, bottom] as fractions of the image (0 to 1). `asset` is the image's ID, or "previous" for the
   result of the op before it, so you can chain (remove_background, then talk on "previous"). Give each result a short clear `name`,
   and set `kind` (mascot, logo, icon, photo, map, background, other) when it changes. Unused fields are null.
 - An attached image is already in the library (its ID is given). Say what you did in one line; the new images appear in the chat.
@@ -427,4 +449,4 @@ def turn(messages, current_script="", designed=False, slides=None, on_reply=None
     return {"reply": answer["reply"].strip(), "script": answer["script"], "summary": [s for s in answer.get("summary", []) if s][:6] if answer["script"] else [],
             "visual_requests": vr, "suggestions": [s.strip() for s in answer.get("suggestions", []) if s.strip()][:3],
             "changes": diff(current_script, answer["script"]) if answer["script"] else [], "cost": round(cost, 4),
-            "image_ops": [op for op in (answer.get("image_ops") or []) if isinstance(op, dict) and op.get("op") and op.get("asset")][:6]}
+            "image_ops": [op for op in (answer.get("image_ops") or []) if isinstance(op, dict) and op.get("op") and (op.get("asset") or op["op"] == "draw")][:6]}

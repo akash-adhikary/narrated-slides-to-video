@@ -74,10 +74,11 @@ def _unique_name(name, items, exclude=None):
     return out
 
 
-def update(item_id, name=None, kind=None, description=None, speaker=None, voice=None):
+def update(item_id, name=None, kind=None, description=None, speaker=None, voice=None, looks=None):
     with _lock:
         items = listing(); it = next((i for i in items if i["id"] == item_id), None)
         if it is None: raise MediaError("That image isn't in the library.")
+        if looks is not None: it["looks"] = looks if looks in ("left", "right") else ""
         if name is not None:
             name = re.sub(r"\s+", " ", name).strip()
             if not name: raise MediaError("Give the image a name.")

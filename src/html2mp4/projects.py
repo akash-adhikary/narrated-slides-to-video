@@ -233,5 +233,16 @@ def restore(pid, n):
     return save_version(pid, html, data.get("slides"), f"Restored version {n}", script_text=data.get("script", p["script"]))
 
 
+def copy(pid, name=None):
+    """A copy of a module with everything in it: script, draft, every version, its conversation. Changing one never touches the other."""
+    p = _read(pid)
+    if not p: raise ValueError("That module wasn't found.")
+    name = unique_name(clean_name(name or f"{p['name']} (copy)"[:80])); base, new, n = slugify(name), slugify(name), 2
+    while folder(new).exists(): new, n = f"{base}-{n}", n + 1
+    shutil.copytree(folder(pid), folder(new))
+    q = _read(new); q.update(id=new, name=name, created=time.time(), updated=time.time()); _write(q)
+    return q
+
+
 def delete(pid):
     shutil.rmtree(folder(pid), ignore_errors=True)

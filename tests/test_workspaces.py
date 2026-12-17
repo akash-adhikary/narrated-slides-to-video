@@ -224,3 +224,62 @@ def test_a_library_change_lands_in_the_persons_own_library(two, monkeypatch):
         own, notes = media.import_bundle(z)
         assert any("more smoothly" in n for n in notes) and media.path(own).parent == mine and media.path(own).exists()
     assert not shared.exists()
+
+
+SCRIPT = "# Title: Trial\n\n## Slide 1: One\nSay: Hello there everyone.\n\n## Slide 2: Two\nSay: This is the second one.\n"
+
+
+def test_the_new_module_actions_are_only_the_owners(two):
+    """Watching, improving, timing, locking and copying a module, and asking what a change would redesign."""
+    (people, root) = two; alice, bob = people["alice"][0], people["bob"][0]
+    pid = alice.post("/api/projects", json={"name": "Trial"}, headers=H).json()["id"]
+    home = root / "users" / str(people["alice"][1]["id"]) / "modules"
+    ws = workspace.for_user(people["alice"][1])
+    with workspace.using(ws):
+        projects.set_script(pid, SCRIPT); m = studio.parse_or_422(SCRIPT)
+        slides = {f"s{i}": {"id": f"s{i}", "layout": "text", "summary": "", "css": "", "html": f'<div data-c="0"><h2>{t}</h2></div>'} for i, t in ((1, "One"), (2, "Two"))}
+        projects.save_version(pid, studio.compose.basic_module(m, config.brand(), script_text=SCRIPT), slides, "First design")
+    before = {f: f.read_bytes() for f in home.rglob("*") if f.is_file()}
+    base = f"/api/projects/{pid}"
+    assert bob.get(f"{base}/watch").status_code == 404
+    assert bob.post(f"{base}/improve", json={}, headers=H).status_code == 404
+    assert bob.get(f"{base}/slides/s1/timing").status_code == 404
+    assert bob.put(f"{base}/slides/s1/timing", json={"changes": {}}, headers=H).status_code == 404
+    assert bob.put(f"{base}/slides/s1/lock", json={"locked": True}, headers=H).status_code == 404
+    assert bob.post(f"{base}/copy", json={}, headers=H).status_code == 404
+    changed = SCRIPT.replace("second one", "second and last one, quite different")
+    assert "redesigns" not in bob.post("/api/write/parse", json={"script": changed, "project_id": pid}, headers=H).json()
+    assert {f: f.read_bytes() for f in home.rglob("*") if f.is_file()} == before                 # and nothing of Alice's changed
+    assert alice.post("/api/write/parse", json={"script": changed, "project_id": pid}, headers=H).json()["redesigns"] == 1
+    assert alice.get(f"{base}/slides/s1/timing").status_code == 200
+    assert alice.put(f"{base}/slides/s1/lock", json={"locked": True}, headers=H).json() == {"locked": True}
+    made = alice.post(f"{base}/copy", json={}, headers=H).json()["id"]
+    assert made != pid and (home / made / "project.json").exists()                              # the copy is in her folder
+    assert bob.get("/api/projects").json() == [] and bob.get(f"/api/projects/{made}").status_code == 404
+
+
+def test_a_drawn_illustration_lands_in_the_persons_own_library(two, monkeypatch):
+    (people, root) = two; alice, bob = people["alice"][0], people["bob"][0]
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 480"><circle cx="240" cy="240" r="200" fill="#2770ef"/></svg>'
+    monkeypatch.setattr(config, "api_key_status", lambda: {"set": True})
+    monkeypatch.setattr(studio.illustrate.ai, "structured", lambda *a, **k: ({"svg": svg, "alt": "a circle"}, {}))
+    monkeypatch.setattr(studio.illustrate.ai, "cost", lambda u: 0.02)
+    r = alice.post("/api/media/draw", json={"what": "a circle, for unity"}, headers=H); assert r.status_code == 200, r.text
+    iid = r.json()["item"]["id"]
+    assert (root / "users" / str(people["alice"][1]["id"]) / "media").is_dir() and bob.get("/api/media").json()["items"] == []
+    assert alice.get(f"/api/media/{iid}/file").status_code == 200 and bob.get(f"/api/media/{iid}/file").status_code == 404
+
+
+def test_only_an_admin_changes_the_background_and_the_transition(two):
+    (people, _) = two; auth.update_user(people["alice"][1]["id"], None, is_admin=True) ; alice, bob = people["alice"][0], people["bob"][0]
+    for name, value in (("background", "still"), ("transition", "fade"), ("motion", "calm")):
+        assert bob.put(f"/api/settings/{name}", json={"value": value}, headers=H).status_code == 403
+        assert alice.put(f"/api/settings/{name}", json={"value": value}, headers=H).status_code == 200
+
+
+def test_slides_designed_side_by_side_use_their_owners_library(tmp_path):
+    from html2mp4 import design
+    ws = {"user_id": 7, "username": "x", "root": str(tmp_path / "7")}; seen = []
+    def make(batch, name): seen.append(media._dir()); return batch, {"slides": []}
+    with workspace.using(ws): design._run_batches(None, [["s1"], ["s2"], ["s3"]], make, {}, str, parallel_ok=True)
+    assert seen == [tmp_path / "7" / "media"] * 3
