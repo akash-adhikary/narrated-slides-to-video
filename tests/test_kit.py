@@ -53,9 +53,9 @@ def rex(tmp_path, monkeypatch):
 
 
 def test_the_presenter_is_on_every_slide_reacts_and_talks(tmp_path, monkeypatch):
-    it = rex(tmp_path, monkeypatch); m = script.parse(T); assert script.presenter_of(m) == ("Rex", "left", 320, False) and script.presenter_of(script.parse(T.replace("large", "close-up"))) == ("Rex", "left", 312, True)
+    it = rex(tmp_path, monkeypatch); m = script.parse(T); assert script.presenter_of(m) == ("Rex", "right", 320, False) and script.presenter_of(script.parse(T.replace("large", "close-up"))) == ("Rex", "right", 312, True)
     body = '<h2 class="t-heading" data-c="0">A</h2>'; page = compose.assemble(m, config.brand(), [("a", body), ("b", body + f'<img data-asset="{it["id"]}" alt="Rex" data-c="0">')])
-    assert page.count("h2m-presenter left") == 1 and 'data-away="s2"' in page and '["Rex", "laugh", "along"]' in page and not [x for x in compose.check_detailed(page, m) if "Rex" in x[1]]
+    assert page.count("h2m-presenter right") == 1 and 'data-away="s2"' in page and '["Rex", "laugh", "along"]' in page and not [x for x in compose.check_detailed(page, m) if "Rex" in x[1]]
     def run(pg):
         out = [pg.evaluate("__html2mp4.actors()")]
         for si in (0, 1): pg.evaluate(f"__html2mp4.show({si},0,{si * 5},0)"); pg.evaluate(f"__html2mp4.frame({si * 5 + 2})"); out.append(pg.evaluate("+getComputedStyle(document.querySelector('.h2m-presenter')).opacity"))
@@ -68,7 +68,7 @@ def test_the_presenter_is_on_every_slide_reacts_and_talks(tmp_path, monkeypatch)
 def test_the_designer_leaves_the_presenter_and_their_corner_alone(tmp_path, monkeypatch):
     rex(tmp_path, monkeypatch); fake = FakeClaude(); monkeypatch.setattr(ai, "structured", fake)
     r = design.design(script.parse(T), config.brand(), polish=False); t = fake.requests[0]["text"]
-    assert "Rex presents this whole video" in t and "standing in the bottom-left corner" in t and "836x560" in t and "show it with" not in t and not [i for i in r["issues"] if i.kind == "character"]
+    assert "Rex presents this whole video" in t and "standing in the bottom-right corner" in t and "836x560" in t and "show it with" not in t and not [i for i in r["issues"] if i.kind == "character"]
 
 
 def test_the_background_lives_unless_it_is_asked_not_to():
@@ -126,3 +126,22 @@ def test_what_is_hidden_is_found(tmp_path, monkeypatch):
 def test_a_character_that_only_speaks_on_the_title_slide_stands_beside_the_title(tmp_path, monkeypatch):
     rex(tmp_path, monkeypatch); m = script.parse("Title: T\nSay: Hi.\nRex say: Hello.\n## A\nSay: One.\n"); page = compose.assemble(m, config.brand(), [("a", "<p>x</p>")])
     x = opened(tmp_path, page, ["s0", "s1"], lambda pg: (pg.evaluate("__html2mp4.show(0,0,0,0)"), pg.evaluate("__html2mp4.frame(5)"), pg.evaluate("document.querySelector('.title-actor').getBoundingClientRect().left"))[2]); assert x > 700
+
+
+def test_a_character_is_never_on_the_left(tmp_path, monkeypatch):
+    from html2mp4 import watch
+    it = rex(tmp_path, monkeypatch); m = script.parse("Title: T\nCompanion: Rex\n## A\nSay: One here.\n"); page = compose.assemble(m, config.brand(), [("a", "<p>x</p>")])
+    x = lambda h: opened(tmp_path, h, ["s1"], lambda pg: (pg.evaluate("__html2mp4.show(0,0,0,0)"), pg.evaluate("__html2mp4.frame(3)"), pg.evaluate("[document.querySelector('.h2m-companion').getBoundingClientRect().left, document.querySelector('.slide-foot').lastElementChild.getBoundingClientRect().left]"))[2])
+    assert x(page)[0] > 1100
+    old = page.replace("right:12px;bottom:10px;width:92px;z-index:3} .h2m-companion > *{width:100%}\n.slide:has(> .h2m-companion) .slide-foot{flex-direction:row-reverse}", "left:12px;bottom:10px;width:92px;z-index:3} .h2m-companion > *{width:100%}")
+    assert old != page and x(old)[0] < 20 and x(compose.refresh_media(old))[0] > 1100                      # a module made before is put right when it is shown or made into a video
+    m = script.parse("Title: T\nVoice: Rex = Puppy\n## A\nRex say: One here.\n"); on = lambda css: [i.kind for i in watch.watch(compose.assemble(m, config.brand(), [("a", f'<img data-asset="{it["id"]}" alt="Rex" data-c="0" style="width:300px;margin-left:{css}px">')]), m)["issues"]]
+    assert "facing" in on(0) and "facing" not in on(780)
+
+
+def test_there_is_only_one_of_a_character_on_a_slide(tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    rex(tmp_path, monkeypatch); b = io.BytesIO(); Image.new("RGBA", (40, 40), (9, 9, 9, 99)).save(b, "PNG"); pose = media.add(b.getvalue(), "p.png", name="Rex waving", kind="mascot")
+    m = script.parse("Title: T\nCompanion: Rex\n## A\nSay: One.\n## B\nSay: Two.\n"); page = compose.assemble(m, config.brand(), [("a", f'<img data-asset="{pose["id"]}" alt="" data-c="0">'), ("b", "<p>x</p>")])
+    assert page.count('<div class="h2m-companion">') == 1 and page.index('id="s2"') < page.index('<div class="h2m-companion">')

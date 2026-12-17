@@ -90,7 +90,7 @@ The rules are few:
 | `Note: …` | direction | A hint for the slide designer. Never shown or spoken. |
 | `Hold: 3` | direction | The finished slide stays up 3 seconds longer. |
 | `Voice: Spotter = Puck` | direction | The voice a character uses in this script. |
-| `Presenter: Spotter` | direction | At the top: the character hosts the whole video from a corner. `left`/`right`, `small`/`medium`/`large`, `close-up`. |
+| `Presenter: Spotter` | direction | At the top: the character hosts the whole video from the bottom-right corner. `small`/`medium`/`large`, `close-up`. |
 | `Companion: Spotter` | direction | At the top: the character sits small in the corner of every slide it isn't on. |
 | `// …` | comment | For you only. Ignored completely. |
 

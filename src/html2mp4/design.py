@@ -123,7 +123,7 @@ only pictures you can use: `<img data-asset="ID" alt="what it shows" class="..."
   A step marked "(NAME says this: voice only)" is spoken aloud by the character and its words must NOT appear anywhere on the slide: no
   speech bubble, no caption, no quote, not even reworded. Only a step marked "(NAME says this and it is PRINTED)" is shown, word for word,
   in a speech bubble beside the character, appearing with data-c set to that step's number. Show the character large enough to be a real
-  presence (about 40 percent of the slide's height or more), on its own side and anchored to the bottom or a corner, appearing with
+  presence (about 40 percent of the slide's height or more), always on the RIGHT side (our characters look to the left, into the slide) and anchored to the bottom or the bottom-right corner, appearing with
   data-c="0" so it is already there when it first speaks or acts; keep the space around it clear (it jumps and waves). The actions listed
   for a slide ("before step 3: wave") need nothing drawn: they play on the character itself. Where only the narrator speaks it can be smaller.
 - A "video clip" plays silently from the moment its slide appears: put it in a rounded panel (a cut-out clip can stand on the
@@ -305,7 +305,7 @@ def _scenes_text(module, ids):
             for who in s.cast():
                 it = media.actor(who); lead = script.presenter_of(module)
                 if it and lead and who.casefold() == lead[0].casefold(): lines.append(f"{who} speaks or acts here as the presenter (already on screen: don't draw them)."); continue
-                if it and it.get("looks") in ("left", "right"): lines.append(f"{who} looks to the {it['looks']}: put them on the {'right' if it['looks'] == 'left' else 'left'} of the slide, so they look at the content and never away from it.")
+                if it: lines.append(f"{who} looks to the left, so they ALWAYS stand on the right side of the slide with the content on their left: never on the left or in the middle, where they would have their back to it.")
                 lines.append(f"Character on this slide: {who}" + (f" (image ID `{it['id']}`: show it with <img data-asset=\"{it['id']}\" alt=\"{who}\" ...>)" if it else
                                                                  " (there is no library image for it yet: leave it out)"))
         lines.append("Narration steps:")
@@ -720,7 +720,7 @@ def _character_issues(module, slides):
     return out
 
 
-WATCHED = ("still", "empty", "small", "unreadable", "presenter")
+WATCHED = ("still", "empty", "small", "unreadable", "presenter", "facing")
 
 
 def _critique(run, module, brand_text, shots, slides, moments=None):

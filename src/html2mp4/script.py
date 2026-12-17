@@ -108,11 +108,12 @@ PRESENTER_SIZES = {"small": 190, "medium": 250, "large": 320}      # how wide th
 
 
 def presenter_of(module):
-    """(name, side, width in px, close-up?) of the character that presents the whole video, or None: "Spotter", "Spotter, left", "Spotter, right, large", "Spotter, close-up"."""
+    """(name, side, width in px, close-up?) of the character that presents the whole video, or None: "Spotter", "Spotter, large", "Spotter, close-up".
+    Always on the right: our characters look to the left, so on the left they would have their back to the slide."""
     parts = [x.strip() for x in (getattr(module, "presenter", "") or "").split(",") if x.strip()]
     if not parts: return None
     rest = [x.lower() for x in parts[1:]]; close = any(x.replace(" ", "-") in ("close-up", "closeup") for x in rest)
-    return parts[0], "left" if "left" in rest else "right", round(next((w for k, w in PRESENTER_SIZES.items() if k in rest), 250) * (1.25 if close else 1)), close
+    return parts[0], "right", round(next((w for k, w in PRESENTER_SIZES.items() if k in rest), 250) * (1.25 if close else 1)), close
 
 
 def presenter_zone(lead):

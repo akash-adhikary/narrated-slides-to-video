@@ -79,7 +79,7 @@
   async function lib(){ if(!library){ try{ const r = await api("/api/media"); const items = Array.isArray(r) ? r : (r.items || []);
     library = {images: items.filter(i => !i.action_of).map(i => i.name), chars: [...new Set(items.filter(i => i.speaker).map(i => i.speaker))]}; }catch(e){ library = {images: [], chars: []}; } }
     setTimeout(() => library = null, 60000); return library; }
-  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Show now: ", "make something appear right here"], ["Focus: ", "move the camera in on something; Focus: off goes back"], ["Presenter: ", "a character that hosts the whole video, e.g. Spotter, left, large"], ["Companion: ", "keep a character in the corner of every slide"], ["Hide: ", "make it leave right here"], ["Highlight: ", "bring it forward right here"],
+  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Show now: ", "make something appear right here"], ["Focus: ", "move the camera in on something; Focus: off goes back"], ["Presenter: ", "a character that hosts the whole video, e.g. Spotter, large"], ["Companion: ", "keep a character in the corner of every slide"], ["Hide: ", "make it leave right here"], ["Highlight: ", "bring it forward right here"],
     ["[pause 2s]", "a silence right here"], ["Image: ", "a picture from the media library; add @ \"words\" to show it as they are said"],
     ["Map: ", "places on a real map (→ for a route)"], ["Note: ", "a hint for the designer"], ["Feel: ", "the feeling this slide is told with, e.g. proud"], ["Hold: ", "seconds the slide stays up"], ["## ", "a new slide"],
     ["// ", "a comment"], ["Voice: ", "a character's voice: Name = voice"]];

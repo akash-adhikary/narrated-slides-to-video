@@ -96,7 +96,8 @@ html[data-transition=push] .slide{{transform:translateX(220px)}} html[data-trans
 html[data-transition=zoom] .slide{{transform:scale(.86)}} html[data-transition=zoom] .slide.past{{transform:scale(1.16)}}
 html[data-transition] .slide.active{{transform:none}}
 .slide-body{{position:absolute;left:80px;right:80px;top:64px;bottom:96px;transform-origin:0 0}}
-.h2m-companion{{position:absolute;left:12px;bottom:10px;width:92px;z-index:3}} .h2m-companion > *{{width:100%}}
+.h2m-companion{{position:absolute;right:12px;bottom:10px;width:92px;z-index:3}} .h2m-companion > *{{width:100%}}
+.slide:has(> .h2m-companion) .slide-foot{{flex-direction:row-reverse}}
 [data-c]{{opacity:0;transform:translateY(14px);transition:opacity .7s ease var(--d,0s), transform .7s cubic-bezier(.2,.7,.2,1) var(--d,0s), filter .7s ease var(--d,0s), clip-path .8s cubic-bezier(.4,0,.2,1) var(--d,0s)}}
 [data-c].on{{opacity:1;transform:none;filter:none}}
 h1,h2,h3{{font-family:var(--hfont);font-weight:600;letter-spacing:-.02em;line-height:1.1}}
@@ -897,6 +898,9 @@ def refresh_media(page):
         try: sexes = {k: voice_sex(v) for k, v in json.loads(m.group(1)).items()}
         except ValueError: sexes = None
         if sexes is not None: out = out[:m.end()] + f"var voiceSex = {json.dumps(sexes, ensure_ascii=False)};\n" + out[m.end():]
+    # a character stands on the right, looking into the slide: pages made when the companion was on the left (its back to the content) are moved over
+    out = out.replace(".h2m-companion{position:absolute;left:12px;bottom:10px;width:92px;z-index:3} .h2m-companion > *{width:100%}",
+                      ".h2m-companion{position:absolute;right:12px;bottom:10px;width:92px;z-index:3} .h2m-companion > *{width:100%}\n.slide:has(> .h2m-companion) .slide-foot{flex-direction:row-reverse}")
     out = media.refresh_jaws(_refresh_delivery(out))
     return re.sub(r'(\.h2m-sprite\.h2m-char\[data-speaker=("[^"]*")\])::after\{opacity:1\}', r"\1{background-position-y:100%}", out)
 
@@ -1010,6 +1014,12 @@ REACTIONS = (("playful funny cheeky", ("big laugh", "laugh", "hop")), ("excited 
              ("curious puzzled thoughtful", ("think", "wiggle")), ("warm friendly smile", ("wag", "wink", "nod")))       # how a companion takes a slide, from its Feel: line
 
 
+def pictured(inner, who):
+    """Is there another picture of this character on the slide ("Spotter waving")? Two of them at once looks like a mistake."""
+    from html2mp4 import media
+    return any((i or {}).get("kind") == "mascot" and who.casefold() in i["name"].casefold() for i in map(media.get, media.asset_ids(inner)))
+
+
 def companion_reacts(cast, module, i, motions):
     """The companion moves once on a slide, as its second sentence starts. Nothing waits for it: it happens under the narration ("along")."""
     s, who = module.slides[i], module.companion; feel = (s.feel or module.feel or "").lower()
@@ -1055,9 +1065,7 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
         extra = f'<img data-asset="{esc(actor["id"])}" class="title-actor" alt="{esc(who)}" data-c="0" data-d="0.4">' if actor else ""
         inner = media.resolve(extra, clips=cast["by_slide"].get("s0", {}), defs=defs)[0] if extra else ""
         sections.append(f'<section class="slide title-slide{" has-actor" if actor else ""}" id="s0">{title_slide(module, brand)}{inner}{_footer(brand, -1, 0)}</section>')
-    from html2mp4 import config, facing, kit, script
-    def looking(it, name, side):                                         # the character as it looks into the slide from that side, as something resolve() can show
-        v = facing.facing(it, side); return v["id"], (lambda iid: v if iid == v["id"] else media.get(iid))
+    from html2mp4 import config, kit, script
     lead = script.presenter_of(module); host = media.actor(lead[0]) if lead else None; away = []
     if host:
         have = media.actions_of(host); clips = {a for a in (host.get("actions") or {}) if a in have}
@@ -1067,17 +1075,17 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
     mate = media.actor(module.companion) if getattr(module, "companion", "") else None
     for i, (layout, inner) in enumerate(slides):
         inner = kit.expand(inner, config.logo_for(brand) or "")
-        with_mate = mate and not (host and host["id"] == mate["id"]) and module.companion not in module.slides[i].cast() and f'data-asset="{mate["id"]}"' not in inner
+        with_mate = mate and not (host and host["id"] == mate["id"]) and module.companion not in module.slides[i].cast() and f'data-asset="{mate["id"]}"' not in inner and not pictured(inner, module.companion)
         if with_mate: companion_reacts(cast, module, i, media.MOTIONS)
         inner = media.resolve(inner, clips=cast["by_slide"].get(f"s{i + 1}", {}), defs=defs)[0]       # library images go into the page itself, so it travels with them
         corner = ""
-        if with_mate: mid, find = looking(mate, module.companion, "left"); corner = '<div class="h2m-companion">' + media.resolve(f'<img data-asset="{esc(mid)}" alt="{esc(module.companion)}">', lookup=find, clips={module.companion: set()}, defs=defs)[0] + "</div>"
+        if with_mate: corner = '<div class="h2m-companion">' + media.resolve(f'<img data-asset="{esc(mate["id"])}" alt="{esc(module.companion)}">', clips={module.companion: set()}, defs=defs)[0] + "</div>"
         sections.append(f'<section class="slide {esc(layout)}" id="s{i + 1}"><div class="slide-body">{inner}</div>{corner}'
                         f'{_footer(brand, i, total)}</section>')
     stage_class, before = "", kit.living() if config.background() == "living" and motion != "calm" else ""
     if host:
         acting = set(cast["clips"].get(lead[0], set())); stage_class = f' class="with-presenter-{lead[1]}" style="--pz:{script.presenter_zone(lead)}px"'
-        hid, find = looking(host, lead[0], lead[1]); pic = media.resolve(f'<img data-asset="{esc(hid)}" alt="{esc(lead[0])}">', lookup=find, clips={lead[0]: acting}, defs=defs)[0]
+        pic = media.resolve(f'<img data-asset="{esc(host["id"])}" alt="{esc(lead[0])}">', clips={lead[0]: acting}, defs=defs)[0]
         sections.append(f'<div class="slide active h2m-presenter {lead[1]}" data-away="{" ".join(away)}" style="--pw:{lead[2]}px{f";--pb:-{lead[2] * .3:.0f}px" if lead[3] else ""}">{pic}</div>')
     scene_js = scenes_js(module)
     pictures_css = "\n".join(f".h2m-pic-{k}{{background-image:url({v})}}" for k, v in defs.items())
