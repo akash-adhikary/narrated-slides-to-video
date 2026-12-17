@@ -478,7 +478,22 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
             try: _synthesize_todo(todo, v, speed, key, lambda f, d=done, n=len(todo): progress((d + f * n) / max(1, total)), lambda t: spoken(t, pronounce), need, *extra)
             except cloudvoice.VoiceServiceError as e: e.voice = v; raise       # which voice ran out (the narrator's or a character's)
         done += len(todo)
-    return [[sf.read(clip_path(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0] for ci in range(len(sc["chunks"]))] for sc in scenes]
+    return [[level(sf.read(clip_path(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0], chunk_voice(sc, ci, voice))
+             for ci in range(len(sc["chunks"]))] for sc in scenes]
+
+
+LEVEL, GIVE = -20.0, 2.5                                               # dB: how loud a sentence is, and how much louder or softer a feeling may make it
+
+
+def level(a, voice):
+    """A sentence at an even loudness. The online voices act, and now and then one comes back so soft it would be lost under the music, or far louder than
+    its neighbours. What a feeling does to the voice is kept, within a couple of decibels (a whisper may be softer). Voices on this computer are even already."""
+    if not cloudvoice.online(voice) or len(a) < TTS_SR // 10: return a
+    n = TTS_SR // 50; e = np.sqrt(np.mean(np.square(a[:len(a) // n * n].reshape(-1, n)), axis=1)); said = e[e > max(0.1 * float(np.percentile(e, 95)), 1e-5)]
+    if not len(said): return a
+    off = 20 * np.log10(float(np.sqrt(np.mean(np.square(said))))) - LEVEL; low = 7.0 if {"whispers", "whispering"} & set(voice_tone(voice)) else GIVE
+    gain = 10 ** ((max(-low, min(GIVE, off)) - off) / 20)
+    return (a * min(gain, 0.97 / max(float(np.abs(a).max()), 1e-6))).astype(np.float32) if abs(gain - 1) > 1e-3 else a
 
 
 READING_LETTERS = 1500                                                 # about a minute and a half in one go: steady, and quick to make

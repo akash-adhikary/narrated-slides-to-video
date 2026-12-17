@@ -68,3 +68,11 @@ def test_one_slide_can_be_heard(monkeypatch, tmp_path):
         time.sleep(0.1)
     assert s["status"] == "done" and s["title"] == "One" and s["seconds"] > 2 and [x["id"] for x in got[0]] == ["s1"]                # one slide only, with its pause
     assert c.get(f"/api/write/hear/{j['id']}/audio").headers["content-type"] == "audio/mp4" and c.post("/api/write/hear", json={"script": M, "slide": "s9"}).status_code == 404
+
+
+def test_a_sentence_that_came_back_too_soft_or_loud_is_evened_out():
+    t = np.sin(np.arange(cli.TTS_SR) * 0.06).astype(np.float32); db = lambda a: 20 * np.log10(float(np.sqrt((a ** 2).mean())))
+    soft, loud = cli.level(t * 0.03, "gq:daniel|0|1|warm"), cli.level(t * 0.6, "gq:daniel")
+    assert db(soft) == pytest.approx(-22.5, abs=0.3) and db(loud) == pytest.approx(-17.5, abs=0.3)                     # still a little softer, and a little louder
+    ok = t * 0.15; assert cli.level(ok, "gq:daniel") is ok and cli.level(t * 0.03, "af_heart")[100] == pytest.approx((t * 0.03)[100])
+    assert db(cli.level(t * 0.03, "gq:daniel|0|1|whispers")) < -26 and np.abs(cli.level(np.r_[t * 0.01, np.float32(0.9)], "gq:daniel")).max() <= 0.971
