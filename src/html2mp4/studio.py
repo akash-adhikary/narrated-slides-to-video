@@ -1419,6 +1419,14 @@ def put_chat(pid: str, body: ChatSaveIn):
 def get_project(pid: str, v: int | None = None): return project_view(pid, v)
 
 
+@app.post("/api/projects/{pid}/copy")
+def copy_project(pid: str):
+    """Make a copy of a module, to try something without touching the original."""
+    try: p = projects.copy(pid)
+    except ValueError as e: raise HTTPException(404, str(e))
+    return {"id": p["id"], "name": p["name"]}
+
+
 @app.delete("/api/projects/{pid}")
 def delete_project(pid: str):
     projects.delete(pid); return {"ok": True}

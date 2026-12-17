@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Make a copy** of a module (Write > Your modules): its script, slides and every version, to try something without touching the original.
+- **Your modules** shows the newest six, with **View more** and a search by name or title.
 - **`Presenter: Spotter`** at the top of a script makes a character the host of the whole video: large in a bottom corner of every slide (`left` or `right`; `small`, `medium`, `large`), talking on its lines and reacting to each slide's mood, with its laugh, its thinking face or a nod. Nothing waits for a reaction.
 - **A living background:** slow light and drifting specks behind every slide, so no moment looks frozen (Settings > Motion to turn it off).
 - **Ready-made moving parts** the designer uses from your `Note:`: a countdown that ticks and lands on the logo, a moving strip of logos, a rising line with milestones, and a world map of dots (`Map: dots: Mountain View, California · Bangalore, India`).

@@ -549,17 +549,29 @@ $("#nameForm").addEventListener("submit", async e => {
 });
 
 /* ---------- your modules ---------- */
+const MODS_SHOWN = 6;                                    // the newest few; the rest are behind "View more" and the search
 async function loadModules(){
-  const list = W.list = await api("/api/projects").catch(() => []);
-  $("#modules").hidden = !list.length;
+  W.list = await api("/api/projects").catch(() => []); drawModules();
+}
+function drawModules(){
+  const all = W.list || [], q = $("#modSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const found = all.filter(m => q.every(w => `${m.name} ${m.title || ""}`.toLowerCase().includes(w))), list = q.length || W.allMods ? found : found.slice(0, MODS_SHOWN);
+  $("#modules").hidden = !all.length; $("#modSearch").hidden = all.length <= MODS_SHOWN;
+  $("#modCount").textContent = all.length > MODS_SHOWN ? `${all.length} modules, newest first` : "Saved in your Narrated Videos folder";
   $("#modList").innerHTML = list.map(m => `<article class="mod ${m.id === W.project ? "open" : ""}" data-id="${esc(m.id)}">
     <div class="mod-t">${esc(m.name)}</div><div class="mod-m">${m.title && m.title !== m.name ? `“${esc(m.title)}” · ` : ""}${m.designed ? `${m.versions} version${m.versions > 1 ? "s" : ""}` : "Not designed yet"} · ${ago(m.updated)}</div>
-    <div class="mod-a"><button class="link" data-act="open">Open</button>${m.designed ? `<button class="link" data-act="video">Make video</button>` : ""}<button class="link rm" data-act="del">Delete</button></div></article>`).join("");
+    <div class="mod-a"><button class="link" data-act="open">Open</button>${m.designed ? `<button class="link" data-act="video">Make video</button>` : ""}<button class="link" data-act="copy" title="A copy with its script, slides and every version, to try something without touching this one">Make a copy</button><button class="link rm" data-act="del">Delete</button></div></article>`).join("")
+    || `<p class="mod-none">No module matches “${esc($("#modSearch").value.trim())}”.</p>`;
+  const more = $("#modMore"), hidden = found.length - MODS_SHOWN; more.hidden = !!q.length || hidden <= 0;
+  more.textContent = W.allMods ? "Show fewer" : `View ${hidden} more`;
 }
+$("#modSearch").addEventListener("input", drawModules);
+$("#modMore").addEventListener("click", () => { W.allMods = !W.allMods; drawModules(); });
 $("#modList").addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if(!b) return;
   const id = b.closest(".mod").dataset.id;
   if(b.dataset.act === "open") location.hash = `#write/${encodeURIComponent(id)}`;
+  if(b.dataset.act === "copy"){ b.disabled = true; try{ const r = await post(`/api/projects/${id}/copy`, {}); $("#modSearch").value = ""; await loadModules(); toast(`Made “${r.name}”. It's first in your modules.`); }catch(err){ toast(err.message); b.disabled = false; } }
   if(b.dataset.act === "video"){ try{ showUpload(await post(`/api/projects/${id}/to-video`, {})); location.hash = "#create"; }catch(err){ toast(err.message); } }
   if(b.dataset.act === "del" && confirm("Delete this module and all its versions? Videos you've made from it are not affected.")){
     await api(`/api/projects/${id}`, {method: "DELETE"}); if(W.project === id){ draft.pending = null; location.hash = "#write"; } loadModules();

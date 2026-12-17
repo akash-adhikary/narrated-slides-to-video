@@ -100,3 +100,12 @@ def test_restoring_a_slide_needs_the_script_settled_and_real_designs(client, des
     projects.save_version(q, projects.version_html(q, 1), None, "Script edited", script_text=script.EXAMPLE)
     bad = client.post(f"/api/projects/{q}/restore-slide", json={"version": 1, "slide": "s1"})
     assert bad.status_code == 400 and "Quick layout" in bad.json()["detail"] or "quick layout" in bad.json()["detail"].lower()
+
+
+def test_a_copy_of_a_module_is_whole_and_separate(tmp_path, monkeypatch):
+    from html2mp4 import projects
+    monkeypatch.setattr(projects, "MODULES", tmp_path / "mods"); p = projects.create("T", "Title: T\n## A\nSay: One.\n", name="Welcome")
+    projects.save_version(p["id"], "<html>1</html>", {"s1": {"layout": "x", "summary": "", "html": "a", "css": ""}}, "First design"); projects.save_draft(p["id"], "Title: T\n## A\nSay: Two.\n")
+    c = projects.copy(p["id"]); assert c["name"] == "Welcome (copy)" and c["id"] != p["id"] and projects.copy(p["id"])["name"] == "Welcome (copy) (2)"
+    assert projects.version_html(c["id"], 1) == "<html>1</html>" and projects.slides(c["id"]) == projects.slides(p["id"]) and projects.get(c["id"])["draft"].endswith("Two.\n")
+    projects.save_version(c["id"], "<html>2</html>", None, "Changed"); assert projects.get(p["id"])["current"] == 1 and projects.listing()[0]["id"] == c["id"]
