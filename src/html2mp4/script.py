@@ -127,10 +127,10 @@ def _beat_line(line, m, slide, n):
 def design_key(s):
     """What a slide's design depends on. Moving a beat, or changing how long a silence lasts, only changes when things happen."""
     return (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(sorted(s.image_cues.items())), tuple(s.maps), tuple(s.speakers),
-            tuple((a["at"], a["who"], a["do"]) for a in s.acts if a["who"]), tuple(sorted({(op, beat_key(x)) for _, op, x in beats(s)})), tuple(s.shown))
+            tuple(sorted(s.cast())), tuple(sorted({(op, beat_key(x)) for _, op, x in beats(s)})), tuple(s.shown))
 
 
-def timing_key(s): return (s.hold, s.feel, tuple(sorted(s.delivery.items())), tuple((a["at"], a["do"]) for a in s.acts if not a["who"]))
+def timing_key(s): return (s.hold, s.feel, tuple(sorted(s.delivery.items())), tuple((a["at"], a["who"], a["do"]) for a in s.acts))
 MAX_HOLD = 30.0
 
 
@@ -156,6 +156,9 @@ KIND_OF = {"say": "say", "says": "say", "speak": "say", "speaks": "say", "bubble
 AUTO_ACTOR = re.compile(rf"^({NAME})\s+(?:{_PLAIN}|{_COLON})\s*:|^({NAME})\s*:\s*(?:animate|animates|act|acts)\b", re.I)
 
 
+OWN_VOICE = "own"                               # a character's own voice from the media library (see compose._voice_of)
+
+
 def voice_id(value, n=0):
     """A voice spec from what a script says: 'Puppy', 'Puck', 'am_puck', or with changes, 'Puck, pitch +4, pace 1.1' (or 'Puck +4').
     The spec is 'base voice' alone, or 'base|semitones|pace'. A narrator voice or a character voice can be named."""
@@ -167,7 +170,8 @@ def voice_id(value, n=0):
     if m: pitch = float(m.group(1)); text = (text[:m.start()] + text[m.end():]).strip(" ,")
     m = re.search(r"(?:,|\s)\s*(?:pace|speed|rate)\s*[:x ]?\s*(\d+(?:\.\d+)?)x?\s*(?=,|$)", text, re.I)
     if m: pace = float(m.group(1)); text = (text[:m.start()] + text[m.end():]).strip(" ,")
-    spec = cli.voice_spec(text.strip(" ,"))
+    own = re.fullmatch(r"(?:the\s+)?(?:same|own|his own|her own|their own|its own)(?:\s+voice)?", text.strip(" ,"), re.I) or not text.strip(" ,")
+    spec = OWN_VOICE if own else cli.voice_spec(text.strip(" ,"))          # "same, pitch +2": the voice the character already has, only lifted or quicker
     if spec is None:
         names = [v[0] for v in cli.VOICES.values()] + [v[0] for v in cli.CHARACTER_VOICES.values()]
         raise ScriptError(f"Line {n}: there's no voice called “{value}”. Choose one of: {', '.join(names)}.")

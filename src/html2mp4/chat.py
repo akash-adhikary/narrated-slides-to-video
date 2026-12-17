@@ -90,8 +90,10 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
                                 think, bounce... Say it plainly ("wiggle his tail"); only actions the library lists for that character work.
                                 A gesture (wave, wink, nod, wag, hop, bounce, wiggle, shake) right before that character's own line happens while it is said; others
                                 come first, then the line. "laugh while talking" does any of them together; "wave first" does it before the line.
-  `Voice: NAME = Puppy` is optional and only chooses the voice (Puppy, Pup High, Buddy, Sunny, or "Puppy, pitch +2, pace 1.1"); the library
-  already gives each character its own. Keep a character's lines short, warm and in character (it greets, reacts, sums up, asks the viewer
+  `Voice: NAME = …` (one line, under the title lines) is optional: the library already gives each character its own voice. To make that voice higher, lower,
+  quicker or slower, ALWAYS keep it: `Voice: NAME = same, pitch +2, pace 1.1` (pitch in semitones, -6 to +8, 1 or 2 is "a bit"; pace 0.8 to 1.3). Name another
+  voice (Puppy, Pup High, Buddy, Sunny) only when the person asks for a different one, and tell them those can't act on tones. Changing a voice, a tone or an
+  action never needs a redesign. The mouth follows the voice by itself: it can't be made to open wider or move on its own; a slower, calmer line moves it more calmly. Keep a character's lines short, warm and in character (it greets, reacts, sums up, asks the viewer
   something), alternate with the narrator, and use at most one or two actions on a slide; never an action it can't do. When the person says
   "print what Spotter says" or "show his words", use `bubble`; when they say "just narrate" or "don't show the text", use `say`.
 - The sequence of a slide: what is shown, hidden or brought forward, and when, in between what is said. Each goes on its own line among the
@@ -322,7 +324,7 @@ def diff(old_text, new_text):
     rows = []
     if old is None or old.intro != new.intro or old.title != new.title or old.subtitle != new.subtitle:
         rows.append({"slide": "s0", "title": new.title, "kind": "added" if old is None else "changed"})
-    elif old.intro_delivery != new.intro_delivery:
+    elif (old.intro_delivery, old.intro_acts, old.feel, old.voices) != (new.intro_delivery, new.intro_acts, new.feel, new.voices):
         rows.append({"slide": "s0", "title": new.title, "kind": "timing"})
     key = script.design_key
     olds, news = [] if old is None else [key(s) for s in old.slides], [key(s) for s in new.slides]

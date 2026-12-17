@@ -9,6 +9,10 @@ All notable changes to this project are documented here. The format follows
 - **A backup Groq key** (Settings > Voice), for a paid account. It takes over only when the first key has nothing left, with the same voice, so a video isn't interrupted. It has its own monthly limit ($5 to start with), and Usage shows what it has cost.
 - **Groq's one-time voice terms are checked when a key is saved or tested.** If they still have to be accepted, the page says so and links to the right place.
 
+### Changed
+- **What a character does no longer needs a redesign.** Adding, moving or removing an action (wink, spin, wave) is free and quick; only a character new to a slide is.
+- **`Voice: Spotter = same, pitch +2, pace 1.1`** changes a character's own voice a little. The assistant uses it, instead of swapping the voice for another one.
+
 ### Fixed
 - **Some Groq sentences stuttered, as if the line was breaking up.** Groq sometimes sends a recording with up to half of its sound replaced by silence, in small pieces. Every recording is now checked and a damaged one is asked for again; damaged ones saved earlier are voiced again the next time they're needed.
 - **A sentence could come back from an online voice so soft that it was lost under the music.** Sentences are now at an even loudness, keeping the small differences a feeling makes.

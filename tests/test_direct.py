@@ -112,3 +112,14 @@ def test_a_video_made_with_recordings_replaced_since_is_not_already_made(tmp_pat
     sf.write(now, good, cli.TTS_SR); assert not studio.voice_replaced(job)
     sf.write(now, good * 0.5, cli.TTS_SR); assert studio.voice_replaced(job)
     now.unlink(); sf.write(kept.with_name("gq-hannah_2.wav"), _broken(), cli.TTS_SR); assert studio.voice_replaced(job)
+
+
+def test_a_characters_own_voice_can_be_changed_a_little_and_actions_are_free(monkeypatch):
+    from html2mp4 import media
+    monkeypatch.setattr(media, "actor_voice", lambda n: "gq:daniel")
+    T = "Title: T\n%sSpotter say: Hi.\n\n## A\nSay: Yes.\n%sSpotter say: Bye.\n"
+    v = lambda line: compose.scenes_js(script.parse(T % (line, ""))).split("var voices = ")[1].split(";")[0]
+    assert v("Voice: Spotter = same, pitch +2, pace 1.1\n") == '{"Spotter": "gq:daniel|2|1.1"}' and v("") == '{"Spotter": "gq:daniel"}' and "am_puck" in v("Voice: Spotter = Puppy\n")
+    assert studio.align_slides(T % ("", ""), T % ("", "Spotter animate: spin\n")) == ({"s1": "s1"}, []) and [r["kind"] for r in chat.diff(T % ("", ""), T % ("", "Spotter animate: spin\n"))] == ["timing"]
+    assert studio.align_slides("Title: T\n## A\nSay: Yes.\n", "Title: T\n## A\nSay: Yes.\nSpotter animate: wave\n")[1] == ["s1"]                     # he wasn't on that slide: it needs him drawn in
+    assert chat.diff(T % ("", ""), T % ("Voice: Spotter = same, pitch +1\n", "")) == [{"slide": "s0", "title": "T", "kind": "timing"}]

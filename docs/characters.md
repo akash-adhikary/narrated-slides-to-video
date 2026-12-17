@@ -57,6 +57,20 @@ A gesture right before the same character's own line goes with it: after `Spotte
 wink, nod, wag, hop, bounce, wiggle, shake and point. Any other action comes first, then the line. Say it otherwise with `Spotter animate: laugh while talking`
 or `Spotter animate: wave first`.
 
+## Small changes to how a character talks
+
+Ask the script assistant, or write it yourself. None of these needs a redesign:
+
+| What you want | In the script |
+|---|---|
+| A wink while he talks | `Spotter animate: wink` right before his line |
+| A spin first, then a wave with the line | `Spotter animate: spin`, then `Spotter animate: wave`, then his line |
+| Cheekier, softer, more excited | `[playful]`, `[warm]`, `[excited]` at the start of his line |
+| One word to land | `*tiny*` |
+| His voice a bit higher and quicker | `Voice: Spotter = same, pitch +2, pace 1.1` under the title lines |
+
+His mouth follows his voice by itself. It can't be made to open wider or to move without speaking; slow the line (`[slow]`) for calmer lips.
+
 ## Sharing a character
 
 Open the character in **Settings > Media library** and choose **Export this character as a file**. You get one small `.zip` (Spotter's is

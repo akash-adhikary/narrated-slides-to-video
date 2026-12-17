@@ -881,10 +881,13 @@ def read_project(page):
 
 def _voice_of(name, spec):
     """The voice a character speaks with: the one the script gave it, else the one set in the media library, else the default character voice."""
-    if spec: return spec
-    from html2mp4 import media, script
-    try: return script.voice_id(media.actor_voice(name) or script.DEFAULT_CHARACTER_VOICE)
-    except script.ScriptError: return script.voice_id(script.DEFAULT_CHARACTER_VOICE)
+    from html2mp4 import cli, media, script
+    if spec and cli.split_voice(spec)[0] != script.OWN_VOICE: return spec
+    try: own = script.voice_id(media.actor_voice(name) or script.DEFAULT_CHARACTER_VOICE)
+    except script.ScriptError: own = script.voice_id(script.DEFAULT_CHARACTER_VOICE)
+    if not spec: return own
+    (base, st, pace), (_, more, quicker) = cli.split_voice(own), cli.split_voice(spec)                  # "same, pitch +2, pace 1.1": on top of what it has
+    return cli.join_voice(base, max(-12.0, min(12.0, st + more)), round(pace * quicker, 3))
 
 
 def voice_sex(spec):
