@@ -147,7 +147,9 @@ def lost(audio):
     replaced by digital silence, up to half of it, so the voice stutters like a bad phone line. The pieces have a few exact sizes, again and again, which
     tells them from real pauses: those can be pure silence too, but are of any length."""
     z = np.abs(np.asarray(audio)) <= 1e-4; d = np.diff(np.r_[0, z.astype(int), 0]); s, e = np.where(d == 1)[0], np.where(d == -1)[0]
-    runs = [y - x for x, y in zip(s, e) if x > 0 and y < len(z) and any(abs(y - x - h) <= 30 for h in HOLES)]
+    inside = [int(y - x) for x, y in zip(s, e) if x > 0 and y < len(z) and y - x >= 400]
+    again = lambda n: sum(abs(n - m) <= 2 for m in inside) >= 3                                       # a size not seen before, but the same one over and over: no reader pauses like that
+    runs = [n for n in inside if any(abs(n - h) <= 30 for h in HOLES) or again(n)]
     return sum(runs) / SR if len(runs) > 1 else 0.0
 
 

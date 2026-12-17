@@ -526,7 +526,9 @@ def _groq_readings(scenes, voice, speed, cache, pronounce, timings):
         for r in (r for r in runs if r and len(r["lines"]) > 1 and any(_needs(x[0], x[1], speed, cache, pronounce, timings) for x in r["lines"])):
             (base, st), lines = r["who"], r["lines"]
             try:
-                audio = groqvoice._say(groqvoice.together(lines), base[3:]); cuts = align.align(audio, _local_reading([plain(spoken(x[0], pronounce)) for x in lines], compose.voice_sex(base) == "male"), TTS_SR)
+                audio = groqvoice._say(groqvoice.together(lines), base[3:])
+                if groqvoice.lost(audio): log("Groq's reading of several sentences stayed damaged; voicing them one by one"); continue
+                cuts = align.align(audio, _local_reading([plain(spoken(x[0], pronounce)) for x in lines], compose.voice_sex(base) == "male"), TTS_SR)
             except cloudvoice.VoiceServiceError as e: e.voice = base; raise
             good = 0
             for (c, v, _, _), cut in zip(lines, cuts):
@@ -1286,6 +1288,10 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
                 for sc in scenes:                   # a character with that voice too (its pitch, pace and tone stay)
                     for ci, v in list((sc.get("voices") or {}).items()):
                         if split_voice(v)[0] == failed: sc["voices"][ci] = new + v[len(failed):]
+        for sc in subset:                           # never quietly: a line that stayed damaged however often it was asked for is named
+            for ci, c in enumerate(sc["chunks"]):
+                if chunk_voice(sc, ci, voice).startswith("gq:") and _needs(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, tts_cache, pron, False):
+                    fell_back.append(f"Groq kept sending this line with sound missing: “{c[:60]}”. Make the video again in a while to replace it.")
         said = word_times(subset, voice, speed, tts_cache, pron)
         cuts = sentence_cuts(subset, audio, said, pron)
         times = [[[(w, round(x + sum(s for at, s, _ in cuts.get((si, ci), ()) if x >= at - 0.02), 3)) for w, x in ws] for ci, ws in enumerate(row)]

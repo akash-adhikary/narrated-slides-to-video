@@ -84,6 +84,7 @@ def _broken(): a = (np.random.default_rng(1).normal(0, 0.1, cli.TTS_SR * 2)).ast
 def test_a_recording_groq_sent_with_pieces_missing_is_asked_for_again(monkeypatch):
     whole = np.random.default_rng(2).normal(0, 0.1, cli.TTS_SR * 2).astype(np.float32); pause = whole.copy(); pause[20000:26000] = 0; pause[30000:33400] = 0; pause[38000:40500] = 0
     assert groqvoice.lost(whole) == 0 == groqvoice.lost(pause) == groqvoice.lost(np.r_[np.zeros(9000), whole, np.zeros(9000)]) and groqvoice.lost(_broken()) > 0.7      # real pauses, however silent, aren't damage
+    odd = whole.copy(); [odd.__setitem__(slice(k, k + 2222), 0) for k in (5000, 15000, 25000)]; assert groqvoice.lost(odd) > 0.2                        # a size never seen before, repeated
     takes = [_broken(), _broken(), whole]; monkeypatch.setattr(groqvoice, "_once", lambda t, v: takes.pop(0)); assert groqvoice._say("Hi.", "hannah") is whole and not takes
     worse = _broken(); worse[43000:46088] = 0; takes = [worse, b := _broken(), worse, worse]; assert groqvoice._say("Hi.", "hannah") is b                 # never whole: the best one
     def once(t, v, got=[_broken()]):
