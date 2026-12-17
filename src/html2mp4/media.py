@@ -781,11 +781,56 @@ def resolve(html, lookup=None, clips=None, defs=None):
     return ASSET_TAG.sub(one, html or ""), missing
 
 
+# ---------------------------------------------------------------- packs: pictures a team shares, added to everyone's library by themselves
+# A pack is a folder with a pack.json and its pictures (docs/packs.md). Those found in the places below are added when the Studio starts, each version
+# once, so a picture someone deletes doesn't come back. Logos and photos that aren't public belong in a private repository cloned beside this one.
+
+def pack_folders():
+    here = pathlib.Path(__file__).resolve().parents[2]; roots = [pathlib.Path(x) for x in os.environ.get("HTML2MP4_PACKS", "").split(os.pathsep) if x]
+    for r in [*roots, here / "packs", here.parent / "narrated-slides-projects" / "packs"]:
+        if r.is_dir(): yield from sorted(f.parent for f in r.glob("*/pack.json"))
+
+
+def load_packs(folders=None):
+    """Add what is new in the packs to the library. Returns {pack name: pictures added}."""
+    done, book = {}, MEDIA / "packs.json"
+    try: seen = json.loads(book.read_text())
+    except (FileNotFoundError, ValueError): seen = {}
+    for d in folders if folders is not None else pack_folders():
+        try:
+            m = json.loads((d / "pack.json").read_text(encoding="utf-8")); pid, v = str(m["id"])[:80], int(m["version"])
+            if m.get("format") != "html2mp4.pack" or seen.get(pid, {}).get("version", 0) >= v: continue
+            had, n = set(seen.get(pid, {}).get("files", [])), 0
+            for x in m["items"]:
+                f = d / str(x["file"])
+                if x["file"] in had or f.name != x["file"] or not f.is_file(): continue
+                if get(str(x["name"])) is None:                                      # (someone's own picture of that name stays as it is)
+                    it = add(f.read_bytes(), f.name, name=str(x["name"])[:60], kind=m.get("kind"), description=str(x.get("description", ""))[:400], note=f"from {m['name']}")
+                    with _lock:
+                        items = listing(); next(i for i in items if i["id"] == it["id"]).update(pack=pid, company=str(x.get("company", ""))[:60], on=x.get("on") if x.get("on") in ("light", "dark") else None); _save(items)
+                    n += 1
+                had.add(x["file"])
+            seen[pid] = {"version": v, "files": sorted(had), "name": str(m["name"])[:80]}; MEDIA.mkdir(parents=True, exist_ok=True); book.write_text(json.dumps(seen, indent=1)); done[m["name"]] = n
+        except Exception as e: print(f"[html2mp4] the pack in {d.name} couldn't be read ({type(e).__name__}: {e})", flush=True)                 # noqa: BLE001
+    return done
+
+
+def pack_text(items):
+    """Pack pictures in a few lines: a company has one line's worth of words, not a paragraph, however many there are."""
+    out, by = [], {}
+    for i in items: by.setdefault(i["pack"], {}).setdefault(i.get("company") or i["name"], []).append(i)
+    for pid, names in by.items():
+        what = next(i for x in names.values() for i in x).get("note", "from a pack").removeprefix("from ")
+        out.append(f"{what} (transparent logos; use the one for the slide's background: dark slides need the white one). In a script: `Image: NAME`. Use the exact name or ID:\n"
+                   + "\n".join("- " + n + ": " + "; ".join(f"“{i['name']}” (ID {i['id']}, {i['w']}×{i['h']}" + (f", for {i['on']} backgrounds" if i.get("on") else "") + ")" for i in x) for n, x in sorted(names.items(), key=lambda k: k[0].lower())))
+    return "\n\n".join(out)
+
+
 def catalog_text(items=None, limit=40):
     """The library as the slide designer and the assistant see it."""
     items = listing() if items is None else items
     if not items: return ""
-    rows = []
+    packed, items = [i for i in items if i.get("pack")], [i for i in items if not i.get("pack")]; rows = []
     for i in items[:limit]:
         bits = [i["kind"], f"{i['w']}×{i['h']}", "transparent background" if i["transparent"] else "opaque",
                 {"talk": "animated: talks while the narrator speaks", "loop": "animated: loops",
@@ -795,7 +840,7 @@ def catalog_text(items=None, limit=40):
             bits[-1] = bits[-1].replace("the narrator speaks", f"{i['speaker']} speaks") + (f"; a talking character that speaks as {i['speaker']}, who can: {have}" if have else "")
         if i.get("format") in VIDEO_FORMATS: bits = [i["kind"], f"{i['w']}×{i['h']}", f"video clip, {i.get('seconds', 0):g} s, plays silently from the start of its slide"]
         rows.append(f"- {i['id']}: “{i['name']}” ({', '.join(b for b in bits if b)})" + (f". {i['description']}" if i.get("description") else ""))
-    return "\n".join(rows)
+    return "\n".join(rows) + ("\n\n" if rows and packed else "") + (pack_text(packed) if packed else "")
 
 
 # ---------------------------------------------------------------- Claude looks at an image (describing it, finding a part of it)

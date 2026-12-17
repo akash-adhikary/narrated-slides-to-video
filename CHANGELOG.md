@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Picture packs** ([docs](docs/packs.md)): a shared folder of pictures, such as customer logos, that the Studio adds to the media library by itself. The assistant lists them compactly, so a big pack doesn't crowd out your own pictures.
 - **Drop documents and clips into the assistant:** PDF, Word, PowerPoint and text files are read, so it can write a script from them, and video clips go to the media library. A file it can't use is named, with the reason.
 - **The assistant sees SVG logos**, on a light and a dark background.
 - **A backup Groq key** (Settings > Voice), for a paid account. It takes over only when the first key has nothing left, with the same voice, so a video isn't interrupted. It has its own monthly limit ($5 to start with), and Usage shows what it has cost.

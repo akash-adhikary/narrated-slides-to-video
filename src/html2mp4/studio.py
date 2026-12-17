@@ -2154,6 +2154,7 @@ def free_port(start=8765):
 
 def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    for name, n in media.load_packs().items(): print(f"  {name}: {n} pictures added to the media library")
     load_jobs()
     for lane in queues: threading.Thread(target=worker, args=(lane,), daemon=True).start()
     threading.Thread(target=warm_up, daemon=True).start()
