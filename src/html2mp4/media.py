@@ -1053,6 +1053,10 @@ MOTIONS = {  # built-in motions of the character's picture: name -> seconds. The
     "jump": 1.1, "hop": 0.6, "nod": 1.1, "shake": 1.2, "bounce": 1.4, "wiggle": 1.2, "spin": 1.2,
 }
 SYNONYMS = {  # canonical action -> words or phrases that mean it
+    "pant": "pants panting tongue",
+    "dance": "dances dancing trot trots prance prances",
+    "excited": "excitedly thrilled overjoyed",
+    "big laugh": "hysterically guffaw guffaws",
     "wave": "wave waves waving hello hi hey greet greets greeting goodbye bye welcome",
     "wink": "wink winks winking",
     "laugh": "laugh laughs laughing giggle giggles chuckle chuckles lol haha laughter",
@@ -1099,8 +1103,10 @@ def match_actions(text, available):
         keys = set(SYNONYMS.get(act, "").split()) | {act.lower(), act.lower() + "s", act.lower() + "ing"}
         pos = [i for i, w in enumerate(words) if w in keys]
         for phrase in [x for x in keys if " " in x]:
-            if f" {phrase} " in joined: pos.append(joined.index(f" {phrase} "))
+            if f" {phrase} " in joined: pos.append(len(joined[:joined.index(f" {phrase} ")].split()))
         if pos: found.append((min(pos), act))
+    named = [a for _, a in found if " " in a and f" {a} " in joined]        # "big laugh" is that action, not a laugh as well
+    found = [(p, a) for p, a in found if a in named or not any(set(n.split()) & ({a} | set(SYNONYMS.get(a, "").split())) for n in named)]
     # words that name one thing must not also pick a loose neighbour: "wiggle his tail" is a wag (wag mentions tail), not a wiggle,
     # when the character has a wag clip; so when two actions answer the same word, the character's own clip wins
     ordered = [a for _, a in sorted(found)]

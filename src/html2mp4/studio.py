@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, htmlimport, media, modulefile, music as music_beds, package, projects, review, script, tones, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, htmlimport, media, modulefile, music as music_beds, package, projects, report, review, script, tones, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -34,6 +34,16 @@ MUSIC_INFO = {
 
 app = FastAPI(title="html2mp4 Studio", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+
+@app.middleware("http")
+async def remember_failures(request, call_next):
+    """A request that fails unexpectedly is noted for Report a problem (a plain refusal, like a missing title, isn't a fault)."""
+    try: response = await call_next(request)
+    except Exception as e:
+        report.note_error(f"{request.method} {request.url.path}", e, exc=e); raise
+    if response.status_code >= 500 or response.status_code == 413: report.note_error(f"{request.method} {request.url.path}", f"answered {response.status_code}")
+    return response
 
 
 @app.middleware("http")
@@ -131,9 +141,9 @@ def worker(lane):
         except cli.Cancelled:
             job.update(status="cancelled", label="Cancelled", finished=time.time())
         except cli.ConversionError as e:
-            job.update(status="failed", error=str(e))
+            job.update(status="failed", error=str(e)); report.note_error("video", e, job.get("project"))
         except Exception as e:  # noqa: BLE001 — surface anything unexpected to the user, keep serving
-            job.update(status="failed", error=f"Something went wrong while creating the video ({type(e).__name__}: {e}).")
+            job.update(status="failed", error=f"Something went wrong while creating the video ({type(e).__name__}: {e})."); report.note_error("video", e, job.get("project"), e)
         cancels.pop(jid, None)
         if lane == "preview" and queues["preview"].empty(): cli.RENDER_PAUSE.clear()
         save_jobs()
@@ -937,17 +947,23 @@ def run_image_ops(job, ops):
 
 
 def run_chat(job, body, designed, slides, module=None):
+    turn = {"at": time.time(), "said": str(body.messages[-1].get("content", "")), "script": body.script, "pictures": body.attachments}
     try:
         res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module,
                         library=media.catalog_text(), images=chat_images(body), on_stage=lambda st: job.update(stage="Writing the changes into your script…", writing=True))
         if res.get("image_ops"):
             job.update(reply=res["reply"], stage="Editing images…")
             res["media"], c = run_image_ops(job, res["image_ops"]); res["cost"] = round(res["cost"] + c, 4)
+        turn.update({k: res.get(k) for k in ("reply", "summary", "visual_requests", "cost") if res.get(k)}, **({"new_script": res["script"]} if res.get("script") else {}))
         job.update(status="done", result=res, reply=res["reply"])
     except ai.AIError as e:
-        job.update(status="failed", error=str(e))
+        job.update(status="failed", error=str(e)); report.note_error("assistant", e, body.project_id)
     except Exception as e:  # noqa: BLE001 — surface anything unexpected, keep the Studio running
-        job.update(status="failed", error=f"Something went wrong ({type(e).__name__}: {e}).")
+        job.update(status="failed", error=f"Something went wrong ({type(e).__name__}: {e})."); report.note_error("assistant", e, body.project_id, e)
+    if body.project_id:
+        if job.get("error"): turn["error"] = job["error"]
+        try: projects.chat_log(body.project_id, {**turn, "seconds": round(time.time() - turn["at"], 1)})
+        except OSError: pass
 
 
 @app.post("/api/write/chat")
@@ -1046,9 +1062,9 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
             projects.save_version(project_id, res["html"], res["slides"], note, cost=res["cost"], issues=problems)
             job.update(status="done", progress=1.0, label="Done", cost=round(res["cost"], 2))
         except (ai.AIError, script.ScriptError) as e:
-            job.update(status="failed", error=str(e))
+            job.update(status="failed", error=str(e)); report.note_error("design", e, project_id)
         except Exception as e:  # noqa: BLE001 — surface anything unexpected, keep the Studio running
-            job.update(status="failed", error=f"Something went wrong while designing the slides ({type(e).__name__}: {e}).")
+            job.update(status="failed", error=f"Something went wrong while designing the slides ({type(e).__name__}: {e})."); report.note_error("design", e, project_id, e)
 
 
 def kept_issues(p, only, remap, found):
@@ -1313,6 +1329,28 @@ def export_module(pid: str, format: str = "json", history: bool = False, v: int 
     return Response(body, media_type="text/plain; charset=utf-8" if inline else ("application/x-yaml" if format == "yaml" else "application/json"), headers=head)
 
 
+# ---------------------------------------------------------------- report a problem
+
+class ReportIn(BaseModel):
+    project: str | None = None
+    note: str = ""
+    chat: bool = True
+    script: bool = True
+    slides: bool = False
+    browser: dict = {}
+    preview: bool = False
+
+
+@app.post("/api/report")
+def make_report(body: ReportIn):
+    """What a problem report holds (preview), or the report itself as one zip to save. Nothing is sent anywhere."""
+    if body.project and not projects.get(body.project): raise HTTPException(404, "That module wasn't found.")
+    files = report.build(body.project, body.note, body.browser, body.chat, body.script, body.slides and not body.preview)
+    if body.preview: return {"text": files["report.md"], "files": [{"name": k, "kb": max(1, len(v.encode()) // 1024)} for k, v in files.items()]}
+    name = (projects.get(body.project)["name"] if body.project else "Studio") + " problem report " + time.strftime("%Y-%m-%d %H%M")
+    return Response(report.zipped(files), media_type="application/zip", headers={"Content-Disposition": attachment(f"{name}.zip"), "Cache-Control": "no-store"})
+
+
 # ---------------------------------------------------------------- the media library
 
 media_jobs = {}                       # id -> an edit running in the background (removing a background can take a while the first time)
@@ -1468,7 +1506,7 @@ def run_media_edit(job, iid, body):
         job.update(status="done", item=media_view(it), cost=round(cost, 4), label="Done")
     except (media.MediaError, ai.AIError) as e: job.update(status="failed", error=str(e))
     except Exception as e:  # noqa: BLE001
-        job.update(status="failed", error=f"The edit didn't work ({type(e).__name__}: {e}).")
+        job.update(status="failed", error=f"The edit didn't work ({type(e).__name__}: {e})."); report.note_error("picture edit", e, exc=e)
 
 
 @app.post("/api/media/{iid}/edit")
@@ -1598,7 +1636,7 @@ def make_narration(pid: str, v: int | None = None):
             cli.synthesize(scenes, voice, NARRATION_SPEED, cache, progress=progress, pronounce=pron, timings=True, status=status)
             job.update(narration_ready(pid, v, plan) or {"status": "failed", "error": "The voice files could not be found afterwards."})
         except Exception as e:  # noqa: BLE001
-            job.update(status="failed", error=f"The studio voice couldn't be prepared ({type(e).__name__}: {e}).")
+            job.update(status="failed", error=f"The studio voice couldn't be prepared ({type(e).__name__}: {e})."); report.note_error("studio voice", e, pid, e)
     threading.Thread(target=work, daemon=True).start()
     return {"id": jid, "ready": None}
 

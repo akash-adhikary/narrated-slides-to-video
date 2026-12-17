@@ -533,3 +533,9 @@ def test_the_check_flags_a_character_that_speaks_on_a_slide_without_it():
     assert any("Spotter speaks or acts on slide s1 but isn't on it" in x for x in compose.check(p, m))
     m, p = page(t)
     assert compose.check(p, m) == []
+
+
+def test_an_action_named_in_two_words_is_not_also_the_shorter_one():
+    have = ["laugh", "wave", "big laugh", "pant"]
+    assert media.match_actions("wave, then a big laugh", have) == ["wave", "big laugh"]
+    assert media.match_actions("laughs", have) == ["laugh"] and media.match_actions("sticks his tongue out", have) == ["pant"]

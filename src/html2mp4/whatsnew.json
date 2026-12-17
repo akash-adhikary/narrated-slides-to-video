@@ -50,6 +50,7 @@
         ["Every video is a package", "Its own folder with the video, captions, playable page, module file, script, settings and voice clips. Send it as a .zip; open it anywhere and make it again without a voice service."],
         ["Try another voice or music on any video", "Open an old video and change the music in seconds (the recorded slides are reused). A version you already made appears instantly."],
         ["Previews in 1080p", "Ready sooner; the video keeps its own quality."],
+        ["Report a problem","Saves one file that shows what went wrong, for you to read and send on. Your keys are left out."],
         ["Settings › Usage", "What Groq, ElevenLabs, Google and Claude have left, and when each resets."]
       ]
     }

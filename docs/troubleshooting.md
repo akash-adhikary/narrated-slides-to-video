@@ -1,5 +1,12 @@
 # Troubleshooting
 
+
+**Something went wrong and you need help with it.** Open the module on the Write page and press **Report a problem** in the header. Say what
+happened, look at what the file holds (**See what's in it**), then **Save the report** and send that one file to whoever looks after the Studio.
+It has the conversation with the assistant (kept with its times, even after **New chat**), the script with its versions and the recent errors.
+Nothing is sent by the Studio itself. API keys, embedded pictures and your computer's user name are taken out; what you typed is not, so
+read it first if the script is confidential. Tick **The finished slides** when the problem is how something looks.
+
 ## Installation
 
 **"The git command requires the command line developer tools."**

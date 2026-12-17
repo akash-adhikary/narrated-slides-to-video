@@ -18,6 +18,7 @@
       <a href="#create" data-page="create">Create video</a>
       <a href="#settings" data-page="settings">Settings</a>
     </nav>
+    <button class="top-link wn-link" type="button" id="rpOpen" title="Save a file that shows what went wrong, to send to whoever looks after the Studio">Report a problem</button>
     <button class="top-link wn-link" type="button" id="wnOpen" title="What changed in this version">What's new<i id="wnDot" hidden></i></button>
     <a class="top-link" href="#library">Your videos <b id="libCount">0</b></a>
   </div>
@@ -517,6 +518,20 @@ Note: three cards, left to right</pre>
   <div class="wn-body" id="wnBody"></div>
   <div class="wn-foot"><span>The full list is in CHANGELOG.md.</span><button class="btn sm" type="button" id="wnOk">Got it</button></div>
 </dialog>
+<dialog class="wndlg" id="rpDlg" aria-labelledby="rpH">
+  <div class="wn-head"><div><h2 id="rpH">Report a problem</h2><p>Makes one file to send to whoever looks after the Studio. Nothing is sent from here, and your keys are left out.</p></div>
+    <button class="link" type="button" id="rpClose" aria-label="Close">Close</button></div>
+  <div class="wn-body rp-body">
+    <label for="rpNote">What went wrong?</label>
+    <textarea id="rpNote" rows="4" placeholder="What you asked for, what happened, and on which slide. For example: on slide 3 I asked for a pause after “Ready?”, and it didn't pause."></textarea>
+    <p class="rp-for" id="rpFor"></p>
+    <label class="rp-opt"><input type="checkbox" id="rpChat" checked><span><b>The conversation with the assistant</b> for this module</span></label>
+    <label class="rp-opt"><input type="checkbox" id="rpScript" checked><span><b>The script</b> and its earlier versions</span></label>
+    <label class="rp-opt"><input type="checkbox" id="rpSlides"><span><b>The finished slides</b> with their pictures (a much bigger file, best for problems with how something looks)</span></label>
+    <details id="rpSee"><summary>See what's in it</summary><pre id="rpText"></pre></details>
+  </div>
+  <div class="wn-foot"><span id="rpState" aria-live="polite"></span><button class="btn sm" type="button" id="rpSave">Save the report</button></div>
+</dialog>
 <dialog class="namedlg" id="nameDlg" aria-labelledby="ndH">
   <form id="nameForm" autocomplete="off">
     <h2 id="ndH">Name your module</h2>
@@ -588,7 +603,7 @@ Note: three cards, left to right</pre>
     <header class="ai-h">
       <span class="ai-spark" aria-hidden="true"></span>
       <div class="ai-title"><b>Script assistant</b><span class="ai-mod" id="aiModule"></span><small id="aiState" aria-live="polite">Ready when you are</small></div>
-      <button type="button" class="ai-ic" id="aiNew" title="Start a new conversation">New chat</button>
+      <button type="button" class="ai-ic" id="aiNew" title="Start a new conversation. The earlier one stays with the module, for problem reports">New chat</button>
       <button type="button" class="ai-ic sq" id="aiWide" aria-label="Make the chat larger" title="Larger"><svg viewBox="0 0 16 16"><path d="M9.5 2H14v4.5M6.5 14H2V9.5M14 2L9 7M2 14l5-5"/></svg></button>
       <button type="button" class="ai-ic sq" id="aiClose" aria-label="Close the chat"><svg viewBox="0 0 16 16"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
     </header>

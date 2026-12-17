@@ -486,3 +486,13 @@ def test_a_module_made_elsewhere_opens_and_plays_in_the_studio(bare, tmp_path):
     fr.locator("#play").click(); bare.wait_for_timeout(800)
     assert not errors
 
+
+def test_report_a_problem_can_be_read_first_and_saves_one_file(bare):
+    new_module(bare, "Broken one")
+    bare.click("#rpOpen"); bare.wait_for_selector("#rpDlg[open]"); assert "Broken one" in bare.text_content("#rpFor")
+    bare.fill("#rpNote", "The pause is missing"); bare.click("#rpSee summary")
+    bare.wait_for_function("() => document.querySelector('#rpText').textContent.includes('The pause is missing')")
+    with bare.expect_download() as d: bare.click("#rpSave")
+    assert d.value.suggested_filename.startswith("Broken one problem report") and d.value.suggested_filename.endswith(".zip")
+    bare.wait_for_function("() => document.querySelector('#rpState').textContent.includes('Saved')")
+
