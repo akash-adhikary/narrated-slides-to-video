@@ -86,6 +86,10 @@ Style text with the t-* classes. Text must sit fully inside its shape. Give each
   the narration. Never add facts, numbers, names, examples or claims that aren't in the script. Do not copy long
   narration sentences onto the slide. Never use a banned term.
 - Do not draw the brand logo or footer; they are added automatically.
+- Compose each slide like a frame of a film, not a page: after the heading, ONE main element sits in the middle of the area and is big (at least 60 percent of its width or
+  half its height); supporting pieces gather round it. Never start at the top left and stop, leaving the bottom or the right empty: centre the composition vertically in the space under the heading.
+- Nothing meaningless: no empty speech bubbles, no placeholder bars or dots standing in for text, no scattered question marks or decorative marks, no icon that doesn't mean something said
+  in the narration. If you have nothing real to show for a sentence, show its key words large.
 
 - The author's design note and description are instructions, not ideas: build what they describe (a timer that ticks down is a timer, a large quote is
   large, words that gather into a book end up in the book). If part of one can't be done, do the nearest thing that shows the same idea.
@@ -246,7 +250,7 @@ CRITIQUE_SCHEMA = {"type": "object", "properties": {"problems": {"type": "array"
 CRITIQUE_SYSTEM = """You are a meticulous design reviewer. You are shown screenshots of finished training slides (each at the
 moment everything has appeared) and the brand rules they must follow. Report only problems a viewer would notice:
 weak hierarchy, awkward or uneven spacing, large empty areas, crowded blocks, misaligned items, lines or decoration that
-look bad, text that is hard to read, a layout that doesn't suit its content, a slide that looks different in style from the
+look bad, meaningless filler (an empty speech bubble, placeholder lines, scattered symbols: always `must`), content huddled in the top left with the rest empty (`must`), text that is hard to read, a layout that doesn't suit its content, a slide that looks different in style from the
 others, or a brand-rule violation. Mark `must` only for clear defects; everything else is `nice`. For each problem give a
 concrete `fix`. Also flag, as `nice`, a slide whose content suggests a diagram, flow, timeline or illustration but that is just text in
 plain boxes, and a module where most slides use the same card grid. If the slides look good, return no problems.
@@ -493,9 +497,9 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
     head = f"Module: “{module.title}”" + (f" ({module.subtitle})" if module.subtitle else "") + "\n"
     lead = script.presenter_of(module)
     if lead:
-        wide = lead[2] + 10 - 80
-        head += (f"{lead[0]} presents this whole video: the Studio keeps them on screen, {lead[2]}px wide, standing in the bottom-{lead[1]} corner over every slide. Never draw {lead[0]} yourself, on any slide, "
-                 f"even where they speak. Keep that corner free: nothing but backdrop in the last {wide}px on the {lead[1]} of the body area below y={560 - int(lead[2] * 0.95) + 96}. Everything above it can use the full width.\n")
+        wide = 1120 - script.presenter_zone(lead)
+        head += (f"{lead[0]} presents this whole video: the Studio keeps them on screen, in close-up in the bottom-{lead[1]} corner of every slide. Never draw {lead[0]} yourself, on any slide, even where they speak. "
+                 f"Because of that, the body area of EVERY slide in this module is {wide}x560 px, not 1120x560: wherever these instructions say 1120, use {wide}. Compose for that width and fill it.\n")
 
     # 1. the design (or the revision)
     missing = [i for i in only if i not in slides]

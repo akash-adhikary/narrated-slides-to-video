@@ -1035,11 +1035,14 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
     from html2mp4 import media
     cast = media.cast_for(module)                             # what the characters in this module do, resolved against the media library
     defs = {}                                                 # an animated picture used on several slides is in the page once
+    from html2mp4 import script as _s
+    lead0 = _s.presenter_of(module); host0 = media.actor(lead0[0]) if lead0 else None
     if module.intro:
         # the title slide is built here, not designed: a character that speaks or acts on it is placed beside the title, so it is
         # seen (and its actions play) like on any other slide
         who = next((n for n in [*(module.intro_speakers or []), *(a["who"] for a in (module.intro_acts or []))] if n and media.actor(n)), None)
         actor = media.actor(who) if who else None
+        if actor and host0 and actor["id"] == host0["id"]: actor = None       # the presenter is there already
         extra = f'<img data-asset="{esc(actor["id"])}" class="title-actor" alt="{esc(who)}" data-c="0" data-d="0.4">' if actor else ""
         inner = media.resolve(extra, clips=cast["by_slide"].get("s0", {}), defs=defs)[0] if extra else ""
         sections.append(f'<section class="slide title-slide{" has-actor" if actor else ""}" id="s0">{title_slide(module, brand)}{inner}{_footer(brand, -1, 0)}</section>')
@@ -1047,7 +1050,6 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
     lead = script.presenter_of(module); host = media.actor(lead[0]) if lead else None; away = []
     if host:
         have = media.actions_of(host); clips = {a for a in (host.get("actions") or {}) if a in have}
-        if module.intro and actor and actor["id"] == host["id"]: away.append("s0")
         for i, (_, inner) in enumerate(slides):
             if f'data-asset="{host["id"]}"' in inner: away.append(f"s{i + 1}")          # a slide designed with the character on it keeps it there
             else: presenter_reacts(cast, module, i, lead[0], have, clips)
@@ -1062,7 +1064,7 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
                         f'{_footer(brand, i, total)}</section>')
     stage_class, before = "", kit.living() if config.background() == "living" and motion != "calm" else ""
     if host:
-        acting = set(cast["clips"].get(lead[0], set())); stage_class = f' class="with-presenter-{lead[1]}"'
+        acting = set(cast["clips"].get(lead[0], set())); stage_class = f' class="with-presenter-{lead[1]}" style="--pz:{script.presenter_zone(lead)}px"'
         pic = media.resolve(f'<img data-asset="{esc(host["id"])}" alt="{esc(lead[0])}">', clips={lead[0]: acting}, defs=defs)[0]
         sections.append(f'<div class="slide active h2m-presenter {lead[1]}" data-away="{" ".join(away)}" style="--pw:{lead[2]}px">{pic}</div>')
     scene_js = scenes_js(module)

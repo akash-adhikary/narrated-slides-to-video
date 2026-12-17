@@ -104,7 +104,7 @@ def beat_parts(do):
     return op, float(what) if op == "wait" else what
 
 
-PRESENTER_SIZES = {"small": 170, "medium": 240, "large": 320}
+PRESENTER_SIZES = {"small": 240, "medium": 300, "large": 380}      # the width of the close-up (head and shoulders: the rest is below the frame)
 
 
 def presenter_of(module):
@@ -112,7 +112,12 @@ def presenter_of(module):
     parts = [x.strip() for x in (getattr(module, "presenter", "") or "").split(",") if x.strip()]
     if not parts: return None
     rest = [x.lower() for x in parts[1:]]
-    return parts[0], "left" if "left" in rest else "right", next((w for k, w in PRESENTER_SIZES.items() if k in rest), 240)
+    return parts[0], "left" if "left" in rest else "right", next((w for k, w in PRESENTER_SIZES.items() if k in rest), 300)
+
+
+def presenter_zone(lead):
+    """How much of the slide's width is the presenter's own: the slides' body area ends before it, so nothing can be under them."""
+    return lead[2] - 70 if lead else 0
 
 
 def beat_names(slide):

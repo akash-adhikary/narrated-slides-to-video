@@ -12,7 +12,7 @@ STILL = 4.0              # seconds of talking with nothing new on screen before 
 STILL_TALKING = 13.0     # ... when a character is the one talking: there is a face to watch
 ALONE = 2.5              # seconds a heading may be up by itself
 MIN_W, MIN_H = 0.74, 0.66     # how much of the body area a finished slide should reach across, and down
-FILLED = 0.6            # how much of the body area (in 40 px squares) has something in it
+FILLED = 0.64            # how much of the body area (in 40 px squares) has something in it
 WORDY = re.compile(r"\b(banner|graphic|announc\w+|screen ?shot of|labelled|slide|web ?page|awards?|quotes?|headline|chart|dashboard|diagram|table of|poster|certificate)\b", re.I)     # a picture with words to read
 SLIGHT = 0.012           # something smaller than this share of the body area is a detail, not something to watch
 READABLE_W = 460         # a picture with words in it has to be at least this wide (the slide is 1280)
@@ -28,7 +28,8 @@ STATE_JS = r"""
     secs: e.matches('.countdown') ? +e.style.getPropertyValue('--secs') || 0 : 0, what: (e.textContent.trim() || (e.querySelector('[aria-label],[alt]') || e).getAttribute('aria-label') || '').replace(/\s+/g, ' ').slice(0, 40)}));
   let box = null, ink = 0, big = 0, centred = false; const small = [], pictures = [];
   const cells = new Set();                                  // the body area in 40 px squares: which ones have something in them
-  const add = r => { if (r.width >= 2 && r.height >= 2) for (let x = Math.max(0, Math.floor((r.left - B.left) / 40)); x < Math.min(28, (r.right - B.left) / 40); x++) for (let y = Math.max(0, Math.floor((r.top - B.top) / 40)); y < Math.min(14, (r.bottom - B.top) / 40); y++) cells.add(x * 14 + y); if (r.width < 2 || r.height < 2) return; box = box ? [Math.min(box[0], r.left), Math.min(box[1], r.top), Math.max(box[2], r.right), Math.max(box[3], r.bottom)] : [r.left, r.top, r.right, r.bottom]; };
+  const COLS = Math.round(B.width / 40);
+  const add = r => { if (r.width >= 2 && r.height >= 2) for (let x = Math.max(0, Math.floor((r.left - B.left) / 40)); x < Math.min(COLS, (r.right - B.left) / 40); x++) for (let y = Math.max(0, Math.floor((r.top - B.top) / 40)); y < Math.min(14, (r.bottom - B.top) / 40); y++) cells.add(x * 14 + y); if (r.width < 2 || r.height < 2) return; box = box ? [Math.min(box[0], r.left), Math.min(box[1], r.top), Math.max(box[2], r.right), Math.max(box[3], r.bottom)] : [r.left, r.top, r.right, r.bottom]; };
   const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode());) {
     const t = n.textContent.trim(), el = n.parentElement; if (!t || !el || el.closest('script,style') || eff(el) < .05) continue;
@@ -47,7 +48,7 @@ STATE_JS = r"""
     body.querySelectorAll('.ticker,.countdown,.growth,img[data-asset]').forEach(e => { if (eff(e) < .05 || e.closest('.ticker') && !e.matches('.ticker')) return; const r = e.getBoundingClientRect();
       const w = Math.min(r.right, q.r) - Math.max(r.left, q.l), h = Math.min(r.bottom, p.bottom) - Math.max(r.top, q.t);
       if (w > 0 && h > 0 && (w * h > r.width * r.height * .02)) covered.push(e.matches('.ticker') ? 'the moving strip of logos' : e.matches('.countdown') ? 'the countdown' : e.matches('.growth') ? 'the rising line' : e.getAttribute('alt') || 'a picture'); }); }
-  return {covered, fill: cells.size / 392, items, small, pictures, big, centred, speakers: [...body.querySelectorAll('[data-speaker]')].length, video: !!body.querySelector('video[data-h2m-video]'),
+  return {covered, fill: cells.size / (COLS * 14), items, small, pictures, big, centred, speakers: [...body.querySelectorAll('[data-speaker]')].length, video: !!body.querySelector('video[data-h2m-video]'),
           w: box ? (Math.min(box[2], B.right) - Math.max(box[0], B.left)) / B.width : 0, h: box ? (Math.min(box[3], B.bottom) - Math.max(box[1], B.top)) / B.height : 0,
           below: box ? Math.round(B.bottom - box[3]) : 560, right: box ? Math.round(B.right - box[2]) : 1120};
 }
@@ -146,9 +147,8 @@ def watch(page_html, module, only=None, shots=False):
                     said = " ".join(_quote(t) for _, t in during[:3]); step = during[0][0] if during else 0
                     say("still", step + 1, (f"Only the heading is on screen for the first {z - a:.0f} seconds, while this is said: {said}. Bring in a picture, a drawing or key words with step {step}." if why == "alone" else
                                             f"Nothing new appears for {z - a:.0f} seconds while this is said: {said}. Bring something in during it (step{'s' if len(during) > 1 else ''} {', '.join(str(i) for i, _ in during)}), on the words that name it."))
-                if lead: best["fill"] = best["fill"] / max(0.5, 1 - (lead[2] - 70) * (lead[2] * 0.95 - 96) / (1120 * 560))           # (the presenter's corner is theirs)
                 if not (best["big"] >= 90 and best["centred"]) and (best["w"] < MIN_W or best["h"] < MIN_H or best["fill"] < FILLED):
-                    say("empty", 0, f"The finished slide is mostly empty: only {best['fill']:.0%} of it has something in it ({best['right']} px empty on the right, {best['below']} px empty at the bottom of the 1120×560 area). "
+                    say("empty", 0, f"The finished slide is mostly empty: only {best['fill']:.0%} of it has something in it ({best['right']} px empty on the right, {best['below']} px empty at the bottom). "
                                     "Make the content larger and spread it over the whole area, or centre one large idea.")
                 if len(best["small"]) > 1:
                     say("small", 0, f"{len(best['small'])} pieces of real content are in the smallest type (16 px), too small in a video: " + ", ".join(_quote(x) for x in best["small"][:4]) + ". Use t-body or larger; keep t-small for eyebrow labels.")

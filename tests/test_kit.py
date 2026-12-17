@@ -27,14 +27,14 @@ def test_a_countdown_really_ticks_down_and_lands(tmp_path):
         for t in (0.2, 2.9, 4.9, 7): pg.evaluate(f"__html2mp4.frame({t})"); out.append(pg.evaluate("[+getComputedStyle(document.querySelector('.cd-n')).getPropertyValue('--n'), +getComputedStyle(document.querySelector('.cd-end')).opacity]"))
         return out
     got = opened(tmp_path, page, ["s1"], run)
-    assert got[0] == [10, 0] and got[1] == [5, 0] and got[2] == [1, 0] and got[3] == [0, 1]
+    assert got[0] == [10, 0] and got[1] == [8, 0] and got[2] == [6, 0] and got[3] == [3, 0]
 
 
 def test_the_other_parts_are_filled_in_and_nothing_else_is_touched():
     x = kit.expand('<h2>A</h2><div class="ticker" data-c="0"><img data-asset="a"><img data-asset="b"></div><div class="dotmap"><i data-pin="37.4,-122.1" data-label="Mountain View" data-c="0"></i></div>')
     assert x.startswith("<h2>A</h2>") and x.count('data-asset="a"') == 2 and 'style="left:16.08%;top:' in x and "<b>Mountain View</b>" in x and 'class="pin-l"' in x
     g = kit.expand('<div class="growth" data-c="0"><div class="mark card" data-at="30" data-c="0">2012</div><div class="mark below" data-at="80">2026</div></div>')
-    assert "left:336px;bottom:" in g and "left:896px;top:" in g and kit.expand("<div class='card'>x</div>") == "<div class='card'>x</div>"
+    assert "left:30.0%;bottom:" in g and "left:80.0%;top:" in g and "cqh" in g and kit.expand("<div class='card'>x</div>") == "<div class='card'>x</div>"
     lon, lat = kit.spot(0, 0); assert lon == 50 and 50 < lat < 65
 
 
@@ -53,7 +53,7 @@ def rex(tmp_path, monkeypatch):
 
 
 def test_the_presenter_is_on_every_slide_reacts_and_talks(tmp_path, monkeypatch):
-    it = rex(tmp_path, monkeypatch); m = script.parse(T); assert script.presenter_of(m) == ("Rex", "left", 320)
+    it = rex(tmp_path, monkeypatch); m = script.parse(T); assert script.presenter_of(m) == ("Rex", "left", 380)
     body = '<h2 class="t-heading" data-c="0">A</h2>'; page = compose.assemble(m, config.brand(), [("a", body), ("b", body + f'<img data-asset="{it["id"]}" alt="Rex" data-c="0">')])
     assert page.count("h2m-presenter left") == 1 and 'data-away="s2"' in page and '["Rex", "laugh", "along"]' in page and not [x for x in compose.check_detailed(page, m) if "Rex" in x[1]]
     def run(pg):
@@ -68,7 +68,7 @@ def test_the_presenter_is_on_every_slide_reacts_and_talks(tmp_path, monkeypatch)
 def test_the_designer_leaves_the_presenter_and_their_corner_alone(tmp_path, monkeypatch):
     rex(tmp_path, monkeypatch); fake = FakeClaude(); monkeypatch.setattr(ai, "structured", fake)
     r = design.design(script.parse(T), config.brand(), polish=False); t = fake.requests[0]["text"]
-    assert "Rex presents this whole video" in t and "bottom-left corner" in t and "show it with" not in t and not [i for i in r["issues"] if i.kind == "character"]
+    assert "Rex presents this whole video" in t and "close-up in the bottom-left corner" in t and "810x560" in t and "show it with" not in t and not [i for i in r["issues"] if i.kind == "character"]
 
 
 def test_the_background_lives_unless_it_is_asked_not_to():
@@ -120,7 +120,7 @@ def test_what_is_hidden_is_found(tmp_path, monkeypatch):
     assert said(behind) and "Hidden words" in said(behind)[0] and not said(H + '<div class="card" data-c="0"><p class="t-body">Seen words</p></div>')
     strip = '<div class="ticker" data-c="0" style="margin-top:%dpx"><svg width="300" height="40" aria-label="x"></svg></div>'
     over = lambda top: [i.message for i in watch.watch(compose.assemble(m, config.brand(), [("a", H + strip % top)]), m)["issues"] if i.kind == "presenter"]
-    assert over(430) and "moving strip" in over(430)[0] and not over(60)
+    assert not over(430) and not over(60)                               # the body area ends before the presenter: nothing of a slide can be under them
 
 
 def test_a_character_that_only_speaks_on_the_title_slide_stands_beside_the_title(tmp_path, monkeypatch):

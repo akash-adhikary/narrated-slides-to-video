@@ -45,12 +45,12 @@ CSS = """
 /* kit: a strip of logos that keeps moving. <div class="ticker"><img …><img …></div> */
 .ticker{display:flex;overflow:hidden;width:100%%;-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%%,#000 92%%,transparent);mask-image:linear-gradient(90deg,transparent,#000 8%%,#000 92%%,transparent)}
 .ticker-run{display:flex;flex:none;align-items:center;gap:64px;padding-right:64px;animation:h2m-ticker var(--secs,32s) linear infinite}
-.ticker-run img{height:40px;width:auto;max-width:190px;object-fit:contain;display:block}
+.ticker-run img{height:40px;width:auto;max-width:190px;object-fit:contain;display:block;flex:none}
 @keyframes h2m-ticker{to{transform:translateX(-100%%)}}
 /* kit: a world map of dots with glowing pins. <div class="dotmap"><i data-pin="37.4,-122.1" data-label="Mountain View"></i></div> */
 .dotmap{position:relative;width:100%%;aspect-ratio:%d/%d}
 .dotmap>svg{position:absolute;inset:0;width:100%%;height:100%%}
-.dotmap>svg path{fill:none;stroke:color-mix(in srgb,var(--accent2) 55%%,var(--muted));stroke-width:.56;stroke-linecap:round;opacity:.75}
+.dotmap>svg path{fill:none;stroke:color-mix(in srgb,var(--accent) 45%%,var(--text));stroke-width:.5;stroke-linecap:round;opacity:.5}
 .dotmap>[data-pin]{position:absolute;width:0;height:0;font-style:normal;transform:none;z-index:1}
 .dotmap>[data-pin]::before,.dotmap>[data-pin]::after{content:"";position:absolute;left:-9px;top:-9px;width:18px;height:18px;border-radius:50%%;background:var(--accent)}
 .dotmap>[data-pin]::before{animation:h2m-ping 2.4s ease-out infinite}
@@ -59,7 +59,7 @@ CSS = """
 .dotmap>[data-pin].pin-l b{left:24px;top:-15px;transform:none}.dotmap>[data-pin].pin-r b{left:auto;right:24px;top:-15px;transform:none}
 @keyframes h2m-ping{0%%{transform:scale(1);opacity:.75}70%%,100%%{transform:scale(4.2);opacity:0}}
 /* kit: a line that grows from the bottom left, with milestones on it. <div class="growth"><div class="mark" data-at="40">…</div></div> */
-.growth{position:relative;width:%dpx;height:%dpx}
+.growth{position:relative;width:100%%;aspect-ratio:%d/%d;container-type:size}
 .growth>svg{position:absolute;inset:0;width:100%%;height:100%%;overflow:visible}
 .growth>svg path{fill:none;stroke:url(#h2m-grow);stroke-width:6;stroke-linecap:round;--draw:2.2s}
 .growth>.mark{position:absolute;width:220px;margin-left:-110px}
@@ -71,16 +71,17 @@ CSS = """
 /* the presenter: one character that stays on screen for the whole video, over every slide */
 .h2m-presenter{pointer-events:none;z-index:6;transition:opacity .4s ease}
 .h2m-presenter.away{opacity:0!important}
-.h2m-presenter>*{position:absolute!important;bottom:-6px;width:var(--pw)!important;max-width:none!important}
-.h2m-presenter.right>*{right:6px}.h2m-presenter.left>*{left:6px}
+.h2m-presenter>*{position:absolute!important;bottom:calc(var(--pw) * -.3);width:var(--pw)!important;max-width:none!important}
+.h2m-presenter.right>*{right:-8px}.h2m-presenter.left>*{left:-8px}
+.with-presenter-right .slide-body{right:calc(80px + var(--pz))}.with-presenter-left .slide-body{left:calc(80px + var(--pz))}
 .with-presenter-right .slide-foot{flex-direction:row-reverse}
 .with-presenter-left .slide-foot>*{order:1}
 /* a living background: slow light and drifting specks behind every slide, so no moment of the video is frozen */
 .h2m-living{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 .h2m-living i{position:absolute;border-radius:50%%;animation:h2m-wander 19s ease-in-out infinite alternate}
-.h2m-living i:nth-child(1){left:-260px;top:-320px;width:900px;height:900px;background:radial-gradient(circle,color-mix(in srgb,var(--accent2) 26%%,transparent),transparent 66%%);--x:260px;--y:150px}
-.h2m-living i:nth-child(2){right:-320px;top:-380px;width:980px;height:980px;background:radial-gradient(circle,color-mix(in srgb,var(--accent) 20%%,transparent),transparent 66%%);--x:-240px;--y:190px;animation-duration:23s}
-.h2m-living i:nth-child(3){left:180px;bottom:-560px;width:1060px;height:900px;background:radial-gradient(circle,color-mix(in srgb,var(--accent2) 20%%,transparent),transparent 66%%);--x:300px;--y:-120px;animation-duration:27s}
+.h2m-living i:nth-child(1){left:-260px;top:-320px;width:900px;height:900px;background:radial-gradient(circle,color-mix(in srgb,var(--accent2) 16%%,transparent),transparent 66%%);--x:260px;--y:150px}
+.h2m-living i:nth-child(2){right:-320px;top:-380px;width:980px;height:980px;background:radial-gradient(circle,color-mix(in srgb,var(--accent) 12%%,transparent),transparent 66%%);--x:-240px;--y:190px;animation-duration:23s}
+.h2m-living i:nth-child(3){left:180px;bottom:-560px;width:1060px;height:900px;background:radial-gradient(circle,color-mix(in srgb,var(--accent2) 12%%,transparent),transparent 66%%);--x:300px;--y:-120px;animation-duration:27s}
 .h2m-living b{position:absolute;width:var(--s);height:var(--s);border-radius:2px;background:var(--accent);opacity:.32;animation:h2m-speck var(--t) linear infinite}
 .h2m-living b:nth-child(odd){background:var(--accent2)}
 @keyframes h2m-wander{to{transform:translate(var(--x),var(--y)) scale(1.12)}}
@@ -90,6 +91,7 @@ CSS = """
 
 def living():
     """The moving background, behind every slide."""
+    return '<div class="h2m-living" aria-hidden="true"><i></i><i></i><i></i></div>'          # (drifting specks were tried: they read as dust on the screen)
     specks = "".join(f'<b style="left:{(i * 83 + 37) % 100}%;top:{34 + (i * 47) % 66}%;--s:{5 + i * 5 % 8}px;--t:{13 + i * 7 % 11}s;--dx:{(i * 29) % 80 - 40}px;animation-delay:-{i * 2.3:.1f}s"></b>' for i in range(14))
     return f'<div class="h2m-living" aria-hidden="true"><i></i><i></i><i></i>{specks}</div>'
 
@@ -134,13 +136,18 @@ def expand(inner, logo=""):
     def countdown(m):
         tag, end = m.group(1), m.group(2).strip()
         n, secs = int(_num(_attr(tag, "data-from"), 10, 1, 999)), _num(_attr(tag, "data-secs"), 6, 1, 30)
+        if n <= 20: secs = n                                             # seconds are seconds: a ten-second countdown takes ten
         if not end: end = (f'<img src="{html.escape(logo, quote=True)}" alt="">' if logo and _attr(tag, "data-end") == "logo" else
                            '<svg width="90" height="90" viewBox="0 0 90 90" aria-hidden="true"><path d="M20 48l17 17 34-38" fill="none" stroke="var(--accent)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>')
         ring = '<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46"/><circle class="cd-left" pathLength="1" cx="50" cy="50" r="46"/><circle class="cd-ring" cx="50" cy="50" r="46"/></svg>'
         return f'<div{_style(tag, f"--from:{n};--secs:{secs:g};")}>{ring}<span class="cd-n"></span><span class="cd-end">{end}</span></div>'
 
     def ticker(m):
-        run = m.group(2).strip()
+        def sized(t):                                                   # every logo the same visual weight, whatever its shape
+            from html2mp4 import media
+            it = media.get(_attr(t.group(1), "data-asset") or ""); a = max(.4, min(9, it["w"] / it["h"])) if it else 3
+            w = 74 * a ** .5; h = min(52, w / a); return f'<img{_style(t.group(1).rstrip("/ "), f"width:{h * a:.0f}px;height:{h:.0f}px;max-width:none;")}>'
+        run = re.sub(r"<img(\s[^>]*)>", sized, m.group(2).strip())
         return f'<div{m.group(1)}><span class="ticker-run">{run}</span><span class="ticker-run" aria-hidden="true">{run}</span></div>'
 
     def dotmap(m):
@@ -160,10 +167,11 @@ def expand(inner, logo=""):
 
     def mark(m):
         x = _num(_attr(m.group(1), "data-at"), 50, 2, 98) / 100; up = GROW_H * height(x)
+        x = min(.86, max(.14, x)); up = height(x)
         half = 110 / GROW_W                                            # clear of the line along the card's whole width; a stem joins it to its dot
-        below = re.search(r"\bbelow\b", _attr(m.group(1), "class") or ""); gap = 18 + GROW_H * ((height(x) - height(max(0, x - half))) if below else (height(min(1, x + half)) - height(x)))
-        side = f"top:{GROW_H - up + gap:.0f}px;--g:{gap:.0f}px" if below else f"bottom:{up + gap:.0f}px;--g:{gap:.0f}px"
-        return f'<div{_style(m.group(1), f"left:{min(GROW_W - 110, max(110, x * GROW_W)):.0f}px;{side};")}>'
+        below = re.search(r"\bbelow\b", _attr(m.group(1), "class") or ""); gap = 5 + 100 * ((height(x) - height(max(0, x - half * 1.4))) if below else (height(min(1, x + half * 1.4)) - height(x)))
+        side = f"top:{100 - up * 100 + gap:.1f}%;--g:{gap:.1f}cqh" if below else f"bottom:{up * 100 + gap:.1f}%;--g:{gap:.1f}cqh"
+        return f'<div{_style(m.group(1), f"left:{x * 100:.1f}%;{side};")}>'
 
     inner = re.sub(DIV % "countdown" + r"(.*?)</div>", countdown, inner, flags=re.S)
     inner = re.sub(DIV % "ticker" + r"(.*?)</div>", ticker, inner, flags=re.S)
@@ -175,14 +183,14 @@ def expand(inner, logo=""):
 RULES = """
 
 # Ready-made moving parts (use these instead of drawing your own; the Studio draws them, exactly and in time)
-- A countdown: `<div class="countdown" data-from="10" data-secs="5" data-end="logo" data-c="2" style="width:300px"></div>` ticks from 10 down to 0 in 5 seconds
-  inside a ring that empties, then lands on the brand logo (or, without data-end, on a tick; or on what you put inside it: text or one image, no div). Any timer
-  in the script is one of these. Give it as many seconds as its sentence and the pause after it take.
+- A countdown: `<div class="countdown" data-from="10" data-secs="5" data-end="logo" data-c="2" style="width:300px"></div>` ticks from 10 down to 0, one number a second (a real ten seconds:
+  it carries on under the sentences that follow), inside a ring that empties, then lands on the brand logo (or, without data-end, on a tick; or on what you put inside it: text or one image, no div). Any timer
+  in the script is one of these. Make it large (300px or more) and the centre of its slide.
 - A moving strip of logos: `<div class="ticker" data-c="1"><img data-asset="ID" alt="…"> …</div>` with 6 or more logos, the full width of the slide. For "our
   customers" and the like; nothing else goes inside it.
 - A world map of dots: `<div class="dotmap" data-c="1" style="width:760px"><i data-pin="LAT,LON" data-label="Place" data-c="1" data-cue="words"></i> …</div>`: each pin lights up on
-  its own words. Use it when a slide tells you to; the coordinates are given to you.
-- A line that grows: `<div class="growth" data-c="0"><div class="mark card" data-at="30" data-c="1" data-cue="words">…</div> …</div>` is 1120x380 and draws a rising curve; each
-  mark sits on it at data-at percent of the way along (add the class `below` to hang it under the line). Marks are 220px wide: keep them 22 apart, and put
-  `below` only past 45. For growth, history and "we're just getting started". Nothing else goes inside it but marks.
+  its own words. Use it when a slide tells you to; the coordinates are given to you. The pins carry the place names: never repeat the places in cards or labels beside the map.
+- A line that grows: `<div class="growth" data-c="0"><div class="mark card" data-at="30" data-c="1" data-cue="words">…</div> …</div>` is as wide as what it is in (about a third as high) and draws a rising curve; each
+  mark sits on it at data-at percent of the way along (add the class `below` to hang it under the line). Marks are 220px wide: keep them 28 apart, between 14 and 86, and put
+  `below` only past 50. Leave 130px free above it for the highest mark. For growth, history and "we're just getting started". Nothing else goes inside it but marks.
 """
