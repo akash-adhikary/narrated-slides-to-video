@@ -22,7 +22,7 @@ MEASURE_JS = r"""
   const slide = document.getElementById(sid);
   const out = {issues: [], texts: [], sizes: {}};
   const eff = e => { let o = 1; for (let n = e; n && n.nodeType === 1; n = n.parentElement) { const cs = getComputedStyle(n);
-      if (cs.display === 'none' || cs.visibility === 'hidden') return 0; o *= parseFloat(cs.opacity); } return o; };
+      if (cs.display === 'none' || cs.visibility === 'hidden') return 0; if (n.matches('[data-fx=wipe][data-c]:not(.on)')) return 0; o *= parseFloat(cs.opacity); } return o; };
   const ctx = document.createElement('canvas').getContext('2d');
   const rgba = css => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1);
       const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };

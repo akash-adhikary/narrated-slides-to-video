@@ -34,6 +34,9 @@ All notable changes to this project are documented here. The format follows
 - **`Voice: Spotter = same, pitch +2, pace 1.1`** changes a character's own voice a little. The assistant uses it, instead of swapping the voice for another one.
 
 ### Fixed
+- **The camera never freezes on a shot:** it drifts slowly while it is looked at, and is back on the whole slide after about five seconds, however long the sentence.
+- **Empty slides are caught properly:** a slide that stays nearly bare for more than seven seconds is sent back even if it fills up later, and only what can really be seen counts.
+- **An improvement that watches worse than the slide it replaces is thrown away.**
 - Text hidden behind a card or a picture is now found by the checker.
 - A character that spoke on the title slide without an action was cut off in the top-left corner.
 - **The assistant could say "no redesign needed" when there was one.** The card under its reply now says which slides Apply will redesign, worked out from the script itself.

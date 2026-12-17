@@ -95,9 +95,7 @@ html[data-transition] .slide.active{{transition:opacity .6s ease .14s,transform 
 html[data-transition=push] .slide{{transform:translateX(220px)}} html[data-transition=push] .slide.past{{transform:translateX(-220px)}}
 html[data-transition=zoom] .slide{{transform:scale(.86)}} html[data-transition=zoom] .slide.past{{transform:scale(1.16)}}
 html[data-transition] .slide.active{{transform:none}}
-.slide-body{{position:absolute;left:80px;right:80px;top:64px;bottom:96px;transform-origin:0 0;transition:transform .95s cubic-bezier(.5,0,.15,1)}}
-.slide-foot{{transition:opacity .5s ease}} .slide.h2m-zoomed .slide-foot{{opacity:0}}
-.slide.h2m-zoomed [data-c].on:not(.h2m-focus):not(:has(.h2m-focus)):not(.h2m-focus *){{opacity:.1;transition:opacity .6s ease var(--late,0s)}}
+.slide-body{{position:absolute;left:80px;right:80px;top:64px;bottom:96px;transform-origin:0 0}}
 .h2m-companion{{position:absolute;left:12px;bottom:10px;width:92px;z-index:3}} .h2m-companion > *{{width:100%}}
 [data-c]{{opacity:0;transform:translateY(14px);transition:opacity .7s ease var(--d,0s), transform .7s cubic-bezier(.2,.7,.2,1) var(--d,0s), filter .7s ease var(--d,0s), clip-path .8s cubic-bezier(.4,0,.2,1) var(--d,0s)}}
 [data-c].on{{opacity:1;transform:none;filter:none}}
@@ -362,18 +360,29 @@ function h2mCamera(slide, beats, ci, done){
   for (var i = 0; i < beats.length && i < done; i++) if (beats[i].op === 'focus') key = beats[i].key;
   if (key && key !== 'off') el = body.querySelector('[data-beat="' + key + '"].on');
   if (!el && !key) [].forEach.call(body.querySelectorAll('[data-focus].on'), function(e){
-    if (+e.getAttribute('data-c') === ci && !e.hasAttribute('data-beat')) { el = e; late = (parseFloat(e.style.getPropertyValue('--d')) || 0) + 0.9; } });
+    if (+e.getAttribute('data-c') === ci && !e.hasAttribute('data-beat')) { el = e; late = (parseFloat(e.style.getPropertyValue('--d')) || 0) + 0.7; } });
   [].forEach.call(body.querySelectorAll('.h2m-focus'), function(e){ if (e !== el) e.classList.remove('h2m-focus'); });
-  if (!el) { slide.classList.remove('h2m-zoomed'); body.style.transitionDelay = '0s'; body.style.transform = ''; return; }
+  if (body.__cam === el && body.__camAt === ci + '/' + key) return; body.__camAt = ci + '/' + key;
+  var was = body.__cam; body.__cam = el; slide.classList.toggle('h2m-zoomed', !!el);
+  if (was) {                                         // from wherever the camera is now, back to the whole slide
+    var from = getComputedStyle(body).transform; (body.__shots || []).forEach(function(a){ a.cancel(); }); body.__shots = [];
+    if (!el && from !== 'none') body.__shots.push(body.animate([{transform: from}, {transform: 'none'}], {duration: 850, easing: 'cubic-bezier(.5,0,.15,1)', fill: 'backwards'}));
+  }
+  if (!el) return;
   var box = el; while (box && box.offsetWidth === undefined) box = box.parentElement;                        // (a part of a drawing: the drawing)
   var x = 0, y = 0, w = box.offsetWidth, h = box.offsetHeight, W = body.offsetWidth, H = body.offsetHeight;
   for (var n = box; n && n !== body; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop; }
   if (!w || !h) return;
-  var z = Math.max(1, Math.min(2.6, W * 0.94 / w, (H + 40) * 0.96 / h));
-  el.classList.add('h2m-focus'); slide.classList.add('h2m-zoomed');
-  body.style.transformOrigin = '0 0'; body.style.transitionDelay = late + 's'; body.style.setProperty('--late', late + 's');
-  body.style.transform = 'translate(' + (W / 2 - (x + w / 2) * z).toFixed(1) + 'px,' + (H / 2 + 8 - (y + h / 2) * z).toFixed(1) + 'px) scale(' + z.toFixed(3) + ')';
+  var z = Math.max(1, Math.min(2.6, W * 0.92 / w, (H + 40) * 0.94 / h)), at = function(k, dx){ var s = z * k; return 'translate(' + (W / 2 - (x + w / 2) * s + dx).toFixed(1) + 'px,' + (H / 2 + 8 - (y + h / 2) * s).toFixed(1) + 'px) scale(' + s.toFixed(4) + ')'; };
+  // in, a slow drift while it is looked at, and out again after CAM_HOLD seconds at most: a held shot that doesn't move looks frozen
+  var IN = 0.95, OUT = 0.95, all = IN + CAM_HOLD + OUT, o = [0, IN / all, (IN + CAM_HOLD) / all, 1], t = {duration: all * 1000, delay: late * 1000, fill: 'backwards'}, ease = 'cubic-bezier(.5,0,.15,1)';
+  el.classList.add('h2m-focus'); body.style.transformOrigin = '0 0'; body.__shots = body.__shots || [];
+  body.__shots.push(body.animate([{transform: 'none', offset: o[0], easing: ease}, {transform: at(1, -6), offset: o[1], easing: 'linear'}, {transform: at(1.075, 6), offset: o[2], easing: ease}, {transform: 'none', offset: o[3]}], t));
+  var dim = function(e, low){ var full = getComputedStyle(e).opacity; body.__shots.push(e.animate([{opacity: full, offset: o[0]}, {opacity: low, offset: o[1]}, {opacity: low, offset: o[2]}, {opacity: full, offset: o[3]}], t)); };
+  [].forEach.call(body.querySelectorAll('[data-c].on'), function(e){ if (e !== el && !e.contains(el) && !el.contains(e) && !(e.parentElement && e.parentElement.closest('[data-c].on') && !e.parentElement.closest('[data-c].on').contains(el))) dim(e, 0.1); });
+  var foot = slide.querySelector('.slide-foot'); if (foot) dim(foot, 0);
 }
+var CAM_HOLD = 4.5;
 // Built-in motions of a character's picture (jump, nod...): u runs 0..1 over the motion; each gives [lift (of the picture's height), width, height,
 // tilt (degrees), sideways]. The page's player and the video renderer both use these, so they match frame for frame.
 var H2M_MOTION = (function(){
@@ -1046,7 +1055,9 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
         extra = f'<img data-asset="{esc(actor["id"])}" class="title-actor" alt="{esc(who)}" data-c="0" data-d="0.4">' if actor else ""
         inner = media.resolve(extra, clips=cast["by_slide"].get("s0", {}), defs=defs)[0] if extra else ""
         sections.append(f'<section class="slide title-slide{" has-actor" if actor else ""}" id="s0">{title_slide(module, brand)}{inner}{_footer(brand, -1, 0)}</section>')
-    from html2mp4 import config, kit, script
+    from html2mp4 import config, facing, kit, script
+    def looking(it, name, side):                                         # the character as it looks into the slide from that side, as something resolve() can show
+        v = facing.facing(it, side); return v["id"], (lambda iid: v if iid == v["id"] else media.get(iid))
     lead = script.presenter_of(module); host = media.actor(lead[0]) if lead else None; away = []
     if host:
         have = media.actions_of(host); clips = {a for a in (host.get("actions") or {}) if a in have}
@@ -1059,13 +1070,14 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
         with_mate = mate and not (host and host["id"] == mate["id"]) and module.companion not in module.slides[i].cast() and f'data-asset="{mate["id"]}"' not in inner
         if with_mate: companion_reacts(cast, module, i, media.MOTIONS)
         inner = media.resolve(inner, clips=cast["by_slide"].get(f"s{i + 1}", {}), defs=defs)[0]       # library images go into the page itself, so it travels with them
-        corner = (f'<div class="h2m-companion">' + media.resolve(f'<img data-asset="{esc(mate["id"])}" alt="{esc(module.companion)}">', clips={module.companion: set()}, defs=defs)[0] + "</div>") if with_mate else ""
+        corner = ""
+        if with_mate: mid, find = looking(mate, module.companion, "left"); corner = '<div class="h2m-companion">' + media.resolve(f'<img data-asset="{esc(mid)}" alt="{esc(module.companion)}">', lookup=find, clips={module.companion: set()}, defs=defs)[0] + "</div>"
         sections.append(f'<section class="slide {esc(layout)}" id="s{i + 1}"><div class="slide-body">{inner}</div>{corner}'
                         f'{_footer(brand, i, total)}</section>')
     stage_class, before = "", kit.living() if config.background() == "living" and motion != "calm" else ""
     if host:
         acting = set(cast["clips"].get(lead[0], set())); stage_class = f' class="with-presenter-{lead[1]}" style="--pz:{script.presenter_zone(lead)}px"'
-        pic = media.resolve(f'<img data-asset="{esc(host["id"])}" alt="{esc(lead[0])}">', clips={lead[0]: acting}, defs=defs)[0]
+        hid, find = looking(host, lead[0], lead[1]); pic = media.resolve(f'<img data-asset="{esc(hid)}" alt="{esc(lead[0])}">', lookup=find, clips={lead[0]: acting}, defs=defs)[0]
         sections.append(f'<div class="slide active h2m-presenter {lead[1]}" data-away="{" ".join(away)}" style="--pw:{lead[2]}px{f";--pb:-{lead[2] * .3:.0f}px" if lead[3] else ""}">{pic}</div>')
     scene_js = scenes_js(module)
     pictures_css = "\n".join(f".h2m-pic-{k}{{background-image:url({v})}}" for k, v in defs.items())

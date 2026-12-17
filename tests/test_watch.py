@@ -69,7 +69,7 @@ def test_focus_moves_the_camera_in_and_back_out(tmp_path):
         b, pg = cli.open_page(p, f, 1280); pg.evaluate(cli.PAGE_JS, ["s1"]); pg.evaluate("__html2mp4.reset()"); got = []
         for ci, nb in ((0, 0), (1, 1), (2, 2)): pg.evaluate(f"__html2mp4.show(0,{ci},{ci * 9},{nb})"); pg.evaluate(f"__html2mp4.frame({ci * 9 + 5})"); got.append(box(pg))
         b.close()
-    assert got[0] == got[2] == [400, 880] and got[1][0] > 900 and abs(got[1][1] - 640) < 5
+    assert got[0] == got[2] == [400, 880] and got[1][0] > 900 and abs(got[1][1] - 640) < 12
 
 
 def test_data_focus_zooms_for_its_own_sentence_only(tmp_path):
@@ -111,3 +111,30 @@ def test_a_companion_keeps_company_and_nothing_waits_for_it(tmp_path, monkeypatc
     scenes = [cli.load_scenes(x) for x in (page, plain)]; a = cli.np.zeros(cli.TTS_SR, "float32"); acts = []
     with_it = cli.build_timeline(scenes[0], [[a, a]], [{}], acts_out=acts); without = cli.build_timeline(scenes[1], [[a, a]], [{}])
     assert with_it[2] == without[2] and [(x[2], x[3]) for x in acts] == [("Rex", "hop")]
+
+
+def test_the_camera_drifts_and_never_holds_a_shot_for_long(tmp_path):
+    """A held shot that doesn't move looks frozen: it drifts while it is looked at, and is back on the whole slide after a few seconds, however long the sentence."""
+    m = script.parse("Title: T\n## A\nSay: One.\nSay: Two.\n"); f = tmp_path / "m.html"
+    f.write_text(compose.assemble(m, config.brand(), [("a", '<h2 class="t-heading" data-c="0">A</h2><div class="card" data-c="0" id="b">Other</div><div class="card" data-c="1" data-focus style="width:400px;height:200px">Map</div>')]))
+    with sync_playwright() as p:
+        b, pg = cli.open_page(p, f, 1280); pg.evaluate(cli.PAGE_JS, ["s1"]); pg.evaluate("__html2mp4.reset()"); pg.evaluate("__html2mp4.show(0,0,0,0)"); pg.evaluate("__html2mp4.frame(9)"); pg.evaluate("__html2mp4.show(0,1,10,0)"); got = []
+        for t in (10.2, 12, 14, 18): pg.evaluate(f"__html2mp4.frame({t})"); got.append(pg.evaluate("[document.querySelector('[data-focus]').getBoundingClientRect().width, +getComputedStyle(document.getElementById('b')).opacity]"))
+        b.close()
+    assert got[0] == [400, 1] and got[1][0] > 900 and got[2][0] > got[1][0] + 5 and got[1][1] < 0.15 and got[3] == [400, 1]
+
+
+def test_a_slide_that_stays_bare_for_long_is_found_even_if_it_fills_up_later():
+    m, page = module(f"Title: T\n## A\nSay: {LONG}\nSay: {LONG}\nSay: {LONG}\n", '<h2 class="t-heading" data-c="0">A</h2><p class="t-body" data-c="0" style="margin-top:20px">Little</p>' + BIG.replace('data-c="0"', 'data-c="2" data-fx="wipe"').replace("480px", "430px").replace("470px", "420px"))
+    r = watch.watch(page, m); assert any(i.kind == "empty" and "nearly empty" in i.message for i in r["issues"]) and r["slides"]["s1"]["steps"][0] < 0.2 < 0.7 < r["slides"]["s1"]["steps"][2]
+
+
+def test_an_improvement_that_watches_worse_is_not_kept(monkeypatch):
+    H = '<h2 class="t-heading" data-c="0">A</h2>'; first = H + '<div class="card" data-c="0" style="width:1120px;height:260px;margin-top:20px"><span class="t-lead">One</span></div>'; worse = H + '<p class="t-body" data-c="0" style="margin-top:40px">One</p>'; n = []
+    def structured(system, content, schema, **kw):
+        use = {"input_tokens": 1, "output_tokens": 1}
+        if "problems" in schema["properties"]: return {"problems": []}, use
+        n.append(1); return {"slides": [{"id": "s1", "layout": "x", "summary": "x", "html": first if len(n) == 1 else worse, "css": ""}]}, use
+    monkeypatch.setattr(design.ai, "structured", structured); monkeypatch.setattr(design.ai, "cost", lambda u: 0)
+    r = design.design(script.parse("Title: T\n## A\nSay: One here for everyone.\n"), config.brand(), watching=True)
+    assert len(n) == 2 and r["slides"]["s1"]["html"] == first and "watches worse" in " ".join(r["log"]) and all(i.severity == "warn" for i in r["issues"])

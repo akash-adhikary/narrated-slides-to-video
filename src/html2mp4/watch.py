@@ -12,8 +12,9 @@ STILL = 4.0              # seconds of talking with nothing new on screen before 
 STILL_TALKING = 13.0     # ... when a character is the one talking: there is a face to watch
 ALONE = 2.5              # seconds a heading may be up by itself
 MIN_W, MIN_H = 0.74, 0.66     # how much of the body area a finished slide should reach across, and down
-FILLED = 0.64            # how much of the body area (in 40 px squares) has something in it
+FILLED = 0.6            # how much of the body area (in 40 px squares) has something in it once the slide is finished
 WORDY = re.compile(r"\b(banner|graphic|announc\w+|screen ?shot of|labelled|slide|web ?page|awards?|quotes?|headline|chart|dashboard|diagram|table of|poster|certificate)\b", re.I)     # a picture with words to read
+BARE, BARE_FOR = 0.36, 7.0     # a slide that is this empty, for this many seconds, looks unfinished even if it fills up later
 SLIGHT = 0.012           # something smaller than this share of the body area is a detail, not something to watch
 READABLE_W = 460         # a picture with words in it has to be at least this wide (the slide is 1280)
 
@@ -21,7 +22,7 @@ STATE_JS = r"""
 (sid) => {
   const s = document.getElementById(sid), body = s.querySelector('.slide-body'); if (!body) return null;
   const B = body.getBoundingClientRect(), eff = e => { let o = 1; for (let n = e; n && n.nodeType === 1; n = n.parentElement) { const c = getComputedStyle(n);
-    if (c.display === 'none' || c.visibility === 'hidden') return 0; o *= parseFloat(c.opacity); } return o; };
+    if (c.display === 'none' || c.visibility === 'hidden') return 0; if (n.matches('[data-fx=wipe][data-c]:not(.on)')) return 0; o *= parseFloat(c.opacity); } return o; };
   const heading = e => e.matches('h1,h2,.t-heading,.t-eyebrow') || (!!e.querySelector('h1,h2,.t-heading') && !e.querySelector('img,[data-asset],.card') && e.textContent.trim().length < 60);
   const items = [...s.querySelectorAll('[data-c]')].filter(e => !e.closest('.h2m-companion')).map(e => ({c: +e.dataset.c, d: parseFloat(e.style.getPropertyValue('--d')) || 0, beat: e.getAttribute('data-beat') || '',
     heading: heading(e), focus: e.hasAttribute('data-focus'), slight: (() => { const r = e.getBoundingClientRect(); return r.width * r.height < 1120 * 560 * SLIGHT && !e.querySelector('img,[data-asset]'); })(),
@@ -38,7 +39,21 @@ STATE_JS = r"""
     if (z >= 60 && !heading(el)) { big = Math.max(big, z); if (Math.abs((r.left + r.right) / 2 - (B.left + B.right) / 2) < 90) centred = true; }
     if (z < 18 && !el.closest('.t-eyebrow') && getComputedStyle(el).textTransform !== 'uppercase' && t !== t.toUpperCase()) small.push(t.slice(0, 40));
   }
-  body.querySelectorAll('img,svg,video,.card,.h2m-sprite').forEach(e => { if (eff(e) > .05) add(e.getBoundingClientRect()); });
+  // an empty frame counts only if it can really be seen, and only for its outline: not a way to look full
+  const px = document.createElement('canvas').getContext('2d'), rgb = c => { px.clearRect(0, 0, 1, 1); px.fillStyle = c; px.fillRect(0, 0, 1, 1); return [...px.getImageData(0, 0, 1, 1).data]; };
+  const ground = rgb(getComputedStyle(document.getElementById('stage')).backgroundColor);
+  body.querySelectorAll('.card').forEach(e => { const o = eff(e); if (o < .05) return; const r = e.getBoundingClientRect();
+    const says = [...e.querySelectorAll('*'), e].some(x => [...x.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && eff(x) > .3) || [...e.querySelectorAll('img,svg')].some(x => eff(x) > .3);
+    if (says) return add(r);
+    const c = getComputedStyle(e), b = rgb(c.borderTopColor), seen = parseFloat(c.borderTopWidth) > 0 ? Math.max(...[0, 1, 2].map(i => Math.abs(b[i] - ground[i]))) * o * b[3] / 255 : 0;
+    if (seen < 38) return; const t = 4;
+    [[r.left, r.top, r.width, t], [r.left, r.bottom - t, r.width, t], [r.left, r.top, t, r.height], [r.right - t, r.top, t, r.height]].forEach(([x, y, w, h]) => add({left: x, top: y, right: x + w, bottom: y + h, width: w, height: h})); });
+  body.querySelectorAll('img,video,.h2m-sprite,.countdown,.dotmap').forEach(e => { if (eff(e) > .15) add(e.getBoundingClientRect()); });
+  // a drawing counts for what is drawn in it so far, not for the area it has been given
+  body.querySelectorAll('svg').forEach(v => { const R = v.getBoundingClientRect(); if (eff(v) < .15 || v.closest('.dotmap,.countdown')) return; if (R.width * R.height < 24000) return add(R);
+    v.querySelectorAll('path,rect,circle,ellipse,line,polyline,polygon,image').forEach(x => { if (eff(x) < .15 || x.closest('defs,clipPath,mask')) return; const c = getComputedStyle(x), r = x.getBoundingClientRect();
+      if (c.fill !== 'none' && parseFloat(c.fillOpacity) > .04 || r.width * r.height < 24000) return add(r);
+      if (x.getTotalLength) { const n = Math.min(60, Math.ceil(x.getTotalLength() / 24)), M = x.getScreenCTM(); for (let k = 0; k <= n && M; k++) { const q = x.getPointAtLength(x.getTotalLength() * k / n).matrixTransform(M); add({left: q.x - 6, top: q.y - 6, right: q.x + 6, bottom: q.y + 6, width: 12, height: 12}); } } }); });
   body.querySelectorAll('img[data-asset]').forEach(e => { if (eff(e) > .05) { const r = e.getBoundingClientRect();
     pictures.push({id: e.getAttribute('data-asset'), w: Math.round(r.width), h: Math.round(r.height), focus: !!e.closest('[data-focus]') || !!e.querySelector('[data-focus]'), beat: (e.closest('[data-beat]') || e).getAttribute('data-beat') || ''}); } });
   const P = document.querySelector('#stage > .h2m-presenter:not(.away) > *'), covered = [];
@@ -127,8 +142,10 @@ def watch(page_html, module, only=None, shots=False):
                 start, end = opened.get(si, 0.0), opened.get(si + 1, total)
                 if sid == "s0" or (only is not None and sid not in only): continue              # the title slide is built by the Studio, not designed
                 slide = module.slides[int(sid[1:]) - 1]; steps = verify.moments(slide, len(slide.say)); best = None
+                full = {}
                 for ci, nb in steps:
                     pg.evaluate(f"__html2mp4.show({si},{ci},0,{nb})"); pg.evaluate("__html2mp4.frame(1000)"); m = pg.evaluate(STATE_JS.replace("SLIGHT", str(SLIGHT)), sid)
+                    if m: full[ci] = m["fill"]
                     if m and m["covered"] and not any(i.slide == sid and i.kind == "presenter" for i in issues):
                         issues.append(verify.Issue(sid, ci + 1, "presenter", "warn", "The presenter stands over this, so it can't be seen properly: " + ", ".join(_quote(x) for x in m["covered"][:3]) + ". Move it out of that corner."))
                     if m and (best is None or m["w"] * m["h"] >= best["w"] * best["h"] - 0.01): best = m
@@ -140,6 +157,7 @@ def watch(page_html, module, only=None, shots=False):
                     if op in ("show", "highlight", "focus") and n in beat_t[si]: beat_at.setdefault(script.beat_key(x), []).append(beat_t[si][n])
                 lead = script.presenter_of(module); talk = [(t, t + len(a) / cli.TTS_SR, who) for t, a, _, who in clips if start - 0.01 <= t < end]
                 focused = {script.beat_key(x) for _, op, x in seq if op == "focus"}
+                before = idle
                 def say(kind, step, text): issues.append(verify.Issue(sid, step, kind, "warn", text))
                 for a, z, why in stills(arrivals(best["items"], starts[si], beat_at), start, end, talk):
                     if why == "still" and best["video"]: continue                 # a clip is playing
@@ -150,6 +168,10 @@ def watch(page_html, module, only=None, shots=False):
                 if not (best["big"] >= 90 and best["centred"]) and (best["w"] < MIN_W or best["h"] < MIN_H or best["fill"] < FILLED):
                     say("empty", 0, f"The finished slide is mostly empty: only {best['fill']:.0%} of it has something in it ({best['right']} px empty on the right, {best['below']} px empty at the bottom). "
                                     "Make the content larger and spread it over the whole area, or centre one large idea.")
+                bare = [(ci, (starts[si] + [end])[ci + 1] - starts[si][ci]) for ci in sorted(full) if full[ci] < BARE]; lasts = sum(x for _, x in bare)
+                if lasts > BARE_FOR and not (best["big"] >= 90 and best["centred"]):
+                    say("empty", bare[0][0] + 1, f"For {lasts:.0f} of its {end - start:.0f} seconds (steps {', '.join(str(c) for c, _ in bare)}) the slide is nearly empty: only {min(full[c] for c, _ in bare):.0%} of it has something in it, with the rest bare. "
+                                                 "Make what is there at those steps much larger, so it fills the space until the rest arrives, or show the whole structure from the start (each later thing's place as a dashed frame in the accent colour that can clearly be seen, class card, opacity .4 to .5, that its content then fills) and bring the first things in larger.")
                 if len(best["small"]) > 1:
                     say("small", 0, f"{len(best['small'])} pieces of real content are in the smallest type (16 px), too small in a video: " + ", ".join(_quote(x) for x in best["small"][:4]) + ". Use t-body or larger; keep t-small for eyebrow labels.")
                 photos = sum(1 for x in best["pictures"] if (kinds.get(x["id"]) or {}).get("kind") == "photo")
@@ -160,6 +182,8 @@ def watch(page_html, module, only=None, shots=False):
                     if it.get("kind") != "photo" and not wordy: continue          # an illustration: its size is the designer's call
                     if it.get("kind") == "photo" and not wordy and (x["w"] >= 240 or photos >= 3 and x["w"] >= 150): continue      # snapshots of people: several small ones are a collage
                     if x["w"] < READABLE_W: say("unreadable", 0, f"The picture “{it.get('name', x['id'])}” (ID `{x['id']}`) is only {x['w']}×{x['h']} px on the slide, so nobody can read it. Show it at least {READABLE_W} px wide, and give its element data-focus so the camera moves in on it.")
-                out[sid] = {"seconds": round(end - start, 1), "wide": round(best["w"], 2), "high": round(best["h"], 2), "fill": round(best["fill"], 2)}
+                mine = [i for i in issues if i.slide == sid]                # how it watches, as one number: lower is better (seconds of nothing, bareness, things that can't be read)
+                score = (idle - before) + lasts * .5 + 60 * max(0, FILLED - best["fill"]) * (0 if best["big"] >= 90 and best["centred"] else 1) + 5 * sum(i.kind in ("small", "unreadable", "presenter") for i in mine)
+                out[sid] = {"score": round(score, 1), "seconds": round(end - start, 1), "wide": round(best["w"], 2), "high": round(best["h"], 2), "fill": round(best["fill"], 2), "steps": {c: round(v, 2) for c, v in full.items()}}
             b.close()
     return {"issues": issues, "still": round(idle, 1), "seconds": round(total, 1), "slides": out, "shots": pics}

@@ -88,6 +88,8 @@ Style text with the t-* classes. Text must sit fully inside its shape. Give each
 - Do not draw the brand logo or footer; they are added automatically.
 - Compose each slide like a frame of a film, not a page: after the heading, ONE main element sits in the middle of the area and is big (at least 60 percent of its width or
   half its height); supporting pieces gather round it. Never start at the top left and stop, leaving the bottom or the right empty: centre the composition vertically in the space under the heading.
+- A slide that fills up over many sentences (a hub, a timeline, a grid of cards) must not look unfinished until its last one: show its whole structure from sentence 0, with each later
+  thing's place as a dashed frame that can clearly be seen (`class="card"`, `border:2px dashed var(--accent)`, opacity .4 to .5, no data-c, behind it in the same grid cell; few and large: one frame for a group, not one per logo), and let the content fill the frames as it is named.
 - Nothing meaningless: no empty speech bubbles, no placeholder bars or dots standing in for text, no scattered question marks or decorative marks, no icon that doesn't mean something said
   in the narration. If you have nothing real to show for a sentence, show its key words large.
 
@@ -303,6 +305,7 @@ def _scenes_text(module, ids):
             for who in s.cast():
                 it = media.actor(who); lead = script.presenter_of(module)
                 if it and lead and who.casefold() == lead[0].casefold(): lines.append(f"{who} speaks or acts here as the presenter (already on screen: don't draw them)."); continue
+                if it and it.get("looks") in ("left", "right"): lines.append(f"{who} looks to the {it['looks']}: put them on the {'right' if it['looks'] == 'left' else 'left'} of the slide, so they look at the content and never away from it.")
                 lines.append(f"Character on this slide: {who}" + (f" (image ID `{it['id']}`: show it with <img data-asset=\"{it['id']}\" alt=\"{who}\" ...>)" if it else
                                                                  " (there is no library image for it yet: leave it out)"))
         lines.append("Narration steps:")
@@ -543,6 +546,7 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
     # was designed or revised; polish="always" also reviews an unchanged design) and gets one fix round of its own.
     issues, page, reviewed = [], "", (not polish) or (polish is True and not (revising or missing))
     rounds_left, review_rounds_left, n = MAX_FIX_ROUNDS, 2 if watching else 1, 0
+    best = {}                                                       # slide -> (how it watched, its design): an improvement that watches worse isn't kept
     seen, clean = {}, None                                          # clean: the slides as they last passed every check, before an improvement
     while True:
         run.say(0.45 + 0.02 * n, "Checking every slide, step by step"); n += 1
@@ -558,6 +562,17 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
             run.say(0.5, "Watching the slides as a viewer would")
             try: seen = watch.watch(page, module, only=only if targeted else None, shots=not reviewed)
             except Exception as e: run.event("review", f"The slides couldn't be watched through ({type(e).__name__})."); seen = {"issues": [], "still": 0}      # noqa: BLE001 — the design itself is fine
+            worse = []
+            for sid, v in (seen.get("slides") or {}).items():
+                if sid in best and v["score"] > best[sid][0] + 1.5: worse.append(sid)
+                else: best[sid] = (v["score"], dict(slides[sid]))
+            if worse and not [i for i in issues if i.severity == "error"]:
+                run.event("fix", f"The change to {_span(worse)} watches worse than before it, so the earlier design is kept.")
+                for sid in worse: slides[sid] = dict(best[sid][1])
+                page, issues, shots = _check(module, brand, slides, banned, motion, script_text, glossary, only=only if targeted else None)
+                try: seen = watch.watch(page, module, only=only if targeted else None, shots=False)
+                except Exception: seen = {"issues": [], "still": 0}                                  # noqa: BLE001
+                seen["issues"] = [i for i in seen["issues"] if i.slide not in worse or review_rounds_left == 0]      # (it has had its try; the others may have another)
             for i in seen["issues"]: i.severity = "error" if review_rounds_left else "warn"
             issues += seen["issues"]; errors = [i for i in issues if i.severity == "error"]
             run.event("review", f"Watched it through: {seen['still']:.0f} seconds with nothing new on screen" + (f", and {len(seen['issues'])} things to improve:" if seen["issues"] else ". Nothing to improve."))
