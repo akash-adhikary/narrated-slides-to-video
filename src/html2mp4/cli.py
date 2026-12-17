@@ -50,7 +50,7 @@ class Cancelled(Exception):
 
 class ConversionError(Exception):
     """A problem with the input or settings, with a message meant for the person converting."""
-RENDER_VERSION = 16                     # bump to invalidate cached video renders
+RENDER_VERSION = 17                     # bump to invalidate cached video renders
 
 FPS = 30
 # Output size; the stage is rendered natively at that scale (vector-sharp, never upscaled). 1440p keeps colour detail at
@@ -168,7 +168,7 @@ PAGE_JS = """
       scenes.forEach((s, i) => { s.classList.toggle('active', i === si); s.classList.toggle('past', i < si); });
       items.forEach((list, i) => list.forEach(e => h2mPlace(e, beats[i], i < si ? 1e9 : i === si ? ci : -2, i < si ? 1e9 : i === si ? (nb || 0) : 0)));
       if (ci < 0) scenes[si].querySelectorAll('[data-speaker]').forEach(e => { for (let n = e; n && n !== stage; n = n.parentElement) if (n.hasAttribute('data-c')) n.classList.add('on'); });
-      h2mPresenter(ids[si]);
+      h2mPresenter(ids[si]); h2mOnlyOne(scenes[si]);
       h2mCamera(scenes[si], beats[si], ci, nb || 0);
       seek(t);
     },

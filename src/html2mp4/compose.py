@@ -353,6 +353,24 @@ function h2mActor(slide, name){
   var q = '[data-speaker="' + name + '"]', p = document.querySelector('#stage > .h2m-presenter:not(.away)');
   return (slide && slide.querySelector(q)) || (p && p.querySelector(q)) || null;
 }
+// Never two of the same character at once. Every picture of one says who it is (data-who); of those showing, the largest stays and the others step aside,
+// the presenter too. (The player and the video both do this, so it holds whatever a design or a script puts on a slide.)
+function h2mOnlyOne(slide){
+  var seen = {}, p = document.querySelector('#stage > .h2m-presenter');
+  [].forEach.call(document.querySelectorAll('#stage > .slide:not(.h2m-presenter) [data-who]'), function(e){ if (!slide.contains(e)) e.style.visibility = 'hidden'; });     // (a slide on its way out lets go of its own at once)
+  [].forEach.call(slide.querySelectorAll('[data-who]'), function(e){
+    if (e.parentElement && e.parentElement.closest('[data-who]')) return;                  // (a part of one already counted)
+    e.style.visibility = '';
+    for (var n = e; n && n !== slide; n = n.parentElement) if (n.hasAttribute('data-c') && !n.classList.contains('on')) return;
+    (seen[e.getAttribute('data-who')] = seen[e.getAttribute('data-who')] || []).push(e);
+  });
+  Object.keys(seen).forEach(function(who){
+    var all = seen[who], big = all.reduce(function(a, b){ return b.offsetWidth * b.offsetHeight > a.offsetWidth * a.offsetHeight ? b : a; });
+    all.forEach(function(e){ if (e !== big) e.style.visibility = 'hidden'; });
+    if (p && p.querySelector('[data-who="' + who + '"]')) p.classList.add('away');
+  });
+  if (p) p.style.visibility = p.classList.contains('away') ? 'hidden' : '';                   // at once: the presenter doesn't fade past the one on the slide
+}
 // The camera: "Focus: name" moves in on that thing until the next Focus (or "Focus: off"); an element with data-focus gets the same by itself, for the
 // rest of its own sentence. Positions are read from the layout, so a zoom in progress never disturbs the next one.
 function h2mCamera(slide, beats, ci, done){
@@ -473,7 +491,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function beatsBefore(si, ci){ return BEATS[si].filter(function(b){ return b.at <= ci; }).length; }        // how many have happened once sentence `ci` starts
   function place(si, ci, done){ [].forEach.call(document.getElementById(scenes[si].id).querySelectorAll('[data-c]'), function(e){ h2mPlace(e, BEATS[si], ci, done); }); shoot(si, ci, done); }
   var shot = [0, 0, 0];
-  function shoot(si, ci, done){ h2mPresenter(scenes[si].id); shot = [si, ci, done]; h2mCamera(document.getElementById(scenes[si].id), BEATS[si], ci, done); }
+  function shoot(si, ci, done){ h2mPresenter(scenes[si].id); h2mOnlyOne(document.getElementById(scenes[si].id)); shot = [si, ci, done]; h2mCamera(document.getElementById(scenes[si].id), BEATS[si], ci, done); }
   // the companion's reaction: it plays under the narration, and nothing waits for it
   function aside(my, si, a){
     var el = actorEl(si, a[0]), sprite = el && spriteOf(el), info = (((cast.actors || {})[a[0]] || {}).actions || {})[a[1]] || {}, t0 = performance.now();
@@ -485,7 +503,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
     if (sprite) (function tick(){ var u = (performance.now() - t0) / 1000 * rate / (info.seconds || 1), go = token === my && u < 1;
       sprite.style.transition = go ? 'none' : ''; sprite.style.transform = go ? h2mMotion(a[1], u) : ''; if (go) requestAnimationFrame(tick); })();
   }
-  function actorEl(si, name){ h2mPresenter(scenes[si].id); return h2mActor(document.getElementById(scenes[si].id), name); }
+  function actorEl(si, name){ h2mPresenter(scenes[si].id); h2mOnlyOne(document.getElementById(scenes[si].id)); return h2mActor(document.getElementById(scenes[si].id), name); }
   function actsAt(si, ci){                         // what happens before sentence `ci` of slide `si`; an action of a character that isn't on the slide is skipped
     var row = ((cast.acts || {})[scenes[si].id] || {})[ci] || [];
     return row.filter(function(a){ return !a[0] || actorEl(si, a[0]); });
@@ -567,7 +585,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function clipsStart(el){ clipsOf(el).forEach(function(v){ v.muted = true; try { v.currentTime = 0; } catch (e) {} if (playing) { var p = v.play(); if (p && p.catch) p.catch(function(){}); } }); }
   function clipsStop(el){ clipsOf(el).forEach(function(v){ v.pause(); }); }
   function clipsRun(on){ clipsOf(document.querySelector('#stage .slide.active')).forEach(function(v){ if (on) { var p = v.play(); if (p && p.catch) p.catch(function(){}); } else v.pause(); }); }
-  function reveal(e){ e.classList.add('on'); if (e.hasAttribute('data-focus')) shoot(shot[0], shot[1], shot[2]); var i = cued.indexOf(e); if (i >= 0) cued.splice(i, 1); }
+  function reveal(e){ e.classList.add('on'); if (e.hasAttribute('data-who') || e.querySelector('[data-who]')) { h2mPresenter(scenes[shot[0]].id); h2mOnlyOne(document.getElementById(scenes[shot[0]].id)); } if (e.hasAttribute('data-focus')) shoot(shot[0], shot[1], shot[2]); var i = cued.indexOf(e); if (i >= 0) cued.splice(i, 1); }
   function revealAll(){ cued.slice().forEach(reveal); }
   function ui(){
     cap.textContent = flat[pos][2]; capbox.textContent = ccOn ? flat[pos][2] : ''; capbox.hidden = !ccOn;
@@ -901,7 +919,7 @@ def refresh_media(page):
     # a character stands on the right, looking into the slide: pages made when the companion was on the left (its back to the content) are moved over
     out = out.replace(".h2m-companion{position:absolute;left:12px;bottom:10px;width:92px;z-index:3} .h2m-companion > *{width:100%}",
                       ".h2m-companion{position:absolute;right:12px;bottom:10px;width:92px;z-index:3} .h2m-companion > *{width:100%}\n.slide:has(> .h2m-companion) .slide-foot{flex-direction:row-reverse}")
-    out = media.refresh_jaws(_refresh_delivery(out))
+    out = media.refresh_jaws(_refresh_delivery(say_who(out)))
     return re.sub(r'(\.h2m-sprite\.h2m-char\[data-speaker=("[^"]*")\])::after\{opacity:1\}', r"\1{background-position-y:100%}", out)
 
 
@@ -1015,9 +1033,24 @@ REACTIONS = (("playful funny cheeky", ("big laugh", "laugh", "hop")), ("excited 
 
 
 def pictured(inner, who):
-    """Is there another picture of this character on the slide ("Spotter waving")? Two of them at once looks like a mistake."""
+    """Is there a picture of this character on the slide already ("Spotter waving")?"""
     from html2mp4 import media
-    return any((i or {}).get("kind") == "mascot" and who.casefold() in i["name"].casefold() for i in map(media.get, media.asset_ids(inner)))
+    cast = characters_in(); return any(cast.get(i, "").casefold() == who.casefold() for i in media.asset_ids(inner))
+
+
+def characters_in():
+    """{picture id: character}: every picture of a character in the library, its poses ("Spotter waving") as well as the one that talks. A pose is
+    a cut-out picture with the character's name, however it was filed; an opaque one (a screenshot of a product with the same name) isn't."""
+    from html2mp4 import media
+    items = media.listing(); names = {str(i["speaker"]).strip() for i in items if str(i.get("speaker") or "").strip() and (i.get("animated") or {}).get("mode") == "character"}
+    return {i["id"]: n for i in items for n in names if str(i.get("speaker") or "").strip().casefold() == n.casefold() or ((i.get("kind") == "mascot" or (i.get("transparent") and i.get("kind") not in ("logo", "icon", "photo", "background", "map"))) and re.search(rf"\b{re.escape(n)}\b", i["name"], re.I))}
+
+
+def say_who(page):
+    """Mark every picture of a character with who it is, so there is never two of one on screen (h2mOnlyOne)."""
+    who = characters_in()
+    if not who: return page
+    return re.sub(r'data-asset="([^"]+)"(?! data-who=)', lambda m: m.group(0) + (f' data-who="{esc(who[m.group(1)])}"' if m.group(1) in who else ""), page)
 
 
 def companion_reacts(cast, module, i, motions):
@@ -1070,7 +1103,7 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
     if host:
         have = media.actions_of(host); clips = {a for a in (host.get("actions") or {}) if a in have}
         for i, (_, inner) in enumerate(slides):
-            if f'data-asset="{host["id"]}"' in inner: away.append(f"s{i + 1}")          # a slide designed with the character on it keeps it there
+            if f'data-asset="{host["id"]}"' in inner or pictured(inner, lead[0]): away.append(f"s{i + 1}")          # a slide designed with the character on it keeps it there
             else: presenter_reacts(cast, module, i, lead[0], have, clips)
     mate = media.actor(module.companion) if getattr(module, "companion", "") else None
     for i, (layout, inner) in enumerate(slides):
@@ -1087,6 +1120,7 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
         acting = set(cast["clips"].get(lead[0], set())); stage_class = f' class="with-presenter-{lead[1]}" style="--pz:{script.presenter_zone(lead)}px"'
         pic = media.resolve(f'<img data-asset="{esc(host["id"])}" alt="{esc(lead[0])}">', clips={lead[0]: acting}, defs=defs)[0]
         sections.append(f'<div class="slide active h2m-presenter {lead[1]}" data-away="{" ".join(away)}" style="--pw:{lead[2]}px{f";--pb:-{lead[2] * .3:.0f}px" if lead[3] else ""}">{pic}</div>')
+    sections = [say_who(x) for x in sections]
     scene_js = scenes_js(module)
     pictures_css = "\n".join(f".h2m-pic-{k}{{background-image:url({v})}}" for k, v in defs.items())
     source = json.dumps(module.to_dict(), ensure_ascii=False).replace("</", "<\\/")

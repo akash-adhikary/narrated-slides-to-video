@@ -112,6 +112,9 @@ MEASURE_JS = r"""
         if (b.tagName === 'IMG' || (b instanceof HTMLElement && rgba(getComputedStyle(b).backgroundColor)[3] > .5)) { hid++; by = b; break; } } }
     if (hid) out.issues.push({kind: 'overlap', message: `“${label(t)}” is hidden behind “${label(by.textContent || by.getAttribute('alt') || 'a picture')}”. Move one of them.`});
   }
+  const cast = {};
+  slide.querySelectorAll('.slide-body [data-who]').forEach(e => { if (e.parentElement.closest('[data-who]') || e.closest('[data-c]:not(.on)')) return; (cast[e.getAttribute('data-who')] ||= []).push(e); });
+  for (const who in cast) if (cast[who].length > 1) out.issues.push({kind: 'twice', message: `${who} is on this slide ${cast[who].length} times at once. Show ${who} only once: keep one picture, or have one leave before the other comes.`});
   const boxes = [...slide.querySelectorAll('[data-c]')].filter(e => e instanceof HTMLElement && eff(e) > .05 && hasBox(e) && e.textContent.trim() && !e.hasAttribute('data-overlay'));
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
     const a = boxes[i], b = boxes[j]; if (a.contains(b) || b.contains(a)) continue;

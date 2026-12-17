@@ -283,3 +283,22 @@ def test_slides_designed_side_by_side_use_their_owners_library(tmp_path):
     def make(batch, name): seen.append(media._dir()); return batch, {"slides": []}
     with workspace.using(ws): design._run_batches(None, [["s1"], ["s2"], ["s3"]], make, {}, str, parallel_ok=True)
     assert seen == [tmp_path / "7" / "media"] * 3
+
+
+def test_characters_are_recognised_from_their_owners_library_wherever_a_page_is_refreshed(two, monkeypatch):
+    """The preview page, the page a video is made from, and the page that is watched all know that this picture is Rex, from Alice's library."""
+    (people, root) = two; alice = people["alice"][0]
+    iid = alice.post("/api/media", files=[("files", ("rex.png", png(), "image/png"))], headers=H).json()["items"][0]["id"]
+    pid = alice.post("/api/projects", json={"name": "Trial"}, headers=H).json()["id"]
+    with workspace.using(workspace.for_user(people["alice"][1])):
+        items = media.listing(); items[0].update(speaker="Rex", kind="mascot", animated={"mode": "character"}); media._save(items)
+        projects.set_script(pid, SCRIPT); page = studio.compose.basic_module(studio.parse_or_422(SCRIPT), config.brand(), script_text=SCRIPT)
+        page = page.replace('<div class="slide-body">', f'<div class="slide-body"><img data-asset="{iid}" alt="Rex">', 1); assert f'data-asset="{iid}"' in page
+        projects.save_version(pid, page, None, "First design")
+    assert studio.compose.characters_in() == {}                                                 # outside her workspace nobody knows Rex
+    mark = f'data-asset="{iid}" data-who="Rex"'; seen = []
+    monkeypatch.setattr(studio.watch, "watch", lambda page, module: seen.append(page) or {"issues": [], "still": 0, "seconds": 1})
+    assert mark in alice.get(f"/api/projects/{pid}/module.html").text
+    assert alice.get(f"/api/projects/{pid}/watch").status_code == 200 and mark in seen[0]
+    up = alice.post(f"/api/projects/{pid}/to-video", json={}, headers=H).json()["upload_id"]
+    assert any(mark in f.read_text() for f in (root / "users" / str(people["alice"][1]["id"]) / "uploads" / up).glob("*.html"))

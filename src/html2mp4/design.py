@@ -126,6 +126,7 @@ only pictures you can use: `<img data-asset="ID" alt="what it shows" class="..."
   presence (about 40 percent of the slide's height or more), always on the RIGHT side (our characters look to the left, into the slide) and anchored to the bottom or the bottom-right corner, appearing with
   data-c="0" so it is already there when it first speaks or acts; keep the space around it clear (it jumps and waves). The actions listed
   for a slide ("before step 3: wave") need nothing drawn: they play on the character itself. Where only the narrator speaks it can be smaller.
+- Never two pictures of the same character on screen at once (the one that talks and a pose of it are the same character): one picture of each, at most.
 - A "video clip" plays silently from the moment its slide appears: put it in a rounded panel (a cut-out clip can stand on the
   background), sized with CSS width, and give it data-c="0" so it starts with the slide. Never more than one clip on a slide.
 
