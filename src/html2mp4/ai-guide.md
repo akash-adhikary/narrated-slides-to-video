@@ -63,6 +63,11 @@ Say: So, where do we go next? [pause]
 Say: [excited] Let me show you.
 ```
 
+## Optional: what shows when
+
+Only when the order matters, on lines of their own between the `Say:` lines: `Show now: name` (it appears here), `Hide: name` (it leaves here),
+`Highlight: name`, and `[pause 2s]` (silence here). Use the same short name each time.
+
 ## Optional: a character
 
 Only if the person asks for their mascot, for example Spotter. Use the character's exact name:

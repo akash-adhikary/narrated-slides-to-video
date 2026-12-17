@@ -663,7 +663,8 @@ def page_jaws(page, measure=False, call=None):
         it = get(iid); an = (it or {}).get("animated") or {}; jaw = None
         if an.get("frames") == n and data_uri(it) == uri.group(1):
             jaw = an.get("jaw")
-        if not jaw and n == DRAWN_FRAMES: out[iid] = {"jaw": jaw_table("character", n), "free": False}; continue
+        who = _html.unescape(_attr(tag, "data-speaker") or "")
+        if not jaw and n == DRAWN_FRAMES: out[iid] = {"jaw": jaw_table("character", n), "free": False, "speaker": who}; continue
         if not jaw and f.exists(): jaw = json.loads(f.read_text())
         if jaw is None and measure:
             try:
@@ -672,7 +673,7 @@ def page_jaws(page, measure=False, call=None):
             except ai.AIError: jaw = None                                        # no key, offline: the next video tries again
             except Exception: jaw = []                                           # noqa: BLE001 — an odd picture: not looked at again
             if jaw is not None: store.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(jaw))
-        out[iid] = {"jaw": jaw or [], "free": bool(jaw)}
+        out[iid] = {"jaw": jaw or [], "free": bool(jaw), "speaker": who}
     return out
 
 
@@ -685,6 +686,28 @@ def refresh_jaws(page):
         tag = re.sub(r'\sdata-jaw="[^"]*"|\sdata-jawfree(?:="[^"]*")?', "", tag)
         return tag if not j["jaw"] else tag[:-1] + f' data-jaw="{",".join(f"{x:.2f}" for x in j["jaw"])}"' + (" data-jawfree>" if j["free"] else ">")
     return SPRITE_TAG.sub(one, page) if known else page
+
+
+PAGE_IMG = re.compile(r'<img\b[^>]*\bdata-asset="[^"]*"[^>]*>')
+
+
+def adopt_from_page(page, names=()):
+    """Put the pictures a shared module carries into this library, when they aren't here yet (the same id), so its slides can be changed on this
+    computer too. `names`: the names its script uses for them. Pictures only: a character has its own file to share. Returns the new items."""
+    out, by_id = [], {slug(n): n for n in names}
+    for tag in dict.fromkeys(PAGE_IMG.findall(page)):
+        iid = _html.unescape(_attr(tag, "data-asset") or ""); src = _attr(tag, "src") or ""
+        m = re.match(r"data:image/(png|jpe?g|webp|svg\+xml|gif);base64,(.+)$", src, re.S)
+        if not m or not re.fullmatch(r"[a-z0-9-]{1,80}", iid) or get(iid) is not None or any(i["id"] == iid for i in out): continue
+        name = by_id.get(iid) or iid.replace("-", " ").capitalize()
+        try: it = add(base64.b64decode(m.group(2)), f"{iid}.{m.group(1).split('+')[0]}", name=name, description=_html.unescape(_attr(tag, "alt") or ""), note="came with a shared module")
+        except Exception: continue                                             # noqa: BLE001 — one odd picture doesn't stop the module from opening
+        if it["id"] != iid:                                                    # the slides call it by this id
+            with _lock:
+                items = listing(); cur = next(i for i in items if i["id"] == it["id"])
+                if not any(i["id"] == iid for i in items): cur["id"] = iid; _save(items); it = cur
+        out.append(it)
+    return out
 
 
 def asset_ids(html): return [m.group(2) for m in ASSET_TAG.finditer(html or "")]
@@ -720,15 +743,16 @@ def resolve(html, lookup=None, clips=None, defs=None):
         rest = re.sub(r'\s(?:class|style)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', "", " " + attrs).strip()
         mode = {"talk": "h2m-talk", "character": "h2m-char"}.get(an.get("mode"), "h2m-loop")
         jaw = ",".join(f"{x:.2f}" for x in jaw_table(an.get("mode"), n, an.get("jaw"))); jaw_attr = (f' data-jaw="{jaw}"' + (" data-jawfree" if an.get("jaw") else "")) if jaw else ""
+        swing = "animation-direction:alternate;" if an.get("swing") else ""                   # every picture once, played there and back
         css = (f"aspect-ratio:{it['w']}/{it['h']};{picture()}background-size:{n * 100}% {an.get('rows', 1) * 100}%;"
-               f"animation-duration:{n / an['fps']:.3f}s;animation-timing-function:steps({n},jump-none);" + (style or ""))
+               f"animation-duration:{n / an['fps']:.3f}s;animation-timing-function:steps({n},jump-none);{swing}" + (style or ""))
         who = it.get("speaker"); used = sorted((clips or {}).get(who, ())) if who else []
         if who and clips is not None and who in clips and an.get("mode") == "character":
             # (a character that acts is always wrapped, even when its actions are only motions: the slide's own reveal rules put a transform and a
             # transition on anything with data-c, which would swallow a jump, so the designer's attributes go on the box and the motion on the picture)
             # a character with action clips: an outer box carries the designer's class, size and position; the picture and the clips sit inside
             inner_css = f"aspect-ratio:{it['w']}/{it['h']};{picture()}background-size:{n * 100}% {an.get('rows', 1) * 100}%;" \
-                        f"animation-duration:{n / an['fps']:.3f}s;animation-timing-function:steps({n},jump-none);"
+                        f"animation-duration:{n / an['fps']:.3f}s;animation-timing-function:steps({n},jump-none);{swing}"
             vids = "".join(f'<video class="h2m-act" data-act="{_html.escape(k, quote=True)}" src="{data_uri(get(it["actions"][k]))}" muted playsinline preload="auto" '
                            f'disablepictureinpicture></video>' for k in used)
             outer = f"aspect-ratio:{it['w']}/{it['h']};" + (style or "")
@@ -1095,6 +1119,11 @@ def actions_of(it):
     return out
 
 
+# Gestures people make while they talk. Written right before the same character's line they happen together (he says hi as he waves); any other action
+# does too when the script says "while talking" ("laugh while talking"), and none does with "first" ("wave first"). The page's player has the same list.
+TOGETHER = ("wave", "wink", "nod", "wag", "hop", "bounce", "wiggle", "shake", "point")
+
+
 def match_actions(text, available):
     """The actions (from `available`) that a phrase like 'wiggle his tail and wink' asks for, in the order it asks, at most three."""
     words = re.findall(r"[a-z']+", str(text).lower()); joined = " " + " ".join(words) + " "
@@ -1180,7 +1209,8 @@ def cast_for(module):
                 if kind == "clip":
                     out["clips"].setdefault(a["who"], set()).add(act)
                     out["by_slide"][sid][a["who"]].add(act)                                       # a slide carries only the clips it plays
-                out["acts"].setdefault(sid, {}).setdefault(str(a["at"]), []).append([a["who"], act])
+                how = "with" if re.search(r"\bwhile\b|\bas he\b|\bas she\b|\bas they\b", a["do"], re.I) else "first" if re.search(r"\bfirst\b", a["do"], re.I) else ""
+                out["acts"].setdefault(sid, {}).setdefault(str(a["at"]), []).append([a["who"], act, *([how] if how else [])])
     return out
 
 
@@ -1510,6 +1540,21 @@ def _steadiest(src, spans, n, fps, rest):
     return at
 
 
+def _smooth(frames, fps, out_fps):
+    """Cut-out frames at `fps` as frames at `out_fps`, with the in-between moments worked out from how things move (ffmpeg's motion interpolation,
+    done on a green card and keyed again), so motion is even at the video's own frame rate instead of repeating every few frames."""
+    import subprocess, numpy as np
+    if not frames or abs(fps - out_fps) < 0.5: return frames
+    w, h = frames[0].size; W, H = w + w % 2, h + h % 2; raw = []
+    for f in [frames[0]] * 2 + list(frames) + [frames[-1]] * 3:                        # (the filter needs a little before and after)
+        card = Image.new("RGBA", (W, H), (0, 255, 0, 255)); card.alpha_composite(f.convert("RGBA")); raw.append(card.convert("RGB").tobytes())
+    got = subprocess.run([_ffmpeg(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-",
+                          "-vf", f"minterpolate=fps={out_fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=none", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         input=b"".join(raw), capture_output=True, check=True).stdout
+    size = W * H * 3; pics = [got[i:i + size] for i in range(0, len(got) - size + 1, size)]; skip, want = round(2 * out_fps / fps), round(len(frames) * out_fps / fps)
+    return [chroma_key(Image.fromarray(np.frombuffer(x, np.uint8).reshape(H, W, 3), "RGB"), (0.0, 1.0, 0.0)).crop((0, 0, w, h)) for x in pics[skip:skip + want]]
+
+
 def video_character(src, params, name=None, status=None):
     """A talking character made from a clip of it speaking: the idle loop from where it is quiet, the talking loop from where it speaks (found
     from the clip's sound unless given as `idle`/`talk` [start, end]). Each loop plays forward then back, so it joins up smoothly. The picture is
@@ -1529,14 +1574,18 @@ def video_character(src, params, name=None, status=None):
     gap = lambda q: max(talk[0] - q[1], q[0] - talk[1], 0)
     idle = params.get("idle") or min((q for q in quiet if q[1] - q[0] >= 0.6), key=gap, default=_longest(quiet, 0, secs))
     if not idle or idle[1] - idle[0] < 0.4: idle = (max(0, talk[0] - 1.6), talk[0])
-    # 20 frames a second, 12 each way: smooth, and the sheet (22 frames a row) still fits WebP's width at full size
-    fps, per = int(params.get("fps", 20)), int(params.get("frames", 12))
-    def grab(a2, n):
-        fr = video_frames(src, a2, a2 + (n + 1) / fps, fps)[:n]                    # (a frame of slack: a window off the clip's frame grid gives one fewer)
-        return fr + fr[-2:0:-1]                                                    # forward, then back (without repeating the ends)
+    # the video's own frame rate, every picture a different one (the page plays them forward then back), as many as WebP's width holds at full size
+    fps, per, own = int(params.get("fps", 30)), int(params.get("frames", min(24, 16383 // src["w"]))), src.get("fps", 24)
+    def grab(a2, n, src=src):
+        own = src.get("fps", 24); k = int(-(-n * own // fps)) + 2
+        return _smooth(video_frames(src, a2, a2 + (k + 1) / own, own)[:k], own, fps)[:n]
     if status: status("Making the idle and talking loops…")
+    # `rest`: another clip of the same character, filmed the same way, to take the idle loop from (one where it stands quietly, mouth shut)
+    calm = get(params["rest"]) if params.get("rest") else None
+    if calm and not calm.get("transparent"): calm = video_cutout(calm, {"crop": src["crop"], "start": (params.get("idle") or [0])[0], "end": (params.get("idle") or [0, calm["seconds"]])[1]}, f"{src['name']} at rest", status); idle = (0.0, calm["seconds"])
     n_idle = min(per, max(4, int((idle[1] - idle[0]) * fps)))
-    idle_f = grab(max(idle[0], (idle[0] + idle[1]) / 2 - n_idle / fps / 2), n_idle)
+    idle_f = grab(max(idle[0], (idle[0] + idle[1]) / 2 - n_idle / fps / 2), n_idle, calm or src)
+    if calm and calm["id"] != params["rest"]: delete(calm["id"])                                        # only its pictures were needed
     import numpy as np
     rest = np.nanmean(_head(idle_f), axis=0)
     spans = [tuple(params["talk"])] if params.get("talk") else [tuple(x) for x in speech if x[1] - x[0] >= per / fps]
@@ -1547,7 +1596,7 @@ def video_character(src, params, name=None, status=None):
     k = min(len(idle_f), len(talk_f)); idle_f, talk_f = idle_f[:k], talk_f[:k]
     data, fw, fh = _sprite_rows([idle_f, talk_f])
     return _store(data, "webp", fw, fh, True, name or f"{src['name']} (character)", params.get("kind") or "mascot", src.get("description", ""),
-                  src["id"], f"character from {src['name']}", {"frames": k, "fps": fps, "mode": "character", "rows": 2},
+                  src["id"], f"character from {src['name']}", {"frames": k, "fps": fps, "mode": "character", "rows": 2, "swing": True},
                   {**({"speaker": params["speaker"]} if params.get("speaker") else {}), **({"crop": src["crop"], "frame": src["frame"]} if src.get("crop") else {})})
 
 
@@ -1646,6 +1695,15 @@ def import_bundle(raw):
         own = next((i for i in items if (i.get("animated") or {}).get("mode") == "character" and src.get("crop") and i.get("crop") == src["crop"] and i.get("frame") == src.get("frame")
                     and (i.get("speaker") or "").casefold() == str(src.get("speaker") or "—").casefold()), None)
         more = {str(k)[:24]: v for k, v in acts.items() if own and k not in (own.get("actions") or {}) and any(e["id"] == v for e, _ in loaded)}
+        # smoother pictures of him (every one different, at the video's frame rate) replace older ones; the older stay in the library as an item of their own
+        better = own if own and (src.get("animated") or {}).get("swing") and not own["animated"].get("swing") else None
+        if better:
+            data = next(d for e, d in loaded if e["id"] == m["main"]); kept = {**own, "id": _unique_id(f"{own['name']} earlier", items), "name": _unique_name(f"{own['name']} (earlier pictures)", items)}
+            for k in ("speaker", "voice", "actions"): kept.pop(k, None)
+            fresh = f"{own['id']}-{int(time.time())}.webp"; (MEDIA / fresh).write_bytes(data); items.append(kept)
+            own.update(file=fresh, w=int(src["w"]), h=int(src["h"]), bytes=len(data), animated=src["animated"], updated=time.time())
+            notes.append(f"{own['name']} now moves more smoothly. The earlier pictures are kept as “{kept['name']}”.")
+            if not more: _save(items); return own, notes
         if more:
             loaded = [(e, d) for e, d in loaded if e["id"] in more.values()]
         for e, data in loaded:                                                   # new ids and names first, so references can be remapped

@@ -188,7 +188,7 @@ async function sendMessage(text){
   aiProgress("reply", "The assistant is working on it. Wait for it to finish before editing your script.");
   const history = C.items.filter(i => !i.kind && !i.error && i !== bot && i.text).map(i => ({role: i.role, content: i.said || i.text}));
   try{
-    const {id} = await post("/api/write/chat", {messages: history, script: box.value, project_id: W.project, attachments: att.map(a => a.id)});
+    const {id} = await post("/api/write/chat", {messages: history, script: box.value, project_id: W.project, attachments: att.map(a => a.id), viewing: W.seen || null});
     let j;
     for(;;){
       await new Promise(r => setTimeout(r, 350));
@@ -267,6 +267,7 @@ async function applyCard(i){
       i.state = `${Math.round(j.progress * 100)}% · ${j.status === "queued" ? "Waiting for the previous design" : j.label}`; C.stage = `Updating slides · ${Math.round(j.progress * 100)}%`; render();
       aiProgress("slides", `Updating the slides · ${Math.round(j.progress * 100)}% · ${j.status === "queued" ? "waiting for the previous design" : j.label}`);
       if(j.status === "done"){ i.running = false; i.done = r.changed && r.changed.length ? `Done. Script and slides updated (${r.changed.length} redesigned).` : "Done. Script and slides updated."; delete i.before;
+        if(j.checked) i.done = j.checked.done ? `Done and checked: ${j.checked.seen}` : `Updated, but not quite there: ${j.checked.seen} Tell me what to change, or use Report a problem.`;
         aiProgress("done", i.done, {hideAfter: 10000}); break; }
       if(j.status === "failed") throw new Error(j.error || "The design failed");
     }

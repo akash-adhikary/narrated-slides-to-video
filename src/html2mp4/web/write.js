@@ -311,6 +311,7 @@ addEventListener("message", e => {
   }
   if(e.source !== $("#rvFrame").contentWindow || !e.data || e.data.html2mp4 !== "step" || !W.rows) return;
   const i = W.rows.findIndex(r => e.data.pos >= r.first && e.data.pos <= r.last);
+  W.seen = i >= 0 ? {slide: W.rows[i].id, step: e.data.pos - W.rows[i].first} : null;                // what is in front of the person: the assistant sees it too
   document.querySelectorAll("#rvSlides button").forEach((b, k) => b.classList.toggle("on", k === i));
   const ol = $("#rvSlides"), on = ol.querySelector("button.on");        // keep the playing slide in view inside the list, without moving the page
   if(on){ const top = on.offsetTop, bottom = top + on.offsetHeight;

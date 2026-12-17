@@ -140,6 +140,10 @@ You don't have to write the script yourself. Press the glowing **Build with AI**
 The chat uses your Anthropic API key. A reply costs a few cents; the panel shows the running total. The conversation and your
 script are sent to Anthropic, as when designing slides.
 
+The assistant **sees your slides**: the one in the player goes with your message, so "this is too small" is enough, and it can look at any other slide or moment, read
+the exact timing, and try a timing change before making it. After a change to how up to three slides look, it compares them with what you asked. If it isn't right
+the designer gets one more go, and you're told what was seen. When something can't be done it says so and offers the closest thing.
+
 ## Writing a script
 
 The full reference, with every line type, marker and a cheat sheet, is [The script language](script-language.md).

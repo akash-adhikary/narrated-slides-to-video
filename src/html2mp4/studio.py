@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, htmlimport, media, modulefile, music as music_beds, package, projects, report, review, script, tones, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -905,6 +905,7 @@ class ChatIn(BaseModel):
     script: str = ""
     project_id: str | None = None
     attachments: list[str] = []           # media-library ids of images attached to the last message
+    viewing: dict | None = None           # the slide in the player right now: {"slide": "s2", "step": 1}
 
 
 MAX_ATTACHED = 12                       # pictures the assistant can look at in one message (they are small, scaled-down copies)
@@ -948,8 +949,12 @@ def run_image_ops(job, ops):
 
 def run_chat(job, body, designed, slides, module=None):
     turn = {"at": time.time(), "said": str(body.messages[-1].get("content", "")), "script": body.script, "pictures": body.attachments}
+    helper = None
     try:
-        res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module,
+        p = projects.get(body.project_id) if body.project_id and designed else None
+        helper = look.Helper(body.script, projects.version_html(p["id"], p["current"]) if p else None, p["script"] if p else None,
+                             on_stage=lambda st: job.update(stage=st)) if body.script.strip() else None
+        res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module, helper=helper, viewing=body.viewing,
                         library=media.catalog_text(), images=chat_images(body), on_stage=lambda st: job.update(stage="Writing the changes into your script…", writing=True))
         if res.get("image_ops"):
             job.update(reply=res["reply"], stage="Editing images…")
@@ -960,6 +965,9 @@ def run_chat(job, body, designed, slides, module=None):
         job.update(status="failed", error=str(e)); report.note_error("assistant", e, body.project_id)
     except Exception as e:  # noqa: BLE001 — surface anything unexpected, keep the Studio running
         job.update(status="failed", error=f"Something went wrong ({type(e).__name__}: {e})."); report.note_error("assistant", e, body.project_id, e)
+    if helper:
+        helper.close()
+        if helper.used: turn["looked"] = helper.used
     if body.project_id:
         if job.get("error"): turn["error"] = job["error"]
         try: projects.chat_log(body.project_id, {**turn, "seconds": round(time.time() - turn["at"], 1)})
@@ -1057,6 +1065,8 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
                                 activity=activity, thought=thought, effort={"design": config.design_effort()},
                                 motion=config.motion(), script_text=p["script"],
                                 timing_note=(moment_note(m) + "\n" + history_note(p, only, feedback)).strip() if feedback else "")
+            if feedback and only and prev and len(only) <= look.MAX_CHECKED and p["versions"]:
+                res = checked_design(job, p, m, brand, ref, res, only, feedback, progress, activity, thought)
             problems = [i for i in res["issues"] if i.kind != "invented"] + [i for i in res["issues"] if i.kind == "invented"]
             if only and p["versions"]: problems += kept_issues(p, only, remap, problems)
             projects.save_version(project_id, res["html"], res["slides"], note, cost=res["cost"], issues=problems)
@@ -1065,6 +1075,24 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
             job.update(status="failed", error=str(e)); report.note_error("design", e, project_id)
         except Exception as e:  # noqa: BLE001 — surface anything unexpected, keep the Studio running
             job.update(status="failed", error=f"Something went wrong while designing the slides ({type(e).__name__}: {e})."); report.note_error("design", e, project_id, e)
+
+
+def checked_design(job, p, m, brand, ref, res, only, feedback, progress, activity, thought):
+    """Look at the changed slides and compare them with what was asked. If it isn't there, the designer gets one more go, told exactly what is missing.
+    The answer is kept on the job ("checked"), so the person is told what was seen instead of just "done"."""
+    request = feedback.split("\n\n")[0][:3000] if len(feedback) > 6000 else feedback
+    try:
+        old = (projects.version_html(p["id"], p["current"]), script.parse(json.loads((projects.folder(p["id"]) / "versions" / f"v{p['current']}.json").read_text()).get("script") or p["script"]))
+        for go in range(2):
+            job.update(progress=0.96, label="Checking the change against what you asked")
+            got, cost = look.check_change(request, m, old, res["html"], only); res["cost"] += cost
+            activity("check", ("Done as asked: " if got["done"] else "Not there yet: ") + got["seen"]); job["checked"] = {"done": got["done"], "seen": got["seen"]}
+            if got["done"] or go or not got["fix"].strip(): break
+            again = design.design(m, brand, reference=ref, previous=res["slides"], only=only, feedback=f"{feedback}\n\nA first attempt was made, but this is still missing. Do exactly this: {got['fix']}", progress=lambda f, l: progress(0.9, l),
+                                  tone=p.get("tone"), activity=activity, thought=thought, effort={"design": config.design_effort()}, motion=config.motion(), script_text=p["script"], polish=False)
+            res = {**again, "cost": res["cost"] + again["cost"]}
+    except Exception as e: report.note_error("checking a change", e, p["id"], e)                          # noqa: BLE001 — the change itself stands
+    return res
 
 
 def kept_issues(p, only, remap, found):
@@ -1261,6 +1289,7 @@ def import_text(page, foreign=True):
     except script.ScriptError as e: raise HTTPException(422, f"The script inside this file couldn't be read: {e}")
     slides = data.get("slides") if isinstance(data.get("slides"), dict) else None
     p = projects.create(m.title, data["script"], name=m.title)
+    media.adopt_from_page(page, [x for sl in m.slides for x in sl.images])
     found = verify.inspect(page, m, config.glossary()["banned"], shots=False)["issues"]
     note = "Imported from a file" + (" (changed outside the Studio)" if data["edited"] else "")
     projects.save_version(p["id"], page, slides, note, issues=found, mode="design" if slides else "basic")
@@ -1293,6 +1322,8 @@ def import_module_file(text):
     except script.ScriptError as e:
         if versions: raise HTTPException(422, f"The script inside this file couldn't be read: {e}")
         m, title = None, str(doc.get("title") or doc.get("name") or "Module")             # a module that is only a name and a title so far
+    current = next((v["html"] for v in versions if v["n"] == doc.get("current")), "")
+    if current: media.adopt_from_page(current, [x for sl in (m.slides if m else []) for x in sl.images])           # its pictures come along
     p = projects.create(title, doc["script"], name=doc.get("name") or title)             # a name you already use gets "(2)" rather than a second copy of it
     for v in versions:
         slides = v.get("slides") if isinstance(v.get("slides"), dict) else None
@@ -1563,6 +1594,10 @@ def preview_scenes(scenes):
 def _player_scenes(page): return cli.load_scenes(compose.refresh_media(page))
 
 
+@functools.lru_cache(maxsize=2)
+def player_jaws(page): return media.page_jaws(page)
+
+
 def player_scenes(page):
     """A page's sentences as the player has them (an older page gets its pauses where the script has them). Remembered, as every sentence asks."""
     return copy.deepcopy(_player_scenes(page))
@@ -1579,7 +1614,7 @@ def narration_plan(pid, v, real=None):
     pron = config.glossary().get("pronunciations", {})
     cache = cli.CACHE / "tts"
     def plan(scenes, voice):
-        return scenes, pron, cache, [[cli.clip_path(c, cli.chunk_voice(sc, ci, voice), NARRATION_SPEED, cache, pron) for ci, c in enumerate(sc["chunks"])] for sc in scenes], voice
+        return scenes, pron, cache, [[cli.clip_path(cli.voiced(sc, ci, voice), cli.chunk_voice(sc, ci, voice), NARRATION_SPEED, cache, pron) for ci in range(len(sc["chunks"]))] for sc in scenes], voice
     if real is not False:
         own = plan(player_scenes(page), config.narrator_voice())
         if real or narration_saved(own[3]): return own
@@ -1596,10 +1631,11 @@ def narration_cuts(scenes, files, times, pron):
     return [[[[at, secs] for at, secs, _ in cuts.get((si, ci), ())] for ci in range(len(row))] for si, row in enumerate(files)]
 
 
-def narration_mouths(scenes, files):
-    """How open a character's mouth is while it speaks, ten times a second (None for the narrator's sentences)."""
-    def one(f): lv = cli.mouth_levels(cli.sf.read(f, dtype="float32")[0]); return [max(lv[k:k + cli.MOUTH_HOLD]) for k in range(0, len(lv), cli.MOUTH_HOLD)]
-    return [[one(f) if (sc.get("who") or {}).get(ci) else None for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
+def narration_mouths(scenes, files, jaws):
+    """The talking picture a character is at while it speaks, 30 times a second (None for the narrator's sentences), as in the video."""
+    talk = cli.speaker_jaws(jaws)
+    def one(f, who): return cli.mouth_path(cli.mouth_levels(cli.sf.read(f, dtype="float32")[0]), talk[who]) if who in talk else None
+    return [[one(f, (sc.get("who") or {}).get(ci)) for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
 
 
 def narration_ready(pid, v, plan):
@@ -1610,7 +1646,7 @@ def narration_ready(pid, v, plan):
     return {"status": "done", "progress": 1.0, "label": "Ready", "error": "",
             "urls": [[f"/api/projects/{pid}/narration/audio/{si}/{ci}{q}" for ci in range(len(row))] for si, row in enumerate(files)],
             "times": (times := cli.word_times(scenes, voice, NARRATION_SPEED, cache, pron)), "cuts": narration_cuts(scenes, files, times, pron),
-            "mouth": narration_mouths(scenes, files)}
+            "mouth": narration_mouths(scenes, files, player_jaws(projects.version_html(pid, v or projects.get(pid)["current"])))}
 
 
 @app.post("/api/projects/{pid}/narration")

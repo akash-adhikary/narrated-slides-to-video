@@ -51,12 +51,18 @@ line up. If a tool will not hold the green steady, try again or use a white back
 The assistant knows what each character can do, so you can ask it: *"add Spotter waving at the start and a wink after the second slide's
 last line."*
 
+## Doing something while talking
+
+A gesture right before the same character's own line goes with it: after `Spotter animate: wave`, "Hi there!" is said as the paw goes up. That is so for wave,
+wink, nod, wag, hop, bounce, wiggle, shake and point. Any other action comes first, then the line. Say it otherwise with `Spotter animate: laugh while talking`
+or `Spotter animate: wave first`.
+
 ## Sharing a character
 
 Open the character in **Settings > Media library** and choose **Export this character as a file**. You get one small `.zip` (Spotter's is
 about 8 MB) holding the character, his action clips, the cut-out they were made from (so new actions can still be matched to him) and his
 voice setting. On another computer, **Settings > Media library > Import a character** brings it all in. Importing never overwrites. If you
-already have the same character, only the actions he is missing are added; otherwise, if the name is taken, the copy is called "Spotter (2)", and you are told when two characters speak as the same name. The original green-screen films
+already have the same character, only the actions he is missing are added (and smoother pictures of him, keeping the earlier ones beside); otherwise, if the name is taken, the copy is called "Spotter (2)", and you are told when two characters speak as the same name. The original green-screen films
 are not included.
 
 **Spotter is included.** The Spotter mascot is in the repository as a ready-made file, `examples/characters/Spotter.h2m-character.zip`

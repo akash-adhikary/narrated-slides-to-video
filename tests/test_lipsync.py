@@ -63,7 +63,7 @@ def test_a_page_is_measured_from_its_own_pictures(tmp_path, monkeypatch):
     page = (f'<style>.h2m-pic-spotter{{background-image:url({uri})}}</style><span class="h2m-sprite h2m-char h2m-pic-spotter" data-speaker="Spotter" '
             'data-jaw="0.00,0.97" style="animation-timing-function:steps(18,jump-none);"></span>')
     monkeypatch.setattr(media, "measure_row", lambda row, call=None: seen.append(len(row)) or ([0.0, 0.5, 1.0] * 6, 0.01))
-    assert media.page_jaws(page)["spotter"] == {"jaw": [], "free": False} and "data-jaw" not in media.refresh_jaws(page)     # the guess is dropped
+    assert media.page_jaws(page)["spotter"] == {"jaw": [], "free": False, "speaker": "Spotter"} and "data-jaw" not in media.refresh_jaws(page)     # the guess is dropped
     assert media.page_jaws(page, measure=True)["spotter"]["free"] and seen == [18]
     media.page_jaws(page, measure=True); assert seen == [18]                                                                  # once per picture
     assert 'data-jaw="0.00,0.50,1.00' in media.refresh_jaws(page) and "data-jawfree>" in media.refresh_jaws(page)

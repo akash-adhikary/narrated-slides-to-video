@@ -88,10 +88,20 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
     `NAME bubble: sentence`     the character says it aloud AND it is printed in a speech bubble. Only when the person wants it on screen.
     `NAME animate: what to do`  the character does something between two sentences: wave, wink, laugh, jump, nod, shake his head, wag his tail,
                                 think, bounce... Say it plainly ("wiggle his tail"); only actions the library lists for that character work.
+                                A gesture (wave, wink, nod, wag, hop, bounce, wiggle, shake) right before that character's own line happens while it is said; others
+                                come first, then the line. "laugh while talking" does any of them together; "wave first" does it before the line.
   `Voice: NAME = Puppy` is optional and only chooses the voice (Puppy, Pup High, Buddy, Sunny, or "Puppy, pitch +2, pace 1.1"); the library
   already gives each character its own. Keep a character's lines short, warm and in character (it greets, reacts, sums up, asks the viewer
   something), alternate with the narrator, and use at most one or two actions on a slide; never an action it can't do. When the person says
   "print what Spotter says" or "show his words", use `bubble`; when they say "just narrate" or "don't show the text", use `say`.
+- The sequence of a slide: what is shown, hidden or brought forward, and when, in between what is said. Each goes on its own line among the
+  `Say:` lines and happens exactly there, in order:
+    `Show now: NAME`   something appears here, not before       `Hide: NAME`   it leaves here
+    `Highlight: NAME`  it comes forward, until the next Highlight       `[pause 2s]` on a line of its own   a silence here
+  NAME is an item from `Show:`, an `Image:` name, or a short name for something to draw (explain it in `Note:`). Use the same NAME each time, 2 to 5
+  words. "Say A, then show the chart, wait, then say B" is: `Say: A` / `Show now: the chart` / `[pause 1s]` / `Say: B`. To do something in the middle of a
+  sentence, split it into two `Say:` lines. When one thing replaces another: `Hide:` the first, then `Show now:` the second. Moving these lines, or changing
+  a pause, is free (no redesign); a new NAME means that slide is redesigned. Only use them when the order matters: normally things appear as they are said.
 - Delivery markers can go inside narration to direct the voice; they are never shown or read aloud and never need a redesign:
   `[pause]` or `[pause 1.5s]` (silence exactly where it is written: before the
   line, after it, or between two words or sentences inside it, as in `Ready? [pause 2s] Here we go.`; also `[beat]`, `[breath]` and
@@ -253,6 +263,22 @@ def apply_edits(current, edits):
     return "\n\n".join(x.strip("\n") for x in out if x.strip()) + "\n"
 
 
+SEEING = """You can SEE the slides. The slide the person is looking at is shown with their message, and `look_at_slide` shows any other slide, or the same one at another
+moment. `check_timing` gives the exact times of everything said and shown, and tries an edit before you make it.
+- When the person says something looks or plays wrong, look first, then say what you actually see. Never guess, and never say something is fixed that you haven't checked.
+- Choose the right tool for the job: words, order, pauses, what shows when → edit the script (try the edit with `check_timing` when timing is the point).
+  How it looks, where it sits, its size, colour or movement → a `visual_requests` entry that names the exact thing as you see it, where it is now, and what it should
+  become ("the revenue card at the bottom left: make it twice as wide and move it up beside the chart"), since the designer reads only your words.
+- What the designer can do with movement: how a thing enters (rises, pops, slides in from a side, zooms, sharpens, wipes), lines that draw themselves, numbers that
+  count up, gentle floating or glowing, arrows between steps. It can't move a thing along a path, across the slide or from place to place, and it can't redraw a
+  photo or a character. Never offer those; for "X moves there", hide it in one place and show it in the other.
+- A request can need both: do both in one reply. Break down a vague or unusual request yourself and do the nearest thing that achieves what they want.
+- If nothing you have can do it (say it needs a feature the studio lacks), say so plainly in one sentence, offer the closest thing, and suggest "Report a problem" at the top of the page.
+- For writing, rewording or a simple question, don't look at anything: just answer."""
+TIMING_ONLY = """`check_timing` gives the exact order and times of what is said and shown, and tries an edit before you make it. Use it only when timing, order or pauses are the point.
+If something can't be done with what you have, say so plainly, offer the closest thing, and suggest "Report a problem" at the top of the page."""
+
+
 def context(current, designed, slides, module=None):
     """What the assistant is told about the module, the script and the slides as they are right now."""
     from html2mp4 import config
@@ -324,7 +350,7 @@ def new_map_hints(old_text, new_module):
 WRITING = re.compile(r'"edits"\s*:\s*\[\s*\{|"script"\s*:\s*"')
 
 
-def turn(messages, current_script="", designed=False, slides=None, on_reply=None, call=None, module=None, library="", images=(), on_stage=None):
+def turn(messages, current_script="", designed=False, slides=None, on_reply=None, call=None, module=None, library="", images=(), on_stage=None, helper=None, viewing=None):
     """`library`: the media library as text; `images`: [(id, name, jpeg bytes)] the person attached (or named), for Claude to see."""
     """One assistant turn. `messages` is the conversation so far ([{role, content}], the last one from the person).
     Returns {reply, script, summary, visual_requests, suggestions, changes, cost}; `script` has been parsed and is safe to use."""
@@ -337,10 +363,15 @@ def turn(messages, current_script="", designed=False, slides=None, on_reply=None
     ctx = context(current_script, designed, slides or {}, module)
     last = msgs[-1]
     if library: ctx += "\n\nThe media library:\n" + library
+    if helper: ctx += "\n\n" + (SEEING if helper.eyes else TIMING_ONLY)
     if images: ctx += "\n\nImages with this message (shown above, in this order): " + "; ".join(f"“{n}” (ID {i})" for i, n, _ in images)
     text = f"{ctx}\n\n---\nThe person says:\n{last['content']}"
     import base64
     blocks = [b for _, n, j in images for b in ({"type": "text", "text": f"Image “{n}”:"}, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(j).decode()}})]
+    if helper and helper.eyes and viewing and viewing.get("slide") in helper.eyes.ids:
+        try: blocks = [{"type": "text", "text": "What the person has in front of them right now (“this” usually means something here):"}, *helper.see(viewing["slide"], viewing.get("step")), *blocks]
+        except Exception: pass                                                # noqa: BLE001 — without the picture it can still ask for one
+    extra = {"tools": helper.tools, "run_tool": helper.run} if helper else {}
     msgs[-1] = {"role": "user", "content": blocks + [{"type": "text", "text": text}] if blocks else text}
     cost, answer, bad = 0.0, None, None
     for attempt in range(2):
@@ -348,7 +379,7 @@ def turn(messages, current_script="", designed=False, slides=None, on_reply=None
         def on_text(t):
             on_reply and on_reply(partial_reply(t))
             if on_stage and not said["writing"] and WRITING.search(t): said["writing"] = True; on_stage("script")   # the reply is said; now the script
-        answer, usage = call(SYSTEM, None, SCHEMA, effort="low", max_tokens=16000, on_text=on_text, messages=msgs)
+        answer, usage = call(SYSTEM, None, SCHEMA, effort="low", max_tokens=16000, on_text=on_text, messages=msgs, **extra)
         cost += ai.cost(usage)
         new = (answer.get("script") or "").strip()
         try:

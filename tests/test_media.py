@@ -241,7 +241,7 @@ def test_a_characters_talking_frames_are_judged_once_and_the_jaw_table_uses_them
     got, cost = media.measure_jaw(it["id"], call=fake)
     assert got["animated"]["jaw"] == [0.0, 0.2, -1, 0.6, 0.8, 1.0] and cost > 0
     page = media.resolve(f'<img data-asset="{it["id"]}">')[0]
-    assert media.page_jaws(page)[it["id"]] == {"jaw": [0.0, 0.2, -1, 0.6, 0.8, 1.0], "free": True} and "data-jawfree" in page
+    assert media.page_jaws(page)[it["id"]] == {"jaw": [0.0, 0.2, -1, 0.6, 0.8, 1.0], "free": True, "speaker": ""} and "data-jawfree" in page
     calls = []
     media.ensure_jaws(call=lambda *a, **k: calls.append(1))                      # already measured: no second look
     assert not calls

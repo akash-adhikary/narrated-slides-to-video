@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows
 The highlights, in plain words, are in the Studio's **What's new** (src/html2mp4/whatsnew.json).
 
 ### Fixed
+- **"Ready? [pause 2s] …" sounded cut off.** The whole line was read in one breath and the silence put in afterwards. A finished sentence before a pause is now voiced by itself (Google voices still read it as one, to save requests).
+- **Spotter's movement was choppy.** His pictures now play 30 a second, each one different, and his mouth travels through neighbouring pictures instead of jumping. At rest his mouth stays shut.
 - **A pause in the middle of a line was moved to its end.** `Ready? [pause 2s] Here we go.` waited after "go". The voice now waits exactly where the pause is written, in the video, the Studio voice and the browser's voice, with the mouth, captions and music waiting too. Modules already made get it without a redesign. `[pause]]`, with a bracket too many, no longer leaves a `]` in the narration.
 - **A character's mouth could do the opposite of its voice.** Until a character made from a clip had been measured, the openness of its mouth in each frame was a guess; a module from another computer could also get this computer's numbers for different pictures. Each page's own pictures are now measured, once, and never guessed. In the Write player the mouth now follows the Studio voice as well.
 - **A module exported with its history couldn't be opened again** when it was over 60 MB. The limit is now 1 GB.
@@ -28,6 +30,10 @@ The highlights, in plain words, are in the Studio's **What's new** (src/html2mp4
 - **Narration written as JSON, or laid out differently, wasn't read.** Any layout of the `scenes` list now works.
 
 ### Added
+- **The assistant sees your slides.** The slide in the player goes with your message; it can look at any other slide or moment, read the exact timing and try a timing change before making it. After a change to up to three slides it compares the result with what you asked, has it corrected once if needed, and tells you what it saw.
+- **The sequence of a slide, line by line:** `Show now:`, `Hide:`, `Highlight:` and a `[pause 2s]` on its own line happen exactly where they are written, in the player and the video. Moving them needs no redesign.
+- **A character's gesture goes with its line:** Spotter says hi as he waves. `laugh while talking` and `wave first` say it otherwise.
+- **A shared module brings its pictures**, so its slides can be changed on another computer too.
 - **Spotter has five new moves:** dance, pant, excited, spin (a real turn-around) and big laugh, in `examples/characters/Spotter.h2m-character.zip`. Import it in Settings > Media library: if you already have Spotter, only the new moves are added and his voice stays yours.
 - **The assistant's conversation is easier to read.** A plain background, each question grouped with its answer, formatted replies (lists, headings, quotes), script lines in the editor's colours, and long messages folded behind Show more. Click a changed slide on a card to go to it in the script. Replies are also shorter.
 - **Report a problem**, in the header: one file with the conversation, the script and its versions, and recent errors, to send to whoever looks after the Studio. It can be read before saving, nothing is sent anywhere, and keys, embedded pictures and the user name are taken out. Every turn with the assistant is now kept with its time, in the module's folder on this computer, also after New chat; deleting the module deletes it.

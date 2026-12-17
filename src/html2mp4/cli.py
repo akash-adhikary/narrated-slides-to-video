@@ -50,7 +50,7 @@ class Cancelled(Exception):
 
 class ConversionError(Exception):
     """A problem with the input or settings, with a message meant for the person converting."""
-RENDER_VERSION = 10                     # bump to invalidate cached video renders
+RENDER_VERSION = 11                     # bump to invalidate cached video renders
 
 FPS = 30
 # Output size; the stage is rendered natively at that scale (vector-sharp, never upscaled). 1440p keeps colour detail at
@@ -99,12 +99,15 @@ PAGE_JS = """
   const loops = a => { try { return a.effect.getComputedTiming().iterations === Infinity; } catch (e) { return false; } };
   // A talking sprite's jaw follows the voice: `mouth` (0 shut .. 1 wide open) picks the frame of its sheet whose jaw is that open
   // (data-jaw lists how open each frame is), near where its idle motion is, so the tail and ears carry on undisturbed.
+  let pose = null;                                       // the very picture a character's mouth is at (worked out for the whole sentence, see mouth_path)
   let mouth = null, held = null;                        // held: the moment (ms) this mouth position was taken, so the rest of the picture waits with it
   const jawFrame = (a, ms) => {
     const el = a.effect && a.effect.target, jaw = el && el.dataset && el.dataset.jaw;
     if (mouth === null || !jaw || !stage.classList.contains('speaking')) return null;
     if ((el.getAttribute('data-speaker') || null) !== (stage.getAttribute('data-speaker') || null)) return null;
-    const J = jaw.split(',').map(Number), n = J.length, dur = a.effect.getComputedTiming().duration, k0 = Math.min(n - 1, Math.floor((((held === null ? ms : held) % dur) / dur) * n));
+    const J = jaw.split(',').map(Number), n = J.length, dur = a.effect.getComputedTiming().duration;
+    if (pose !== null && el.hasAttribute('data-jawfree')) return (Math.min(n - 1, pose) + 0.5) / n * dur;
+    const k0 = Math.min(n - 1, Math.floor((((held === null ? ms : held) % dur) / dur) * n));
     // a picture made from a clip (measured) can show any of its usable frames; a drawn one keeps its idle motion, so it stays near where it is
     const free = el.hasAttribute('data-jawfree');
     let best = k0, bs = 1e9;
@@ -169,7 +172,8 @@ PAGE_JS = """
     // a talking character moves only while the voice does: `speaking` is null (silence), "" (the narrator) or a speaker's name.
     // Video clips on the active slide show the exact moment since the slide appeared (each frame waits for the clip to get there).
     // `act` is what a character is doing right now, [name, action, kind, seconds into it, seconds it lasts], or null
-    frame: (t, speaking, act, level, at) => {
+    frame: (t, speaking, act, level, at, picture) => {
+      pose = typeof picture === 'number' ? picture : null;
       mouth = typeof level === 'number' ? level : null; held = typeof at === 'number' ? at * 1000 : null;
       talking(speaking);
       const active = scenes.find(s => s.classList.contains('active'));
@@ -321,7 +325,7 @@ def load_scenes(html_text):
         row = (cast.get("acts") or {}).get(sc["id"]) or {}
         if row:
             known = lambda n, k: ((cast.get("actors") or {}).get(n) or {}).get("actions", {}).get(k, {})
-            sc["acts"] = {int(at): [(n, k, known(n, k).get("kind", "motion"), float(known(n, k).get("seconds", 1.0))) for n, k in lst] for at, lst in row.items()}
+            sc["acts"] = {int(at): [(n, k, known(n, k).get("kind", "motion"), float(known(n, k).get("seconds", 1.0)), *how) for n, k, *how in lst] for at, lst in row.items()}
             for lst in sc["acts"].values():
                 lst[:] = [x if x[0] else (*x[:2], "beat", float(x[1][5:]) if x[1].startswith("wait:") else script.BEAT_SECONDS[x[1].split(":")[0]]) for x in lst]
     if not scenes or not any(s["chunks"] for s in scenes):
@@ -398,9 +402,23 @@ def clip_path(text, voice, speed, cache, pronounce=None):
     return cache / f"{tag}_{speed}_{hashlib.sha1(spoken(text, pronounce).encode()).hexdigest()[:12]}.wav"
 
 
+PART = "\u2063"                          # (an invisible separator) the parts of a line that are voiced one by one
+
+
+def voiced(sc, ci, voice):
+    """The text of sentence `ci` as it is voiced. "Ready? [pause 2s] Here we go." is two sentences with a silence between them: read in one breath the
+    first sounds cut off, so each is voiced by itself. (Google counts requests, so there it stays one; the silence is then put in its natural gap.)"""
+    text = sc["chunks"][ci]; at = delivery_of(sc, ci).get("at")
+    if not at or cloudvoice.engine(split_voice((sc.get("voices") or {}).get(ci, voice))[0]) == "google": return text
+    words = text.split()
+    for k, _ in sorted(at, reverse=True):
+        if 0 < k < len(words) and re.search(r"[.!?…][\"”’')]*$", words[k - 1]): words[k] = PART + words[k]
+    return " ".join(words)
+
+
 def pending(scenes, voice, speed, cache, pronounce=None, timings=False):
     """How many different sentences still need voicing (or their word timings)."""
-    return len({(c, chunk_voice(sc, ci, voice)) for sc in scenes for ci, c in enumerate(sc["chunks"]) if _needs(c, chunk_voice(sc, ci, voice), speed, cache, pronounce, timings)})
+    return len({(c, chunk_voice(sc, ci, voice)) for sc in scenes for ci, c in enumerate([voiced(sc, i, voice) for i in range(len(sc["chunks"]))]) if _needs(c, chunk_voice(sc, ci, voice), speed, cache, pronounce, timings)})
 
 
 def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=None, timings=False, status=None):
@@ -411,7 +429,7 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
     flat = [c for sc in scenes for c in sc["chunks"]]
     context = {c: (flat[i - 1] if i else "", flat[i + 1] if i + 1 < len(flat) else "") for i, c in enumerate(flat)}   # the sentences around one
     for sc in scenes:
-        for ci, c in enumerate(sc["chunks"]): groups.setdefault(chunk_voice(sc, ci, voice), []).append(c)
+        for ci, c in enumerate(sc["chunks"]): groups.setdefault(chunk_voice(sc, ci, voice), []).append(voiced(sc, ci, voice))
     total = sum(1 for v, cs in groups.items() for c in dict.fromkeys(cs) if _needs(c, v, speed, cache, pronounce, timings))
     if any(cloudvoice.engine(split_voice(v)[0]) == "google" for v in groups):
         with _TTS_LOCK: _google_passages(scenes, voice, speed, cache, pronounce, timings)
@@ -431,7 +449,7 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
             try: _synthesize_todo(todo, v, speed, key, lambda f, d=done, n=len(todo): progress((d + f * n) / max(1, total)), lambda t: spoken(t, pronounce), need, *extra)
             except cloudvoice.VoiceServiceError as e: e.voice = v; raise       # which voice ran out (the narrator's or a character's)
         done += len(todo)
-    return [[sf.read(clip_path(c, chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0] for ci, c in enumerate(sc["chunks"])] for sc in scenes]
+    return [[sf.read(clip_path(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0] for ci in range(len(sc["chunks"]))] for sc in scenes]
 
 
 READING_LETTERS = 1500                                                 # about a minute and a half in one go: steady, and quick to make
@@ -532,7 +550,7 @@ def word_times(scenes, voice, speed, cache, pronounce=None):
     for sc in scenes:
         row = []
         for ci, c in enumerate(sc["chunks"]):
-            f = clip_path(c, chunk_voice(sc, ci, voice), speed, cache, pronounce).with_suffix(".json")
+            f = clip_path(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, cache, pronounce).with_suffix(".json")
             row.append([tuple(x) for x in json.loads(f.read_text())] if f.exists() else [])
         out.append(row)
     return out
@@ -549,6 +567,13 @@ def _synthesize_todo(todo, voice, speed, key, progress, say=lambda t: t, need=la
     for i, text in enumerate(todo):
         progress(i / len(todo))
         if not need(text): continue                                    # made meanwhile by another caller
+        if PART in text:                                               # voiced part by part, then joined with a breath between (where the pause goes)
+            parts, gap, a, words = [x.strip() for x in text.split(PART)], int(0.24 * TTS_SR), [], []
+            _synthesize_todo(parts, voice, speed, key, lambda f: None, say, lambda t: not key(t).exists() or not key(t).with_suffix(".json").exists(), context)
+            for k, x in enumerate(parts):
+                if k: a.append(np.zeros(gap, np.float32))
+                at = sum(map(len, a)) / TTS_SR; a.append(sf.read(key(x), dtype="float32")[0]); words += [(w, round(at + t, 3)) for w, t in json.loads(key(x).with_suffix(".json").read_text())]
+            sf.write(key(text), np.concatenate(a), TTS_SR); key(text).with_suffix(".json").write_text(json.dumps(words)); continue
         if eleven:                                                     # 0.9 is the Studio's calm Kokoro speed: ElevenLabs' natural pace is 1.0
             prev, nxt = (context or {}).get(text, ("", ""))
             a, w = elevenlabs.synthesize(say(text), base[3:], model, pace * speed / 0.9, tone, prev, nxt)
@@ -614,6 +639,17 @@ def measure_spans(html, ids, times=None): return measure_page(html, ids, times)[
 # ---------------------------------------------------------------- timeline
 
 ACT_GAP = 0.12                          # a breath after a character's action
+
+
+TOGETHER_LEAD = 0.45                    # an action that goes with a line starts this much before it: the paw is up as he says hi
+
+
+def goes_with(sc, ci, acts):
+    """Is the last of these actions done while sentence `ci` is said? (A gesture right before the same character's own line, or "while talking".)"""
+    from html2mp4.media import TOGETHER
+    if not acts or ci >= len(sc["chunks"]): return False
+    name, act, how = acts[-1][0], acts[-1][1], (acts[-1][4] if len(acts[-1]) > 4 else "")
+    return bool(name) and (sc.get("who") or {}).get(ci) == name and (how == "with" or (how != "first" and act in TOGETHER))
 
 
 def _acts_before(sc, ci, present, si):
@@ -698,10 +734,12 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
                 nb += 1; events.append((t, si, max(0, ci - 1), nb)); visual_end = max(visual_end, t + 1.2 + SETTLE_HOLD)
             t += secs
         for ci, text in enumerate(sc["chunks"]):
-            for name, act, kind, secs in _acts_before(sc, ci, present, si):
+            todo = _acts_before(sc, ci, present, si); along = todo[-1] if goes_with(sc, ci, todo) else None; ends = 0.0
+            for k, (name, act, kind, secs, *_) in enumerate(todo):
                 if not name: beat(ci, act, secs); continue
                 if ci == 0 and not opened: events.append((max(0.0, t - VISUAL_LEAD), si, -1)); opened = True       # the slide appears with its characters
                 if acts_out is not None: acts_out.append((t, t + secs, name, act, kind))
+                if along and k == len(todo) - 1: ends = t + secs; t += TOGETHER_LEAD; continue
                 t += secs + ACT_GAP
             a = audio[si][ci]
             before = delivery_of(sc, ci).get("before", 0.0)
@@ -717,8 +755,8 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
             a = a[done:]; clips.append((t, a, " ".join(shown[said:]) if cut else text, who))
             visual_end = max(visual_end, ev + spans[si].get(str(ci), 0) + SETTLE_HOLD)
             gap = gap_after(sc, ci)
-            t += len(a) / TTS_SR + gap
-        for name, act, kind, secs in _acts_before(sc, len(sc["chunks"]), present, si):
+            t = max(t + len(a) / TTS_SR + gap, ends + ACT_GAP if ends else 0)
+        for name, act, kind, secs, *_ in _acts_before(sc, len(sc["chunks"]), present, si):
             if not name: beat(len(sc["chunks"]), act, secs); continue
             if acts_out is not None: acts_out.append((t, t + secs, name, act, kind))
             t += secs + ACT_GAP
@@ -771,10 +809,38 @@ def mouth_levels(a, sr=TTS_SR, fps=None):
 MOUTH_HOLD = 3                          # video frames a mouth position lasts: ten a second, as cartoons are drawn. Every frame would make the tail twitch
 
 
+def mouth_path(levels, jaw):
+    """Which talking picture to show at every video frame of a sentence, from how open the mouth should be and how open it is in each picture.
+    The pictures are neighbours in time, so the mouth travels through them one at a time (two when it has far to go) instead of jumping: it
+    opens and shuts like the filmed one did, at the video's full frame rate, and the tail and ears move smoothly with it."""
+    runs, run = [], []
+    for k, v in enumerate([*jaw, -1]):
+        if v >= 0: run.append(k)
+        elif run: runs.append(run); run = []
+    if not runs: return None
+    run = max(runs, key=lambda r: (round(max(jaw[k] for k in r) - min(jaw[k] for k in r), 1), len(r)))
+    if len(run) < 2: return None
+    at, out, way = min(run, key=lambda k: jaw[k]), [], 1
+    for i in range(len(levels)):
+        k = i // MOUTH_HOLD * MOUTH_HOLD; want = max(levels[k:k + MOUTH_HOLD])
+        goal = min(run, key=lambda f: (round(abs(jaw[f] - want), 1), abs(f - at))); far = goal - at
+        if not far and i % 2:                                      # the mouth is where it should be: drift on through pictures with the same mouth, so the rest of him keeps moving
+            same = lambda f: f in run and abs(jaw[f] - jaw[at]) <= 0.15
+            if not same(at + way): way = -way
+            if same(at + way): far = way
+        elif far: way = 1 if far > 0 else -1
+        at += max(-2, min(2, far)) if abs(far) > 3 else max(-1, min(1, far))
+        out.append(at)
+    return out
+
+
+def speaker_jaws(jaws): return {j["speaker"]: j["jaw"] for j in (jaws or {}).values() if j.get("speaker") and j["jaw"] and j["free"]}
+
+
 def mouth_at(mouth, t):
     """(how open the mouth is at second `t`, since when), from [(sentence start, levels per frame)]; (None, None) between sentences. Each
     position is the widest of its few frames, so a short syllable isn't missed."""
-    for m0, lv in mouth:
+    for m0, lv, *_ in mouth:
         if m0 <= t < m0 + len(lv) / FPS:
             k = min(len(lv) - 1, int((t - m0) * FPS + 1e-6)) // MOUTH_HOLD * MOUTH_HOLD
             return max(lv[k:k + MOUTH_HOLD]), round(m0 + k / FPS, 4)
@@ -810,7 +876,8 @@ def render_segment(job):
             who = next((w for a, b, w in speech if a <= t < b), None)
             act = next(([n, k, kind, round(t - st, 4), round(en - st, 4)] for st, en, n, k, kind in acts if st <= t < en), None)
             level, at = mouth_at(mouth, t) if who is not None else (None, None)
-            page.evaluate(f"__html2mp4.frame({t}, {json.dumps(who)}, {json.dumps(act)}, {json.dumps(level)}, {json.dumps(at)})")
+            pose = next((x[2][min(len(x[2]) - 1, int((t - x[0]) * FPS + 1e-6))] for x in mouth if len(x) > 2 and x[2] and x[0] <= t < x[0] + len(x[1]) / FPS), None) if who else None
+            page.evaluate(f"__html2mp4.frame({t}, {json.dumps(who)}, {json.dumps(act)}, {json.dumps(level)}, {json.dumps(at)}, {json.dumps(pose)})")
             # CDP ignores the emulated device scale unless the clip carries it explicitly
             shot = cdp.send("Page.captureScreenshot", {"format": "png", "optimizeForSpeed": True, "clip": clip})
             import base64; png = base64.b64decode(shot["data"])
@@ -829,7 +896,7 @@ def render_video(html, ids, events, total, work, workers, progress=lambda f: Non
     character moves only then (a character that is a named speaker only while that speaker talks)."""
     nframes = int(round(total * FPS)); speech = [(round(x[0], 3), round(x[1], 3), x[2] if len(x) > 2 else "") for x in speech]
     acts = [(round(a, 3), round(b, 3), n, k, kind) for a, b, n, k, kind in acts]
-    mouth = [(round(m0, 3), lv) for m0, lv in mouth]               # when each sentence starts, and how open the mouth is at each frame of it
+    mouth = [(round(x[0], 3), *x[1:]) for x in mouth]               # when each sentence starts, and how open the mouth is at each frame of it
     key = hashlib.sha256(json.dumps([RENDER_VERSION, html.read_text(), ids, events, nframes, FPS, size, crf, fast, times, speech, acts, mouth, jaws]).encode()).hexdigest()
     # each timing (each narrator voice, pace…) keeps its own render, so switching back to an earlier voice reuses its picture
     video = work / f"video-{key[:16]}.mp4"
@@ -1154,11 +1221,11 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
         clips = [c for c in clips if c[0] < total]
     else:
         events, clips, total = timeline_for(scenes)
-    step("layout")
+    step("layout"); jaws = _jaws(text); talk = speaker_jaws(jaws)
     video = render_video(html, ids, events, total, work, workers, step("frames"), cancel=cancel, nice=nice, pausable=pausable,
                          size=QUALITIES[quality], fast=bool(preview_seconds), times=times,
                          speech=[(t, t + len(a) / TTS_SR, who) for t, a, _, who in clips],
-                         mouth=[(t, mouth_levels(a)) for t, a, _, who in clips], jaws=_jaws(text), acts=[x for x in acts_tl if x[0] < total])
+                         mouth=[(t, lv := mouth_levels(a), mouth_path(lv, talk[who]) if who in talk else None) for t, a, _, who in clips], jaws=jaws, acts=[x for x in acts_tl if x[0] < total])
     step("audio")
     wav = master_audio(clips, total, music_path, music_level, work)
     step("finish")
@@ -1171,7 +1238,7 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
          "-metadata", f"title={title}", "-movflags", "+faststart", out])
     report(1.0, "Done")
     log(f"done in {time.time() - t0:.0f}s → {out}  ({total:.1f}s, captions: {srt.name}, {vtt.name})")
-    used = [clip_path(c, chunk_voice(sc, ci, voice), speed, tts_cache, pron) for sc in scenes for ci, c in enumerate(sc["chunks"])]
+    used = [clip_path(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, tts_cache, pron) for sc in scenes for ci, c in enumerate(sc["chunks"])]
     return {"mp4": out, "srt": srt, "vtt": vtt, "title": title, "duration": total, "seconds": time.time() - t0, "voice": voice,
             "narration": list(dict.fromkeys(str(f) for f in used if f.exists())),          # the voice clips it used (for the video's package)
             "voice_note": " ".join(dict.fromkeys(fell_back))}

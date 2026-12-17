@@ -23,6 +23,8 @@
         ["Add a slide from \"Ask for a change\"", "Say where it goes and what it's about; Claude writes it in your tone and designs only that slide."],
         ["The script language guide", "Every line type, marker and rule in one place (docs/script-language.md)."],
         ["Open slides made elsewhere", "A narrated HTML page written in a Claude chat opens in Write, with its slides kept as they are."],
+        ["The assistant sees your slides","Say \"this is too small\" and it knows what you mean. It checks its own changes and tells you what it saw."],
+        ["Decide what shows when","Show now:, Hide:, Highlight: and [pause 2s] on their own lines happen exactly where you write them."],
         ["A chat that is easier to read","Shorter replies, script lines in colour, and a click on a changed slide takes you to it."],
         ["You can see what the assistant is doing", "A Reply → Script → Slides bar over the script until everything is done."]
       ]
@@ -41,6 +43,7 @@
       "items": [
         ["Spotter on every slide he speaks on", "Including the title slide, with his wave and other actions."],
         ["Smooth talking", "One tail and one outline while he talks, and clean cuts into his actions."],
+        ["Smoother, and better timed","He moves at 30 pictures a second, keeps his mouth shut at rest, and says hi as he waves."],
         ["Five new moves","Dance, pant, excited, spin and big laugh. Get them: Settings › Media library › Import a character, then choose examples/characters/Spotter."],
         ["His mouth follows his voice", "It opens and shuts with the words, and his head keeps facing you."],
         ["Choose a character's voice per video", "A Characters section on the Create page, with pitch and Listen, or make it his voice everywhere. His browser voice in the Write player matches his gender."]

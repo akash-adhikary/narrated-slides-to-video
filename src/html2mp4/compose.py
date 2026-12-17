@@ -378,25 +378,30 @@ PLAYER_JS = r"""/*h2m:player-js*/
     var w = on ? whoNow() : ''; if (w) stage.setAttribute('data-speaker', w); else stage.removeAttribute('data-speaker');
     mouths(on, w);
   }
-  var mouthTimer = null, mouthEls = [];
+  var mouthTimer = null, mouthRaf = 0, mouthEls = [];
   function mouths(on, who){          // a character made from a video of someone talking: only its frames with the head facing the viewer
     clearInterval(mouthTimer); mouthTimer = null;
-    mouthEls.forEach(function(e){ e.style.animationName = ''; e.style.backgroundPositionX = ''; }); mouthEls = [];
+    cancelAnimationFrame(mouthRaf); mouthEls.forEach(function(e){ e.style.animationName = ''; e.style.backgroundPositionX = ''; }); mouthEls = [];
     if (!on) return;
     var use = [];
     document.querySelectorAll('.slide.active .h2m-sprite.h2m-char[data-jawfree]').forEach(function(e){
       if ((e.getAttribute('data-speaker') || '') !== who) return;
       var j = (e.getAttribute('data-jaw') || '').split(',').map(Number), ok = []; j.forEach(function(v, k){ if (v >= 0) ok.push(k); });
-      if (ok.length > 1 && j.length > 1) { use.push([e, ok, j.length, j]); e.style.animationName = 'none'; mouthEls.push(e); }
+      for (var run = [], runs = [], k = 0; k <= j.length; k++) { if (j[k] >= 0) run.push(k); else if (run.length) { runs.push(run); run = []; } }
+      runs.sort(function(a, b){ return b.length - a.length; }); ok = runs[0] || [];
+      if (ok.length > 1 && j.length > 1) { use.push([e, ok, j.length]); e.style.animationName = 'none'; mouthEls.push(e); }
     });
     if (!use.length) return;
-    var lv = mode === 'studio' && studio && ((studio.mouth || [])[flat[pos][0]] || [])[flat[pos][1]], i = 0;       // the studio voice: the mouth follows it
-    function tick(){ use.forEach(function(u){
-      var k = u[1][i % u[1].length];
-      if (lv && audio) { var want = lv[Math.min(lv.length - 1, Math.floor(audio.currentTime * 10))] || 0, last = u[4] || 0;
-        k = u[1].slice().sort(function(a, b){ return Math.abs(u[3][a] - want) - Math.abs(u[3][b] - want) || Math.abs(a - last) - Math.abs(b - last); })[0]; u[4] = k; }
-      u[0].style.backgroundPositionX = (k / (u[2] - 1) * 100) + '%'; }); i++; }
-    tick(); mouthTimer = setInterval(tick, lv ? 50 : 85);
+    // the studio voice: the very pictures the video uses, at its frame rate; the browser's voice: there and back through neighbouring pictures
+    var path = mode === 'studio' && studio && ((studio.mouth || [])[flat[pos][0]] || [])[flat[pos][1]], t0 = performance.now();
+    (function tick(){
+      use.forEach(function(u){
+        var n = u[1].length, i = Math.floor((performance.now() - t0) / 1000 * 24) % (2 * n - 2), k = u[1][i < n ? i : 2 * n - 2 - i];
+        if (path && path.length && audio) k = path[Math.min(path.length - 1, Math.floor(audio.currentTime * 30))];
+        u[0].style.backgroundPositionX = (k / (u[2] - 1) * 100) + '%';
+      });
+      mouthRaf = requestAnimationFrame(tick);
+    })();
   }
   function stopAudio(){ talking(false); stopActs(); try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} if (audio) { audio.onended = audio.onerror = null; audio.pause(); audio = null; } }
   function dropPreload(){ if (nextAudio) { nextAudio.onerror = null; nextAudio = null; } }
@@ -428,6 +433,9 @@ PLAYER_JS = r"""/*h2m:player-js*/
     [].forEach.call(stage.querySelectorAll('video.h2m-act'), function(v){ v.classList.remove('on'); v.pause(); });
     [].forEach.call(stage.querySelectorAll('.h2m-sprite'), function(e){ e.style.transform = ''; e.style.transition = ''; });
   }
+  // a gesture right before the same character's own line goes with it: he says hi as he waves (the video follows the same rule)
+  var TOGETHER = ['wave', 'wink', 'nod', 'wag', 'hop', 'bounce', 'wiggle', 'shake', 'point'], alongUntil = 0;
+  function goesWith(si, ci, list){ var a = list[list.length - 1]; return !!(a && a[0] && (scenes[si].who || {})[ci] === a[0] && (a[2] === 'with' || (a[2] !== 'first' && TOGETHER.indexOf(a[1]) >= 0))); }
   function runActs(my, si, list, then){
     var i = 0, ci = flat[pos][1], tail = list === tailOf, done = tail ? beatsBefore(si, ci) : BEATS[si].filter(function(b){ return b.at < ci; }).length;
     (function next(){
@@ -523,7 +531,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function beforeOf(si, ci){ return parseFloat(dlOf(si, ci).before) || 0; }
   function settle(my){
     var next = flat[pos + 1], leaving = next && next[0] !== flat[pos][0], h = scenes[flat[pos][0]].hold;
-    var gap = 1000 * gapAfter(flat[pos][0], flat[pos][1]) + (leaving ? 700 + 1000 * (h != null ? h : (window.__h2mHold || 0)) : 0);     // a slide's own Hold: wins over the Studio's pacing
+    var gap = Math.max(0, (alongUntil - performance.now()) * rate - 1000 * gapAfter(flat[pos][0], flat[pos][1])) + 1000 * gapAfter(flat[pos][0], flat[pos][1]) + (leaving ? 700 + 1000 * (h != null ? h : (window.__h2mHold || 0)) : 0);     // a slide's own Hold: wins over the Studio's pacing
     timers.push(setTimeout(function(){ if (token !== my || !playing) return; if (pos >= flat.length - 1) { pause(); return; } pos++; playStep(); }, gap / rate));
   }
   function armEstimate(text, my, factor){        // when no word timing is available: appear after about 0.42 s per word
@@ -621,8 +629,15 @@ PLAYER_JS = r"""/*h2m:player-js*/
     token++; var my = token; clearTimers(); stopAudio();
     var si = flat[pos][0], ci = flat[pos][1], list = actsAt(si, ci);
     if (!list.length) return begin(my);
+    var along = goesWith(si, ci, list) ? list[list.length - 1] : null;
     if (ci === 0) { if (list[0][0]) openSlide(si); else { showStep(false); place(si, 0, 0); } }       // opening on a beat: the heading is up while it waits
-    runActs(my, si, list, function(){ begin(my); });
+    runActs(my, si, along ? list.slice(0, -1) : list, function(){
+      if (!along) return begin(my);
+      var info = (((cast.actors || {})[along[0]] || {}).actions || {})[along[1]] || {};
+      alongUntil = performance.now() + (info.seconds || 1) * 1000 / rate + 120;
+      runActs(my, si, [along], function(){});
+      timers.push(setTimeout(function(){ if (token === my) begin(my); }, 450 / rate));
+    });
   }
   function begin(my, waited){
     var b = waited ? 0 : beforeOf(flat[pos][0], flat[pos][1]);
