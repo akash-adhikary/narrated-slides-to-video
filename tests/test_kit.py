@@ -145,3 +145,30 @@ def test_there_is_only_one_of_a_character_on_a_slide(tmp_path, monkeypatch):
     rex(tmp_path, monkeypatch); b = io.BytesIO(); Image.new("RGBA", (40, 40), (9, 9, 9, 99)).save(b, "PNG"); pose = media.add(b.getvalue(), "p.png", name="Rex waving", kind="mascot")
     m = script.parse("Title: T\nCompanion: Rex\n## A\nSay: One.\n## B\nSay: Two.\n"); page = compose.assemble(m, config.brand(), [("a", f'<img data-asset="{pose["id"]}" alt="" data-c="0">'), ("b", "<p>x</p>")])
     assert page.count('<div class="h2m-companion">') == 1 and page.index('id="s2"') < page.index('<div class="h2m-companion">')
+
+
+def test_never_two_of_a_character_at_once_whatever_is_on_the_slide(tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    from html2mp4 import verify
+    it = rex(tmp_path, monkeypatch); b = io.BytesIO(); Image.new("RGBA", (40, 40), (9, 9, 9, 255)).save(b, "PNG"); pose = media.add(b.getvalue(), "p.png", name="Rex waving", kind="mascot"); other = media.add(b.getvalue(), "q.png", name="T-Rexes", kind="photo")
+    b2 = io.BytesIO(); Image.new("RGB", (40, 40), (9, 9, 9)).save(b2, "PNG"); media.add(b2.getvalue(), "s.png", name="Rex product screen", kind="other")
+    c = io.BytesIO(); Image.new("RGBA", (40, 40), (9, 9, 9, 99)).save(c, "PNG"); filed = media.add(c.getvalue(), "r.png", name="Rex (sitting)", kind="other")
+    assert media.get(filed["id"])["transparent"] and compose.characters_in() == {it["id"]: "Rex", pose["id"]: "Rex", filed["id"]: "Rex"} and other
+    img = lambda i, c, w: f'<img data-asset="{i}" alt="" data-c="{c}" style="width:{w}px">'; inner = img(it["id"], 0, 120) + img(pose["id"], 1, 300)
+    VIS = "[...document.querySelectorAll('#s1 [data-who]')].filter(e => !e.parentElement.closest('[data-who]') && !e.closest('[data-c]:not(.on)') && getComputedStyle(e).visibility === 'visible').length + [...document.querySelectorAll('.h2m-presenter:not(.away)')].length"
+    for head in ("", "Companion: Rex\n", "Presenter: Rex\n"):
+        m = script.parse(f"Title: T\n{head}## A\nSay: One.\nSay: Two.\n"); page = compose.assemble(m, config.brand(), [("a", inner)])
+        for h in (page, compose.refresh_media(page.replace(' data-who="Rex"', ""))):                          # a page made before this rule too
+            assert opened(tmp_path, h, ["s1"], lambda pg: [(pg.evaluate(f"__html2mp4.show(0,{c},{c * 5},0)"), pg.evaluate(f"__html2mp4.frame({c * 5 + 3})"), pg.evaluate(VIS))[2] for c in (0, 1)]) == [1, 1], head
+    assert [i.severity for i in verify.inspect(page, m)["issues"] if i.kind == "twice"] == ["error"]
+
+
+def test_there_are_not_two_even_while_the_slides_change(tmp_path, monkeypatch):
+    rex(tmp_path, monkeypatch); m = script.parse("Title: T\nCompanion: Rex\n## A\nSay: One.\n## B\nSay: Two.\n"); page = compose.assemble(m, config.brand(), [("a", "<p>x</p>"), ("b", "<p>y</p>")])
+    SEEN = "[...document.querySelectorAll('.h2m-companion [data-who]')].filter(e => !e.parentElement.closest('[data-who]') && getComputedStyle(e).visibility === 'visible').length"
+    def run(pg):
+        pg.evaluate("__html2mp4.show(0,0,0,0)"); pg.evaluate("__html2mp4.frame(3)"); out = [pg.evaluate(SEEN)]; pg.evaluate("__html2mp4.show(1,0,5,0)")
+        for k in (0, .1, .3, 2): pg.evaluate(f"__html2mp4.frame({5 + k})"); out.append(pg.evaluate(SEEN))
+        pg.evaluate("__html2mp4.show(0,0,9,0)"); pg.evaluate("__html2mp4.frame(12)"); return out + [pg.evaluate(SEEN)]
+    assert opened(tmp_path, page, ["s1", "s2"], run) == [1] * 6
