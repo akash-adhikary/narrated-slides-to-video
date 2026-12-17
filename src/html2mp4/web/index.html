@@ -18,6 +18,7 @@
       <a href="#create" data-page="create">Create video</a>
       <a href="#settings" data-page="settings">Settings</a>
     </nav>
+    <button class="top-link wn-link" type="button" id="wnOpen" title="What changed in this version">What's new<i id="wnDot" hidden></i></button>
     <a class="top-link" href="#library">Your videos <b id="libCount">0</b></a>
   </div>
 </header>
@@ -64,6 +65,7 @@
     <div class="card-h"><span class="num">1</span><h2 id="hScript">Your script</h2><p id="wStats"></p></div>
     <div class="script-tools">
       <button class="link ask" type="button" id="wAsk"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6z"/></svg>Build it with AI</button>
+      <button class="link" type="button" id="wFormat" title="Pasted from another tool, a document or your notes? Put it into the Studio's format">Format as script</button>
       <button class="link" type="button" id="wExample">Insert an example</button>
       <label class="link" for="wFile">Open a text file</label><input type="file" id="wFile" accept=".txt,.md,text/plain" hidden>
       <label class="link" for="wImport" title="A module file (.html, .h2m.json or .h2m.yaml) you or a colleague downloaded from the Studio">Open a module file</label><input type="file" id="wImport" accept=".html,.htm,.json,.yaml,.yml,text/html,application/json" hidden>
@@ -94,9 +96,12 @@ Say: Feedback is how teams get better.
 Say: Done well, it builds trust.
 Note: three cards, left to right</pre>
       </div>
+      <div class="ai-guide"><div><b>Writing it with another AI?</b> Give ChatGPT, Gemini or Copilot these instructions and it writes scripts that fit straight in.</div>
+        <button class="btn-2 sm" type="button" id="wGuideCopy">Copy instructions</button><a class="link" href="/api/write/ai-guide?download=true">Download</a></div>
       <p class="fine">The first line is the title. Each narration sentence can make something appear on screen. Your narration is never reworded.</p>
     </div>
     <div class="ai-banner" id="wAiBanner" role="status" aria-live="polite" hidden><span class="ab-text"></span><ol class="ab-steps"><li data-step="reply">Reply</li><li data-step="script">Script</li><li data-step="slides">Slides</li></ol><button type="button" class="ab-x" aria-label="Dismiss">×</button></div>
+    <div class="fmt-bar" id="wFmt" role="status" aria-live="polite" hidden></div>
     <div class="script-wrap">
     <textarea id="wScript" class="script-area" spellcheck="true" placeholder="Paste your script here…" aria-label="Script"></textarea></div>
     <div class="hl-legend" aria-hidden="true"><span class="k-heard"><b>Say:</b> heard</span><span class="k-seen"><b>Show: Image: Map:</b> seen</span><span class="k-char"><b>Spotter say:</b> character</span><span class="k-tag">[pause]</span><span class="k-dir">Note: Hold: directions, never shown or spoken</span></div>
@@ -505,6 +510,12 @@ Note: three cards, left to right</pre>
 </div>
 </main>
 
+<dialog class="wndlg" id="wnDlg" aria-labelledby="wnH">
+  <div class="wn-head"><div><span class="wn-ver" id="wnVer"></span><h2 id="wnH">What's new</h2><p id="wnLead"></p></div>
+    <button class="link" type="button" id="wnClose" aria-label="Close">Close</button></div>
+  <div class="wn-body" id="wnBody"></div>
+  <div class="wn-foot"><span>The full list is in CHANGELOG.md.</span><button class="btn sm" type="button" id="wnOk">Got it</button></div>
+</dialog>
 <dialog class="namedlg" id="nameDlg" aria-labelledby="ndH">
   <form id="nameForm" autocomplete="off">
     <h2 id="ndH">Name your module</h2>
@@ -602,6 +613,7 @@ Note: three cards, left to right</pre>
 <script src="/static/vendor/codemirror.js"></script>
 <script src="/static/write.js"></script>
 <script src="/static/scripteditor.js"></script>
+<script src="/static/formatscript.js"></script>
 <script src="/static/chat.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/media.js"></script>

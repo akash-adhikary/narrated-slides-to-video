@@ -317,37 +317,62 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
     return [[sf.read(clip_path(c, chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0] for ci, c in enumerate(sc["chunks"])] for sc in scenes]
 
 
-def _google_passages(scenes, voice, speed, cache, pronounce, timings):
-    """Google voices a slide's sentences together, as one reading, so the delivery follows the thought across them; the reading is cut
-    back into sentences at the long pauses asked for between them (the timeline then sets each pause). Runs of the same voice only (a
-    character's lines are their own run). A slide that can't be read this way is left for the sentence-by-sentence path."""
-    from html2mp4 import config, googlevoice
-    model = config.google_model()
+READING_LETTERS = 1500                                                 # about a minute and a half in one go: steady, and quick to make
+
+
+def _local_reading(texts, male):
+    """The same sentences read by the voice on this computer, with their word times: what an online reading is lined up with."""
+    kv, cache = "am_michael" if male else "af_heart", CACHE / "tts"; cache.mkdir(parents=True, exist_ok=True)
+    key = lambda t: clip_path(t, kv, 0.9, cache)
+    need = lambda t: not key(t).exists() or not key(t).with_suffix(".json").exists()
+    todo = list(dict.fromkeys(t for t in texts if need(t)))
+    if todo: _synthesize_todo(todo, kv, 0.9, key, lambda f: None, need=need)
+    return [(sf.read(key(t), dtype="float32")[0], [tuple(x) for x in json.loads(key(t).with_suffix(".json").read_text())]) for t in texts]
+
+
+def _google_passages(scenes, voice, speed, cache, pronounce, timings, first_only=False):
+    """Google voices several slides in one request, as one reading: it uses few of a day's requests, and the delivery follows the story
+    instead of starting afresh. The recording is then lined up with the local voice reading the same words (align.py) and cut into
+    sentences with exact word times. Only slides with something unvoiced are sent. Sentences the match isn't sure of are read once more
+    together; what is still unsure is left for the sentence-by-sentence path. `first_only`: just the first reading (a preview)."""
+    from html2mp4 import compose, config, googlevoice
+    model, groups = config.google_model(), {}
     for sc in scenes:
-        runs, cur = [], []
-        for ci in range(len(sc["chunks"])):
-            base, st, _ = split_voice(chunk_voice(sc, ci, voice))
-            if not base.startswith("gg:"): cur = []; continue
-            if cur and split_voice(chunk_voice(sc, cur[-1], voice))[:2] != (base, st): cur = []
-            if not cur: runs.append(cur)
-            cur.append(ci)
-        for run in runs:
-            specs = [chunk_voice(sc, ci, voice) for ci in run]
-            if len(run) < 2 or not any(_needs(sc["chunks"][ci], v, speed, cache, pronounce, timings) for ci, v in zip(run, specs)): continue
-            base, st, _ = split_voice(specs[0])
-            lines = [(spoken(sc["chunks"][ci], pronounce), voice_tone(v), split_voice(v)[2] * speed / 0.9) for ci, v in zip(run, specs)]
-            try: got = googlevoice.synthesize_passage(lines, base[3:], model)
-            except cloudvoice.VoiceServiceError: raise
-            except Exception as e:  # noqa: BLE001 — a passage that fails is voiced sentence by sentence instead
-                log(f"google passage failed ({e}); voicing sentence by sentence"); got = None
-            if not got: continue
-            log(f"narrated {len(run)} sentence(s) as one passage with Google voice '{base[3:]}'")
-            for ci, v, (a, w, pause) in zip(run, specs, got):
-                words = [(_norm_word(x), t) for x, t in w if _norm_word(x)]
-                if st:
-                    n0 = len(a); a = pitch_shift(a, st, TTS_SR); k = len(a) / max(1, n0); words = [(x, t * k) for x, t in words]
-                path = clip_path(sc["chunks"][ci], v, speed, cache, pronounce)
-                _write_clip(path, a, words)
+        mine = {}
+        for ci, c in enumerate(sc["chunks"]):
+            v = chunk_voice(sc, ci, voice); base, st, _ = split_voice(v)
+            if base.startswith("gg:"): mine.setdefault((base, st), []).append((c, v))
+        for who, lines in mine.items():
+            if any(_needs(c, v, speed, cache, pronounce, timings) for c, v in lines): groups.setdefault(who, []).append(lines)
+    for (base, st), slides in groups.items():
+        batches, size = [[]], 0
+        for lines in slides:
+            n = sum(len(c) for c, _ in lines)
+            if batches[-1] and size + n > READING_LETTERS: batches.append([]); size = 0
+            batches[-1] += lines; size += n
+        left, male = [], compose.voice_sex(base) == "male"
+        try:
+            for batch in batches[:1] if first_only else batches:
+                lines = list(dict.fromkeys(batch))
+                left += _google_reading(lines, base, st, speed, cache, pronounce, model, male) if len(lines) > 1 else []
+            if len(left) > 2: _google_reading(left, base, st, speed, cache, pronounce, model, male)      # the unsure ones of every reading, together
+        except cloudvoice.VoiceServiceError as e: e.voice = base; raise
+
+
+def _google_reading(lines, base, st, speed, cache, pronounce, model, male):
+    """One request: `lines` [(sentence, its voice spec)] read together and kept as clips. Returns the lines that couldn't be kept."""
+    from html2mp4 import align, googlevoice
+    said = [spoken(c, pronounce) for c, _ in lines]
+    audio = googlevoice.read_passage([(t, voice_tone(v), split_voice(v)[2] * speed / 0.9) for t, (_, v) in zip(said, lines)], base[3:], model)
+    if audio is None: log("Google's reading didn't have every sentence in it"); return lines
+    cuts, left = align.align(audio, _local_reading(said, male), TTS_SR), []
+    for (c, v), cut in zip(lines, cuts):
+        if not cut["ok"]: left.append((c, v)); continue
+        a, words = audio[int(cut["start"] * TTS_SR): int(cut["end"] * TTS_SR)], cut["words"]
+        if st: n0 = len(a); a = pitch_shift(a, st, TTS_SR); k = len(a) / max(1, n0); words = [(w, t * k) for w, t in words]
+        _write_clip(clip_path(c, v, speed, cache, pronounce), a, words)
+    log(f"Google voice '{base[3:]}' read {len(lines)} sentences in one request" + (f"; {len(left)} to read again" if left else ""))
+    return left
 
 
 def _write_clip(path, a, words):
@@ -897,6 +922,10 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
         return build_timeline(subset, audio, spans, hold, present={i: set(a) for i, a in enumerate(actors)}, acts_out=acts_tl)
 
     if preview_seconds:      # narrate only as many scenes as the preview needs
+        if cloudvoice.engine(split_voice(voice)[0]) == "google":          # one request covers the first slides, and the video reuses it
+            try:
+                with _TTS_LOCK: _google_passages(scenes, voice, speed, tts_cache, pron, cued, first_only=True)
+            except cloudvoice.VoiceServiceError: pass                     # dealt with below, where another voice can take over
         for n in range(1, len(scenes) + 1):
             events, clips, total = timeline_for(scenes[:n])
             if total >= preview_seconds: break

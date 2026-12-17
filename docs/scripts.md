@@ -218,7 +218,7 @@ on this computer (Kokoro) is used, so a video is never stuck. (With a Groq key, 
 changing the music costs nothing; editing a sentence voices only that sentence again.
 
 Each engine takes its direction differently, and the Studio speaks to each in its own way. ElevenLabs gets every sentence with the
-ones before and after it. Google reads a whole slide as one passage (your tone markers stay on their sentences), which is what
+ones before and after it. Google reads several slides as one passage (your tone markers stay on their sentences), which is what
 makes it sound like its Listen sample rather than a list of separate lines; the passage is then cut back into sentences so the slide
 still reveals on cue. Groq takes short pieces with bracketed directions, and the voice on this computer acts on pace only.
 
@@ -440,7 +440,7 @@ service at all, and you can try another voice or music on it from there.
 
 - **Groq**: requests left today (Groq reports this with every answer; they come back one by one through the day).
 - **ElevenLabs**: characters left this month, the reset date and about how many minutes of narration that is (asked live).
-- **Google (Gemini)**: Google doesn't report what's left, so the Studio counts its own requests per day (about one per slide) and
+- **Google (Gemini)**: Google doesn't report what's left, so the Studio counts its own requests per day (one reads about a minute and a half of narration) and
   shows when the free quota resets, at midnight Pacific time; if Google says the day's allowance is used up, it shows that.
 - **Claude (Anthropic)**: what this Studio has spent today and this month, added up from each call. Anthropic doesn't show a key's
   balance to apps: your credit balance is at console.anthropic.com.

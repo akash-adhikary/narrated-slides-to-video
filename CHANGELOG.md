@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+The highlights, in plain words, are in the Studio's **What's new** (src/html2mp4/whatsnew.json).
+
 ### Fixed
 - **Create video said "You already made this version" right after a preview.** The check that recognises a video already made also matched the 10-second preview with the same settings, so the full video couldn't be made. Only full videos count now.
 - **A talking character showed two tails and a flickering outline.** Talking drew the talking loop as a second layer over the resting loop, which stayed visible underneath, so a cut-out character showed both at once. The picture now switches rows instead (one layer), in the player and in the video; pages made before are brought up to date when previewed or made into a video.
@@ -19,6 +23,9 @@ All notable changes to this project are documented here. The format follows
 - Connecting to the voice services from a Python installed from python.org (which has no trusted certificates of its own) failed with a certificate error; certifi's certificates are used.
 
 ### Added
+- **Format as script.** Paste a script from another tool and the Write page offers to put it into the Studio's format. The narration stays word for word, and that is checked: anything changed, repeated or left out is listed. **Write a script from this** turns notes or a document into a new script in the module's tone. Both can be undone, and nothing runs until you click. A reply from an AI that already used the format is cleaned up for free.
+- **Help on an empty script.** Four outlines to start from, the likely next line in grey (Tab writes it), and whole slides when you type "slide".
+- **Instructions for other AIs.** How to write it > Copy instructions: paste them into ChatGPT, Gemini or Copilot and it writes scripts that fit.
 - **Choose each character's voice on the Create page.** When a module has characters (Spotter…), a **Characters** section under the narrator lists each one with their picture, how many lines they speak, their voice (every voice, grouped as in the media library), a pitch and **Listen**. A change applies to that video only (previews, "already made" and packages follow it); **Make it Spotter's voice everywhere** saves it to the media library instead.
 - **Every video is a package.** Each video is saved in its own folder with its captions, the playable module, the module file, the script, `video.json` (how it was made) and every sentence's voice clip, plus a README. **Package (.zip)** sends the whole folder; **Open a package** on the Create page brings it back on any computer with its module, voice and settings, so it can be made again (or tried with another voice) without a voice service.
 - **Settings > Usage**: what Groq (requests left today, as Groq reports), ElevenLabs (characters left this month and the reset date), Google (the Studio's own count against the free daily quota, and when it resets at midnight Pacific) and Claude (what the Studio spent today and this month) have left, with reset times in your own time.
@@ -111,6 +118,8 @@ All notable changes to this project are documented here. The format follows
 - **Design quality** setting: Balanced (the default) or Thorough.
 
 ### Changed
+- **Google voices use far fewer requests.** Google now reads several slides in one request (about a minute and a half of narration, 1,500 letters) instead of one request per slide, and the recording is cut into sentences by lining it up with the voice on this computer reading the same words, which also gives exact word times. A good reading is no longer thrown away when one sentence is unclear: only the unclear ones are asked for again. A preview makes the first reading, which the video then reuses.
+- **Listen no longer asks a voice service again.** An online voice's sample is kept for good, whatever the pace or pitch, so only the very first listen to a voice uses a request (and says so for Google voices).
 - **When a voice service runs out, Groq takes over, not the robotic local voice.** If Google, ElevenLabs or another online voice can't voice (out of allowance, a bad key, offline), that voice, the narrator's or a character's, is replaced by a Groq voice of the same gender (Hannah or Troy), keeping a character's pitch and pace; only if Groq is out too does the voice on this computer take over. The video says which voice was used.
 - **Previews are made in 1080p**, whatever quality is chosen for the video, so they're ready sooner. The video itself keeps its quality (1440p by default).
 - **Designs are about 3× faster and cheaper** (a six-slide module: 8.4 min and $1.13 down to 2.6 min and $0.68): the first two

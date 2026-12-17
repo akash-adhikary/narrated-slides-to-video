@@ -1,4 +1,5 @@
 """Natural delivery: pauses, pace and tone written into a script; ElevenLabs voices with a Kokoro fallback; the upbeat music beds."""
+import re
 import base64, json
 
 import numpy as np
@@ -406,36 +407,70 @@ def _speech(seconds, seed):
     return (env * rng.standard_normal(n)).astype(np.float32)
 
 
-def test_a_google_passage_is_cut_back_into_its_sentences_at_the_long_breaks():
+def _reading(texts, gap, pitch=1.0, seed=0):
+    """Made-up speech: each letter has its own sound, so the same words sound alike at another pitch and speed. (audio, word times)"""
+    rng, out, words, t = np.random.default_rng(seed), [], [], 0.0
+    for text in texts:
+        mine, at = [], 0.0
+        for w in text.lower().split():
+            mine.append((re.sub(r"\W", "", w), round(at, 3)))
+            for ch in re.sub(r"\W", "", w):
+                n = int(0.07 * 24000 * pitch); x = np.arange(n) / 24000; k = ord(ch) - 96
+                out.append(0.2 * (np.sin(2 * np.pi * (250 + 90 * (k * 7 % 26)) * x) + np.sin(2 * np.pi * (900 + 170 * (k * 11 % 26)) * x)) * np.hanning(n) ** 0.3); at += n / 24000
+            out.append(np.zeros(int(0.03 * 24000))); at += 0.03
+        words.append((t, mine)); out.append(np.zeros(int(gap * 24000))); t += at + gap
+    a = np.concatenate(out[:-1]).astype(np.float32)
+    return a + rng.normal(0, 0.0003, len(a)).astype(np.float32), words
+
+
+READ = ["It all started in Mountain View, California.", "Then Bangalore.", "Ready?", "And next stop, London, to look after customers across Europe."]
+
+
+def test_a_long_reading_is_lined_up_with_the_local_voice_and_cut_into_its_sentences():
+    from html2mp4 import align, googlevoice
+    refs = [(_reading([t], 0)[0], _reading([t], 0)[1][0][1]) for t in READ]
+    audio, true = _reading(READ, 0.8, pitch=1.25, seed=1)
+    cuts = align.align(audio, refs)
+    assert all(c["ok"] for c in cuts) and len(cuts) == 4
+    for k, (c, (t, words)) in enumerate(zip(cuts, true)):
+        assert c["start"] <= t + 0.02 and c["end"] >= t + words[-1][1] and (k == 3 or c["end"] < true[k + 1][0])      # whole, and nothing of the next
+        assert all(abs(c["start"] + got - (t + want)) < 0.15 for (_, got), (_, want) in zip(c["words"], words))            # each word where it is said
+    missing, _ = _reading(READ[:1] + READ[3:], 0.8, pitch=1.25)
+    assert not all(c["ok"] for c in align.align(missing, refs))                           # sentences left out: not taken for a good reading
+    p = googlevoice.passage_prompt([(READ[0], [], 1.0), (READ[1], ["excited"], 1.0)], "gemini-3.8-flash-tts")
+    assert p == READ[0] + "\n[long pause]\n[excited] " + READ[1]
+
+
+def test_google_reads_several_slides_in_one_request_and_only_what_is_new(tmp_path, monkeypatch):
     from html2mp4 import googlevoice
-    texts = ["It all started in Mountain View, California.", "Then Bangalore.", "And next stop, London, to look after customers across Europe."]
-    clips = [_speech(len(t) * 0.065, k) for k, t in enumerate(texts)]
-    parts = googlevoice.split_passage(_passage(clips), texts)
-    assert parts and all(len(c) <= len(a) <= len(c) + 0.4 * 24000 for (a, _), c in zip(parts, clips))   # each piece holds its whole sentence
-    assert googlevoice.split_passage(_passage(clips, 0.3), texts) is None                # breaks too short: not the ones asked for
-    assert googlevoice.split_passage(_passage(clips[:2]), texts) is None                 # a sentence missing: can't be cut
-    p = googlevoice.passage_prompt([(texts[0], [], 1.0), (texts[1], ["excited"], 1.0)], "gemini-3.8-flash-tts")
-    assert p == texts[0] + "\n[long pause]\n[excited] " + texts[1]
-    assert googlevoice.passage_prompt([(texts[0], [], 1.0)], "gemini-2.5-flash-preview-tts").startswith(googlevoice.STYLE)
-
-
-def test_google_voices_each_slide_as_one_passage(tmp_path, monkeypatch):
-    import numpy as np, soundfile as sf
-    from html2mp4 import cli, googlevoice, config
     monkeypatch.setattr(config, "google_model", lambda: "gemini-3.8-flash-tts")
     asked = []
-    def passage(lines, voice, model=None):
-        asked.append([t for t, _, _ in lines])
-        return [(_speech(1.0, k), [("w", 0.1)], 0.0) for k in range(len(lines))]
-    monkeypatch.setattr(googlevoice, "synthesize_passage", passage)
-    monkeypatch.setattr(googlevoice, "synthesize", lambda *a, **k: (_ for _ in ()).throw(AssertionError("voiced one by one")))
-    scenes = [{"chunks": ["One.", "Two?", "Three."]}, {"chunks": ["Only one."]}]
-    monkeypatch.setattr(googlevoice, "synthesize", lambda text, *a, **k: (asked.append([text]) or (_speech(1.0, 9), [("w", 0.1)])))
+    monkeypatch.setattr(googlevoice, "read_passage", lambda lines, voice, model=None: asked.append([t for t, _, _ in lines]) or _reading([t for t, _, _ in lines], 0.8, 1.2, 1)[0])
+    monkeypatch.setattr(googlevoice, "synthesize", lambda text, *a, **k: asked.append([text]) or (_reading([text], 0)[0], [("w", 0.1)]))
+    monkeypatch.setattr(cli, "_local_reading", lambda texts, male: [(_reading([t], 0)[0], _reading([t], 0)[1][0][1]) for t in texts])
+    scenes = [{"chunks": READ[:2]}, {"chunks": [READ[2]]}, {"chunks": [READ[3]]}]
     out = cli.synthesize(scenes, "gg:Zephyr", 0.9, tmp_path)
-    assert asked == [["One.", "Two?", "Three."], ["Only one."]]                        # a slide in one request; a lone sentence by itself
-    assert [len(x) for x in out] == [3, 1] and all(len(a) > 20000 for x in out for a in x)
-    asked.clear(); cli.synthesize(scenes, "gg:Zephyr", 0.9, tmp_path)
-    assert asked == []                                                                 # kept: nothing voiced twice
+    assert asked == [READ] and [len(x) for x in out] == [2, 1, 1]                         # three slides, one request
+    asked.clear(); cli.synthesize(scenes, "gg:Zephyr", 0.9, tmp_path); assert asked == []   # kept: nothing asked twice
+    scenes[0]["chunks"][1] = "Then Bangalore, in India."
+    cli.synthesize(scenes, "gg:Zephyr", 0.9, tmp_path); assert asked == [[READ[0], "Then Bangalore, in India."]]      # an edit: only its slide
+    asked.clear(); monkeypatch.setattr(cli, "READING_LETTERS", 60)
+    long = [{"chunks": [t, t.replace("e", "a")]} for t in (READ[0], READ[3])]
+    cli._google_passages(long, "gg:Puck", 0.9, tmp_path, None, True, first_only=True); assert len(asked) == 1         # a preview: the first reading only
+
+
+def test_a_sample_asks_the_service_once_whatever_the_pace_or_pitch(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from html2mp4 import studio
+    monkeypatch.setattr(studio, "SAMPLES", tmp_path / "s"); monkeypatch.setattr(studio, "PREVIEWS", tmp_path / "p"); monkeypatch.setattr(cli, "CACHE", tmp_path / "c")
+    monkeypatch.setattr(config, "google_model", lambda: "gemini-3.8-flash-tts")
+    asked = []
+    monkeypatch.setattr(cli, "synthesize", lambda sc, voice, *a, **k: asked.append(voice) or [[_reading(["Hi there."], 0)[0]]])
+    c = TestClient(studio.app)
+    for u in ("gg:Leda", "gg:Leda?speed=1", "gg:Leda?speed=0.85", "gg:Leda%20%2B4"): assert c.get("/api/voice-sample/" + u).status_code == 200
+    assert asked == ["gg:Leda"]
+    for f in (tmp_path / "p").iterdir(): f.unlink()
+    assert c.get("/api/voice-sample/gg:Leda").status_code == 200 and asked == ["gg:Leda"]                             # kept even when the cache is cleared
 
 
 def test_a_voice_that_runs_out_falls_back_to_groq_of_the_same_gender_for_the_narrator_and_characters(monkeypatch, tmp_path):

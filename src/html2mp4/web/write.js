@@ -34,7 +34,7 @@ async function parseNow(){
     $("#wStatus").className = "script-status ok"; $("#wStatus").textContent = `“${o.title}”: ready to design.`;
   }catch(err){
     W.outline = null; $("#wStats").textContent = "";
-    const fresh = /no slides/i.test(err.message);                          // a new module is just its title: not an error yet
+    const fresh = /no slides/i.test(err.message) || (/no narration/i.test(err.message) && !/^\s*([\w'’-]+ )?says?\s*:/im.test(text));   // a new module is just its title, or an outline to fill in: not an error yet
     $("#wStatus").className = "script-status" + (fresh ? "" : " err");
     $("#wStatus").textContent = fresh ? "Nothing to design yet. Write your first slide, or ask the assistant to write the script." : err.message;
   }

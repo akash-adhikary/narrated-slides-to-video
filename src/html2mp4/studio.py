@@ -176,7 +176,8 @@ def voice_options():
     if elevenlabs.key():
         out += [{"id": f"el:{v['id']}", "name": v["name"], "desc": v["desc"], "engine": "ElevenLabs"} for v in elevenlabs.voices()]
     if googlevoice.key():
-        out += [{"id": f"gg:{v['id']}", "name": v["name"], "desc": v["desc"], "engine": "Google (Gemini)"} for v in googlevoice.voices()]
+        out += [{"id": f"gg:{v['id']}", "name": v["name"], "desc": v["desc"], "engine": "Google (Gemini)",
+                 "heard": sample_file(f"gg:{v['id']}", EL_SAMPLE).exists()} for v in googlevoice.voices()]      # (heard: its sample is saved, so Listen is free)
     if groqvoice.key():
         out += [{"id": f"gq:{v['id']}", "name": v["name"], "desc": v["desc"], "engine": "Groq"} for v in groqvoice.voices()]
     out += [{"id": k, "name": n, "desc": d, "engine": "Kokoro (on this computer)"} for k, (n, d) in cli.VOICES.items()]
@@ -272,27 +273,54 @@ def character_voices():
             "default": cli.voice_spec("puppy")}
 
 
+SAMPLES = HOME / "voice-samples"          # kept for good: an online voice's sample is asked for once, ever
+
+
+def sample_file(voice, text):
+    """Where a voice's sample is kept. An online voice's depends only on the voice and its model, not on the pace chosen or on how
+    narration clips are made, so nothing but a new model asks for it again. A sample saved under an older name is moved here."""
+    import hashlib
+    words = hashlib.sha1(text.encode()).hexdigest()[:12]
+    model = {"google": config.google_model, "elevenlabs": config.elevenlabs_model}.get(cloudvoice.engine(voice), lambda: groqvoice.MODEL.split("/")[-1])()
+    f = SAMPLES / f"{voice.replace(':', '-')}~{model}-{words}.wav"
+    if not f.exists():
+        old = [o for root in (PREVIEWS, cli.CACHE / "tts") for o in root.glob(f"*{voice.replace(':', '-')}~{model}*_0.9_{words}.*") if o.suffix in (".m4a", ".wav")
+               and (not voice.startswith("gg:") or "~w2" in o.name or "~p3" in o.name)]     # (older Google ones end in a burst of noise)
+        if old:
+            SAMPLES.mkdir(parents=True, exist_ok=True); src = max(old, key=lambda o: (o.suffix == ".wav", o.stat().st_mtime))
+            subprocess.run([cli.FFMPEG, "-v", "error", "-y", "-i", str(src), "-ac", "1", "-ar", str(cli.TTS_SR), str(f)], check=False)
+    return f
+
+
+_SAMPLE_LOCK = threading.Lock()
+
+
 @app.get("/api/voice-sample/{voice}")
 def voice_sample(voice: str, speed: float = 0.9):
-    lifted = re.fullmatch(r"(\S+) ([+-]\d{1,2})", voice)                    # a voice lifted for a character: "el:<id> +4"
-    if lifted and (known_voice(lifted.group(1)) or lifted.group(1) in cli.CHARACTER_VOICES):
-        spec = script.voice_id(voice)
-    else:
-        spec = None if known_voice(voice) else cli.voice_spec(voice)           # a narrator voice, or a character voice ("puppy", ...)
-        if not known_voice(voice) and (spec is None or voice not in cli.CHARACTER_VOICES): raise HTTPException(404)
-    if lifted: text = CHARACTER_SAMPLE
-    if not lifted:
-        voice = spec or voice; text = SAMPLE_TEXT if known_voice(voice) else CHARACTER_SAMPLE
-        if cloudvoice.online(voice): text = EL_SAMPLE
-    else: voice = spec
-    tag = cli.clip_path(text, voice, speed, cli.CACHE / "tts").stem
-    dst = PREVIEWS / f"voice-{tag}.m4a"
+    """A voice saying a sentence or two. Online voices: from the saved sample; only the very first listen asks the service."""
+    import soundfile as sf
+    m = re.fullmatch(r"(\S+) ([+-]\d{1,2})", voice)                         # a voice lifted for a character: "el:<id> +4"
+    base, lift = (m.group(1), float(m.group(2))) if m else (voice, 0.0)
+    if not known_voice(base) and base not in cli.CHARACTER_VOICES: raise HTTPException(404)
+    PREVIEWS.mkdir(parents=True, exist_ok=True)
+    if cloudvoice.online(base):
+        kept = sample_file(base, EL_SAMPLE)
+        with _SAMPLE_LOCK:                                                # two quick clicks are one request
+            if not kept.exists():
+                try: [[a]] = cli.synthesize([{"chunks": [EL_SAMPLE]}], base, 0.9, cli.CACHE / "tts")
+                except cloudvoice.VoiceServiceError as e: raise HTTPException(502, str(e))
+                SAMPLES.mkdir(parents=True, exist_ok=True); sf.write(kept, a, cli.TTS_SR)
+        dst = PREVIEWS / f"sample-{kept.stem}{f'{lift:+g}' if lift else ''}.m4a"
+        if not dst.exists():
+            a = sf.read(kept, dtype="float32")[0]; tmp = PREVIEWS / f"{dst.stem}-{threading.get_ident()}.wav"
+            sf.write(tmp, cli.pitch_shift(a, lift, cli.TTS_SR) if lift else a, cli.TTS_SR); to_m4a(tmp, dst); tmp.unlink()
+        return FileResponse(dst, media_type="audio/mp4")
+    spec = script.voice_id(voice) if m else base if known_voice(base) else cli.voice_spec(base)
+    text = SAMPLE_TEXT if known_voice(base) and not m else CHARACTER_SAMPLE
+    dst = PREVIEWS / f"voice-{cli.clip_path(text, spec, speed, cli.CACHE / 'tts').stem}.m4a"
     if not dst.exists():
-        try: [[a]] = cli.synthesize([{"chunks": [text]}], voice, speed, cli.CACHE / "tts")
-        except cloudvoice.VoiceServiceError as e: raise HTTPException(502, str(e))
-        import soundfile as sf
-        tmp = PREVIEWS / f"voice-{tag}-{threading.get_ident()}.wav"; PREVIEWS.mkdir(parents=True, exist_ok=True)
-        sf.write(tmp, a, cli.TTS_SR); to_m4a(tmp, dst); tmp.unlink()
+        [[a]] = cli.synthesize([{"chunks": [text]}], spec, speed, cli.CACHE / "tts")
+        tmp = PREVIEWS / f"{dst.stem}-{threading.get_ident()}.wav"; sf.write(tmp, a, cli.TTS_SR); to_m4a(tmp, dst); tmp.unlink()
     return FileResponse(dst, media_type="audio/mp4")
 
 
@@ -527,6 +555,14 @@ def get_settings():
 def tone_settings():
     return {"tone": config.writing_tone(), "house_style": config.house_style(), "max": config.HOUSE_STYLE_MAX,
             "tones": [{"id": k, "name": n, "desc": d} for k, (n, d, _) in config.TONES.items()]}
+
+
+@app.get("/api/whatsnew")
+def whats_new():
+    """This version's release notes in plain words, for the What's new window (shown once after an update, and from its link)."""
+    from html2mp4 import __version__
+    data = json.loads((pathlib.Path(__file__).parent / "whatsnew.json").read_text(encoding="utf-8"))
+    return {**data, "studio": __version__}
 
 
 @app.get("/api/settings/usage")
@@ -789,6 +825,54 @@ def write_parse(body: ScriptIn): return outline(parse_or_422(body.script, body.t
 
 @app.get("/api/write/example")
 def write_example(): return {"script": script.EXAMPLE}
+
+
+@app.post("/api/write/look")
+def write_look(body: ScriptIn):
+    """Is this text a Studio script already? (Pasted from somewhere else it often isn't, or would be misread.)"""
+    from html2mp4 import importer
+    return importer.look(body.script)
+
+
+class FormatIn(ScriptIn):
+    mode: str = "format"                    # "format": the same words, in the Studio's lines; "write": a new script from notes
+    project_id: str | None = None
+
+
+format_jobs = {}
+
+
+@app.post("/api/write/format")
+def write_format(body: FormatIn):
+    """Turn text written elsewhere into a script, in the background; poll /api/write/format/{id}. Nothing is saved here: the page puts
+    the result in the editor, where it can be undone."""
+    from html2mp4 import importer
+    if body.mode not in ("format", "write"): raise HTTPException(400, "Unknown mode.")
+    if not config.api_key_status()["set"] and not (body.mode == "format" and importer.look(body.script)["free"]):
+        raise HTTPException(400, "This needs an Anthropic API key. Add one in Settings.")
+    p = projects.get(body.project_id) if body.project_id else None
+    for k in [k for k, j in format_jobs.items() if time.time() - j["created"] > 3600]: format_jobs.pop(k, None)
+    jid = uuid.uuid4().hex[:10]; job = format_jobs[jid] = {"id": jid, "status": "running", "letters": 0, "created": time.time()}
+    def work():
+        try: job.update(result=importer.convert(body.script, body.mode, p.get("tone") if p else None, progress=lambda n: job.update(letters=n)), status="done")
+        except ai.AIError as e: job.update(status="failed", error=str(e))
+        except Exception as e: job.update(status="failed", error=f"Something went wrong ({type(e).__name__}). Your text hasn't been changed.")  # noqa: BLE001
+    threading.Thread(target=work, daemon=True).start()
+    return {"id": jid}
+
+
+@app.get("/api/write/format/{jid}")
+def write_format_job(jid: str):
+    if jid not in format_jobs: raise HTTPException(404, "That result is no longer available. Try again.")
+    return {k: v for k, v in format_jobs[jid].items() if k != "created"}
+
+
+@app.get("/api/write/ai-guide")
+def write_ai_guide(download: bool = False):
+    """The script format as instructions for another AI (ChatGPT, Gemini, Copilot…): paste it there and it writes scripts that fit."""
+    from html2mp4 import importer
+    return Response(importer.ai_guide(), media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": attachment("narrated-slides-script-guide.md")} if download else {})
 
 
 @app.post("/api/write/review")

@@ -22,3 +22,21 @@ function route(){
 }
 addEventListener("hashchange", route);
 addEventListener("DOMContentLoaded", route);
+
+/* ---------- What's new: shown once after an update, and from the header ---------- */
+async function whatsNew(show){
+  let w; try{ w = await api("/api/whatsnew"); }catch(e){ return; }
+  const seen = (() => { try{ return localStorage.getItem("h2m-seen-version"); }catch(e){ return null; } })();
+  $("#wnDot").hidden = seen === w.version;
+  if(!show && seen === w.version) return;                                     // seen already: only from the header link
+  $("#wnVer").textContent = `Version ${w.version} · ${w.date}`; $("#wnLead").textContent = w.headline;
+  $("#wnBody").innerHTML = w.sections.map(s => `<section class="wn-sec"><h3>${esc(s.title)}</h3>` +
+    s.items.map(([t, d]) => `<div class="wn-item"><i></i><div><b>${esc(t)}</b><span>${esc(d)}</span></div></div>`).join("") + `</section>`).join("");
+  const done = () => { try{ localStorage.setItem("h2m-seen-version", w.version); }catch(e){} $("#wnDot").hidden = true; };
+  $("#wnDlg").onclose = done; $("#wnDlg").open || $("#wnDlg").showModal();
+}
+$("#wnOpen").addEventListener("click", () => whatsNew(true));
+$("#wnClose").addEventListener("click", () => $("#wnDlg").close());
+$("#wnOk").addEventListener("click", () => $("#wnDlg").close());
+$("#wnDlg").addEventListener("click", e => { if(e.target === e.currentTarget) e.currentTarget.close(); });
+setTimeout(() => whatsNew(false), 900);

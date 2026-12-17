@@ -1,0 +1,52 @@
+{
+  "version": "0.5.0",
+  "date": "17 December 2026",
+  "headline": "Voices that sound human, a real script editor, Spotter on every slide, and videos you can share whole.",
+  "sections": [
+    {
+      "title": "Voices and delivery",
+      "items": [
+        ["ElevenLabs, Google and Groq voices", "Expressive online voices beside the ones on this computer, including voices you clone in ElevenLabs. Groq is the default: it has the most generous free allowance."],
+        ["Pauses, pace and tone in the script", "Write [pause], [pause 2s], [slow], [excited], [warm]… and the narrator acts on them. It also pauses naturally after questions and before a turn in the story."],
+        ["Google reads several slides in one go", "It sounds like one person telling the story, and a short video takes one request instead of one per slide. Listen samples are saved for good."],
+        ["A better fallback", "If a voice service runs out, Groq takes over with a voice of the same gender, instead of the robotic local voice. The video tells you."],
+        ["Livelier music", "Six new upbeat and explainer beds, mixed so the voice always stays clear."]
+      ]
+    },
+    {
+      "title": "Writing",
+      "items": [
+        ["A real script editor", "Fold each slide under its heading, line numbers, colours for what's heard, seen and directed, autocomplete, find and replace, and errors underlined on their line."],
+        ["Paste a script from anywhere", "Format as script sorts it into slides and keeps every spoken word, or have one written from rough notes. There are instructions to copy for ChatGPT or Gemini, too."],
+        ["Writing tones, ready in one click", "Professional, Friendly, Chill startup, Witty, Sassy and Inspiring are written ahead from your script. Switch and only the narration changes. Every tone stays on topic."],
+        ["Add a slide from \"Ask for a change\"", "Say where it goes and what it's about; Claude writes it in your tone and designs only that slide."],
+        ["The script language guide", "Every line type, marker and rule in one place (docs/script-language.md)."],
+        ["You can see what the assistant is doing", "A Reply → Script → Slides bar over the script until everything is done."]
+      ]
+    },
+    {
+      "title": "Slides and visuals",
+      "items": [
+        ["Real maps and photos", "Map: Mountain View · Bangalore pins real places; photos of people and offices are shown like snapshots."],
+        ["Animated routes", "Map: Mountain View → Bangalore → London draws a line to each place as the narrator names it."]
+      ]
+    },
+    {
+      "title": "Spotter and characters",
+      "items": [
+        ["Spotter on every slide he speaks on", "Including the title slide, with his wave and other actions."],
+        ["Smooth talking", "One tail and one outline while he talks, and clean cuts into his actions."],
+        ["Choose a character's voice per video", "A Characters section on the Create page, with pitch and Listen, or make it his voice everywhere. His browser voice in the Write player matches his gender."]
+      ]
+    },
+    {
+      "title": "Making videos",
+      "items": [
+        ["Every video is a package", "Its own folder with the video, captions, playable page, module file, script, settings and voice clips. Send it as a .zip; open it anywhere and make it again without a voice service."],
+        ["Try another voice or music on any video", "Open an old video and change the music in seconds (the recorded slides are reused). A version you already made appears instantly."],
+        ["Previews in 1080p", "Ready sooner; the video keeps its own quality."],
+        ["Settings › Usage", "What Groq, ElevenLabs, Google and Claude have left, and when each resets."]
+      ]
+    }
+  ]
+}

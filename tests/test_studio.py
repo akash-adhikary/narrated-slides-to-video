@@ -1,3 +1,4 @@
+import pathlib
 import re
 import time
 import pytest
@@ -411,3 +412,11 @@ def test_a_characters_voice_can_be_chosen_for_one_video(client, monkeypatch, tmp
     html = tmp_path / "m.html"; html.write_text(page)
     with pytest.raises(RuntimeError): cli.convert(html, tmp_path / "o.mp4", voice="af_heart", music="none", cast={"Spotter": "gq:troy|2|1"})
     assert seen[-1] == {1: "gq:troy|2|1", 2: "gq:troy|2|1", 3: "gq:daniel|2|1"}
+
+
+def test_whats_new_matches_this_version(client):
+    """The What's new window shows this version's notes (shown once after an update): the notes and the version never drift apart."""
+    from html2mp4 import __version__
+    w = client.get("/api/whatsnew").json()
+    assert w["version"] == __version__ == w["studio"] and w["sections"] and all(len(i) == 2 and all(i) for s in w["sections"] for i in s["items"])
+    assert f"## [{__version__}]" in (pathlib.Path(studio.__file__).parents[2] / "CHANGELOG.md").read_text()

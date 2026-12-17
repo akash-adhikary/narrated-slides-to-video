@@ -3,7 +3,7 @@ import json, socket, threading, time
 import pytest
 import uvicorn
 from playwright.sync_api import sync_playwright
-from html2mp4 import ai, config, projects, studio
+from html2mp4 import __version__, ai, config, projects, studio
 
 DRAFT = "Title: Onboarding Basics\nSubtitle: Week one\nSay: Welcome aboard.\n\n## Your first day\nShow: Meet your buddy · Set up your laptop\nNote: a flow of two steps\nSay: On day one you meet your buddy.\nSay: Then you set up your laptop.\n"
 
@@ -50,6 +50,7 @@ def bare(app):
     """The Write page as a visitor first sees it: no module open yet."""
     with sync_playwright() as p:
         b = p.chromium.launch(); pg = b.new_page(viewport={"width": 1100, "height": 800})
+        pg.add_init_script(f"localStorage.setItem('h2m-seen-version', '{__version__}')")       # What's new has been read: it opens over the page once per version
         pg.goto(app + "/#write"); pg.wait_for_selector("#wStart")
         yield pg
         b.close()

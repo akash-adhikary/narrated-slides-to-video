@@ -108,7 +108,8 @@ async function loadOptions(){
   const engineName = e => e.startsWith("Kokoro") ? "On this computer" : e.replace(" (Gemini)", "");
   const vg = v => engineName(v.engine || "Kokoro");
   groups("#voiceTabs", "#voices", o.voices.map(v => ({...v, group: vg(v)})),
-    v => tile("voice", v.id, v.name, v.desc, () => `/api/voice-sample/${encodeURIComponent(v.id)}?speed=${state.speed}`, v.id === o.default_voice ? `<span class="badge">Default</span>` : ""),
+    v => tile("voice", v.id, v.name, v.desc, () => { if(v.heard === false){ v.heard = true; toast("First listen to this voice: it uses one Google request, then it's saved for good."); }
+      return `/api/voice-sample/${encodeURIComponent(v.id)}?speed=${state.speed}`; }, v.id === o.default_voice ? `<span class="badge">Default</span>` : ""),
     vg(o.voices.find(v => v.id === state.voice) || o.voices[0]));
   const own = document.querySelector('#music .tile[data-id^="upload:"]');
   const tracks = [{id: "none", name: "No music", desc: "Voice only", group: "always"}, ...o.music];

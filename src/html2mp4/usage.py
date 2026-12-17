@@ -129,7 +129,7 @@ def summary():
            "left": 0 if gone else max(0, GOOGLE_FREE_PER_DAY - used)}
     row.update(headline=("Today's free allowance is used up" if gone else f"About {row['left']} of {GOOGLE_FREE_PER_DAY} requests left today"),
                detail=f"{used} request{'s' if used != 1 else ''} made by the Studio today. Resets {_when(row['resets_at'])} (midnight Pacific time).",
-               note="Google doesn't report what's left, so this is the Studio's own count (about one request per slide). Its free limit can differ by model.")
+               note="Google doesn't report what's left, so this is the Studio's own count (one request reads about a minute and a half of narration). Its free limit can differ by model.")
     out.append(row)
 
     c = d.get("claude", {}); t = dt.date.today()

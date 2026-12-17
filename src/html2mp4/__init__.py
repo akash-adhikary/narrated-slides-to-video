@@ -1,2 +1,2 @@
 """Render narrated HTML slide modules to professional MP4 videos."""
-__version__ = "0.3.0"
+__version__ = "0.5.0"
