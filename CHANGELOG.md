@@ -28,6 +28,7 @@ The highlights, in plain words, are in the Studio's **What's new** (src/html2mp4
 - **Narration written as JSON, or laid out differently, wasn't read.** Any layout of the `scenes` list now works.
 
 ### Added
+- **Spotter has five new moves:** dance, pant, excited, spin (a real turn-around) and big laugh, in `examples/characters/Spotter.h2m-character.zip`. Import it in Settings > Media library: if you already have Spotter, only the new moves are added and his voice stays yours.
 - **The assistant's conversation is easier to read.** A plain background, each question grouped with its answer, formatted replies (lists, headings, quotes), script lines in the editor's colours, and long messages folded behind Show more. Click a changed slide on a card to go to it in the script. Replies are also shorter.
 - **Report a problem**, in the header: one file with the conversation, the script and its versions, and recent errors, to send to whoever looks after the Studio. It can be read before saving, nothing is sent anywhere, and keys, embedded pictures and the user name are taken out. Every turn with the assistant is now kept with its time, in the module's folder on this computer, also after New chat; deleting the module deletes it.
 - **A character's action can have a name of several words** ("big laugh"), and it no longer also plays the shorter one ("laugh").

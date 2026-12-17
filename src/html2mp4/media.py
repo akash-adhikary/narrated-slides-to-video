@@ -1637,13 +1637,20 @@ def import_bundle(raw):
     notes, new = [], {}
     with _lock:
         items = listing(); first = None
+        # the same character (he speaks as the same name and was cut from the same camera frame, so his clips line up): only what it can't do yet is added
+        src = next(e for e, _ in loaded if e["id"] == m["main"]); acts = src.get("actions") or {}
+        own = next((i for i in items if (i.get("animated") or {}).get("mode") == "character" and src.get("crop") and i.get("crop") == src["crop"] and i.get("frame") == src.get("frame")
+                    and (i.get("speaker") or "").casefold() == str(src.get("speaker") or "—").casefold()), None)
+        more = {str(k)[:24]: v for k, v in acts.items() if own and k not in (own.get("actions") or {}) and any(e["id"] == v for e, _ in loaded)}
+        if more:
+            loaded = [(e, d) for e, d in loaded if e["id"] in more.values()]
         for e, data in loaded:                                                   # new ids and names first, so references can be remapped
             taken = items + list(new.values())                                         # (each pending item has an id and a name)
             name = _unique_name(str(e.get("name") or "Character")[:60], taken)
             base = _unique_id(name, taken)
             new[e["id"]] = {"id": base, "name": name}
         main_old = m["main"]
-        if any((i.get("speaker") or "").casefold() == str((next(e for e, _ in loaded if e["id"] == main_old).get("speaker")) or "—").casefold() for i in items):
+        if not more and any((i.get("speaker") or "").casefold() == str((next(e for e, _ in loaded if e["id"] == main_old).get("speaker")) or "—").casefold() for i in items):
             notes.append("There is already a character that speaks as the same name. Both are in the library: remove one, or give one a different “Speaks as”.")
         for e, data in loaded:
             n = new[e["id"]]; ext = pathlib.PurePosixPath(e["file"]).suffix.lower()
@@ -1652,7 +1659,8 @@ def import_bundle(raw):
             clean = {k: v for k, v in clean.items() if v is not None}
             if clean.get("kind") not in KINDS: clean["kind"] = "other"
             if "parent" in clean: clean["parent"] = new.get(clean["parent"], {}).get("id")
-            if "action_of" in clean: clean["action_of"] = new.get(clean["action_of"], {}).get("id")
+            if more: clean["action_of"] = own["id"]; clean.pop("parent", None)
+            elif "action_of" in clean: clean["action_of"] = new.get(clean["action_of"], {}).get("id")
             if "actions" in clean: clean["actions"] = {str(k)[:24]: new[v]["id"] for k, v in (clean["actions"] or {}).items() if v in new}
             clean = {k: v for k, v in clean.items() if v is not None or k not in ("parent", "action_of")}
             MEDIA.mkdir(parents=True, exist_ok=True)
@@ -1661,5 +1669,8 @@ def import_bundle(raw):
                     "transparent": bool(e.get("transparent")), "format": ext.lstrip("."), "w": int(e.get("w", 0)), "h": int(e.get("h", 0))}
             items.append(item)
             if e["id"] == main_old: first = item
+        if more:
+            own.setdefault("actions", {}).update({k: new[v]["id"] for k, v in more.items()}); first = own
+            notes.append(f"You already had {own['name']}, so only what was new was added: {', '.join(more)}. The voice and everything else stayed as it was.")
         _save(items)
     return first, notes
