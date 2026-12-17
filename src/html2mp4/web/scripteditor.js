@@ -75,7 +75,7 @@
   async function lib(){ if(!library){ try{ const r = await api("/api/media"); const items = Array.isArray(r) ? r : (r.items || []);
     library = {images: items.filter(i => !i.action_of).map(i => i.name), chars: [...new Set(items.filter(i => i.speaker).map(i => i.speaker))]}; }catch(e){ library = {images: [], chars: []}; } }
     setTimeout(() => library = null, 60000); return library; }
-  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Image: ", "a picture from the media library"],
+  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Image: ", "a picture from the media library; add @ \"words\" to show it as they are said"],
     ["Map: ", "places on a real map (→ for a route)"], ["Note: ", "a hint for the designer"], ["Hold: ", "seconds the slide stays up"], ["## ", "a new slide"],
     ["// ", "a comment"], ["Voice: ", "a character's voice: Name = voice"]];
   const MARKS = ["pause", "pause 2s", "beat", "long pause", "breath", "slow", "slower", "fast", "excited", "curious", "warm", "cheerful", "playful", "serious",
@@ -90,8 +90,49 @@
     if(!word || (!cx.explicit && !word[1])) return null;
     const l = await lib();
     const chars = l.chars.flatMap(c => [[`${c} say: `, "spoken in their voice"], [`${c} bubble: `, "spoken and printed"], [`${c} animate: `, "an action, e.g. wave"]]);
-    return {from: line.from + before.length - word[1].length, options: [...KEYS, ...chars].map(([k, d]) => ({label: k.trim(), apply: k, type: "keyword", detail: d}))};
+    return {from: line.from + before.length - word[1].length, options: [...[...KEYS, ...chars].map(([k, d]) => ({label: k.trim(), apply: k, type: "keyword", detail: d})), ...slideOptions]};
   }
+
+  /* whole slides to start from: type "slide" on an empty line */
+  const SLIDES = [
+    ["Slide: a few points", "## Heading\nShow: First · Second · Third\nNote: three cards that appear one by one\nSay: "],
+    ["Slide: steps", "## How it works\nShow: Step one · Step two · Step three\nNote: a flow of three steps with arrows\nSay: "],
+    ["Slide: this versus that", "## Before and after\nShow: Before · After\nNote: two sides compared, the right one highlighted\nSay: "],
+    ["Slide: one big number", "## The number that matters\nNote: one big number counting up\nSay: "],
+    ["Slide: a map route", "## How we grew\nMap: First city, Country → Second city, Country\nSay: "],
+    ["Slide: next step", "## Your next step\nNote: one big sentence in the middle\nSay: "],
+  ];
+  const slideOptions = SLIDES.map(([label, text]) => ({label, type: "text", detail: "a whole slide", apply: (v, c, from, to) =>
+    v.dispatch({changes: {from, to, insert: text}, selection: {anchor: from + text.length}, scrollIntoView: true, userEvent: "input.complete"})}));
+
+  /* the likely next line, in grey on an empty line: Tab writes it, typing anything else ignores it */
+  function nextLine(state){
+    const sel = state.selection.main, line = state.doc.lineAt(sel.head);
+    if(!sel.empty || line.text.trim() || state.readOnly) return "";
+    let n = line.number - 1, blank = 0, prev = "";
+    for(; n >= 1; n--){ prev = state.doc.line(n).text; if(/^\s*\/\//.test(prev)) continue; if(prev.trim()) break; blank++; prev = ""; }
+    if(!prev) return "Title: ";
+    let says = 0, has = "", inSlide = false;                           // what this slide already has
+    for(let k = n; k >= 1; k--){ const t = state.doc.line(k).text; if(HEAD.test(t)){ inSlide = true; break; } if(/^\s*say\s*:/i.test(t)) says++; has += t.toLowerCase() + "\n"; }
+    if(/^scene\s/i.test(prev) || /^scene\s+\d/im.test(state.doc.toString())) return "";
+    if(!inSlide) return says || blank ? "## " : "Say: ";
+    if(HEAD.test(prev)) return "Show: ";
+    if(/^\s*(show\s*:|[-•*]\s)/i.test(prev) && !/^\s*note\s*:/m.test(has)) return "Note: ";
+    return blank && says || says >= 4 ? "## " : "Say: ";
+  }
+  const HINT = {"Title: ": "what the video is called", "## ": "a new slide", "Show: ": "words on the slide · separated like this", "Note: ": "how it could look", "Say: ": "what the narrator says"};
+  class Ghost extends C.WidgetType {
+    constructor(t){ super(); this.t = t; } eq(o){ return o.t === this.t; } ignoreEvent(){ return false; }
+    toDOM(){ const s = document.createElement("span"); s.className = "ghost-line"; s.setAttribute("aria-hidden", "true");
+      s.innerHTML = `${esc(this.t)}<i>${esc(HINT[this.t])}</i><kbd>Tab</kbd>`; return s; }
+  }
+  const ghost = C.ViewPlugin.fromClass(class {
+    constructor(v){ this.decorations = this.make(v); }
+    update(u){ if(u.docChanged || u.selectionSet || u.focusChanged || u.viewportChanged) this.decorations = this.make(u.view); }
+    make(v){ const t = v.hasFocus && v.state.doc.length ? nextLine(v.state) : ""; return t ? C.Decoration.set([C.Decoration.widget({widget: new Ghost(t), side: 1}).range(v.state.selection.main.head)]) : C.Decoration.none; }
+  }, {decorations: v => v.decorations});
+  const acceptGhost = v => { const t = nextLine(v.state); if(!t || !v.state.doc.length) return false;
+    const l = v.state.doc.lineAt(v.state.selection.main.head); v.dispatch({changes: {from: l.from, to: l.to, insert: t}, selection: {anchor: l.from + t.length}, userEvent: "input"}); return true; };
 
   /* the script check's error, on its line */
   function errorLint(view){
@@ -113,9 +154,9 @@
           const a = state.doc.lineAt(range.from).number, z = state.doc.lineAt(range.to).number; return `${z - a} line${z - a === 1 ? "" : "s"}`; }}),
       folds, C.history(), C.drawSelection(), C.highlightActiveLine(), C.highlightActiveLineGutter(), C.highlightSelectionMatches(),
       C.EditorView.lineWrapping, C.search({top: true}), C.autocompletion({override: [complete], activateOnTyping: true, icons: false}),
-      C.linter(errorLint, {delay: 300}), colours,
+      C.linter(errorLint, {delay: 300}), colours, ghost,
       C.placeholder(ta.getAttribute("placeholder") || ""),
-      C.keymap.of([...C.completionKeymap, ...C.foldKeymap, ...C.searchKeymap, ...C.historyKeymap, ...C.defaultKeymap]),
+      C.keymap.of([{key: "Tab", run: acceptGhost}, ...C.completionKeymap, ...C.foldKeymap, ...C.searchKeymap, ...C.historyKeymap, ...C.defaultKeymap]),
       editable.of([C.EditorState.readOnly.of(roProto.get.call(ta)), C.EditorView.editable.of(!roProto.get.call(ta))]),
       C.EditorView.contentAttributes.of({"aria-label": "Script", spellcheck: "true", autocorrect: "on"}),
       C.EditorView.updateListener.of(u => {

@@ -9,6 +9,9 @@ script as you type.
 start typing a keyword (`Sh…`, `Im…`) for suggestions, type after `Image:` to pick from your media library, and type `[` for delivery
 markers. An error from the script check is underlined on its line.
 
+**Writing it with another AI?** Give it [these instructions](../src/html2mp4/ai-guide.md) (Write page > How to write it > Copy
+instructions). Already have a script in another layout? Paste it and press **Format as script**.
+
 This page is the full reference. For the Studio around it (designing, versions, voices, music), see
 [From script to slides](scripts.md).
 
@@ -127,7 +130,7 @@ redesigns a slide.
 
 | Marker | Effect |
 | --- | --- |
-| `[pause]` | One second of silence. |
+| `[pause]` | One second of silence, exactly where it is written: before a line, after it, or inside it (`Ready? [pause] Here we go.`). |
 | `[pause 2s]`, `[pause 0.5s]` | A silence of that length (up to 10 seconds). |
 | `[beat]`, `[short pause]` | About 0.6 seconds. |
 | `[long pause]` | About 1.8 seconds. |

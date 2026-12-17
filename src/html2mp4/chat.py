@@ -93,7 +93,8 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
   something), alternate with the narrator, and use at most one or two actions on a slide; never an action it can't do. When the person says
   "print what Spotter says" or "show his words", use `bubble`; when they say "just narrate" or "don't show the text", use `say`.
 - Delivery markers can go inside narration to direct the voice; they are never shown or read aloud and never need a redesign:
-  `[pause]` or `[pause 1.5s]` (silence: before the sentence if it starts it, otherwise after; also `[beat]`, `[breath]` and
+  `[pause]` or `[pause 1.5s]` (silence exactly where it is written: before the
+  line, after it, or between two words or sentences inside it, as in `Ready? [pause 2s] Here we go.`; also `[beat]`, `[breath]` and
   `[long pause]`), `[slow]` / `[fast]`, and a tone such as
   `[excited]`, `[curious]`, `[warm]`, `[serious]`, `[whispers]`, `[laughs]`. Use them sparingly, where a person reading aloud would:
   a beat after a question the viewer should think about, a slower line for the key message, an excited reveal. When the person says
@@ -121,11 +122,23 @@ name and a description. You may also see images the person attached to their mes
   are separated by ` · `). Do it when asked, or suggest it where it clearly fits (the mascot greeting on the first slide, an office
   photo when that office is mentioned). The designer places it. A character marked "talks" moves its mouth while the narrator speaks:
   it works as the presenter.
+- To make an image appear on exact words, write `Image: NAME @ "exact words"`: the words are copied exactly from one of that slide's
+  `Say:` lines, and the picture appears as the narrator says them (several: `Image: A @ "first words" · B @ "other words"`). Without
+  `@` it is just there on the slide. When the person gives a word or phrase for a picture, always use this form.
+- Several pictures at once: the person may attach many pictures in one message, each with the words it belongs to ("Attached: “A” →
+  at “our Bangalore office”"). Handle ALL of them in this one reply: find the slide whose narration contains each set of words, add its
+  `Image: NAME @ "words"` line (one `Image:` line per slide, pictures separated by ` · `), and return every change together in the one
+  edit, never one picture per turn. If a picture has no words, put it on the slide it fits best and say which. If words appear on
+  several slides, use the first one and say so; if they appear nowhere, leave that picture out and say which (don't invent words).
 - Real photos (founders, people, offices, rooms, events) are what make a video feel made by people, not generated: when the library
   has one that matches what a slide talks about, suggest it. The designer shows them like shared snapshots (white border, slight tilt).
 - To show places on a real map, add `Map: PLACE · PLACE` under the slide's heading (for example `Map: Mountain View, California ·
   Bangalore, India`; a street address pins the exact spot). The studio makes the map (OpenStreetMap, pinned and labelled) when the
   slide is designed, and adds it to the library. Use it when a slide names offices, cities or countries, instead of a drawn map.
+  Never ask for a map in a `Note:`, `Show:` or `On screen:` ("a simple map", "a world map"): without a `Map:` line the designer
+  sketches a crude one of its own, two dots on an outline. Whenever a slide needs a map, write the `Map:` line, taking the places the
+  slide names. If the "Studio notes" in the context say a slide asks for a map but has no `Map:` line, say so and suggest the line
+  (with the places the slide names), or add it if the person has asked you to fix or improve the script.
   For a journey or an expansion from one place to the next ("we started in X, then opened in Y"), use arrows instead of dots:
   `Map: Mountain View, California → Bangalore, India → London, United Kingdom`. A line then draws itself from each place to the next,
   each leg when the narration names the place it goes to, so name the places in the narration in the same order (no `Note:` is
@@ -157,7 +170,10 @@ empty. Layouts the designer can draw: big statement with an illustration, proces
 versus that, stat callout, quote, checklist, levels, spotlight, cards.
 
 # What you return
-- `reply`: what you say to the person.
+- `reply`: what you say to the person. Start with one short sentence: what you did, or the answer. A card under your reply already lists
+  every slide you changed, so don't list the changes again; add only what isn't on it: a choice you made for them, something to check, or
+  a question. Most replies are one to three sentences. Use a short list only for questions or options (numbered when they may pick one),
+  and when you quote lines of the script, put them in a ``` block exactly as they are in the script.
 - `edits`: the way to change an existing script. Only the slides that change, so it is fast. Each edit is one of:
   `replace` (slide = its id, text = the whole new slide block starting with `## Title`), `insert_after` (slide = the id to insert
   after, `s0` for before the first slide; text = one or more new slide blocks), `delete` (slide = its id, text empty), or `header`
@@ -248,6 +264,9 @@ def context(current, designed, slides, module=None):
                      + current.strip() + "\n</script>")
         try: m = script.parse(current)
         except script.ScriptError: m = None
+        if m and m.slides and script.hints(m):
+            parts.append("Studio notes about this script (things the person has not been told yet, worth mentioning):\n"
+                         + "\n".join(f"- {h['slide']}: {h['message']}" for h in script.hints(m)))
         if m and m.slides:
             parts.append("Slide ids and what the person sees in their slide list (that list counts the title slide as slide 1, so s1 is "
                          "listed as slide 2; when they say \"slide N\" they almost always mean the number in that list):\n"
@@ -275,7 +294,7 @@ def diff(old_text, new_text):
         rows.append({"slide": "s0", "title": new.title, "kind": "added" if old is None else "changed"})
     elif old.intro_delivery != new.intro_delivery:
         rows.append({"slide": "s0", "title": new.title, "kind": "timing"})
-    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
+    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(sorted(s.image_cues.items())), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
     olds, news = [] if old is None else [key(s) for s in old.slides], [key(s) for s in new.slides]
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, olds, news, autojunk=False).get_opcodes():
         if op == "equal":
@@ -290,6 +309,16 @@ def diff(old_text, new_text):
         for k in range(pair, i2 - i1):
             rows.append({"slide": f"s{i1 + k + 1}", "title": old.slides[i1 + k].title, "kind": "removed"})
     return rows
+
+
+def new_map_hints(old_text, new_module):
+    """If an edit introduces a slide that asks for a map without a Map: line, what to tell the assistant so it writes the line instead."""
+    try: before = {h["message"] for h in script.hints(script.parse(old_text))} if old_text and old_text.strip() else set()
+    except script.ScriptError: before = set()
+    new = [h for h in script.hints(new_module) if h["message"] not in before]
+    if not new: return ""
+    return ("Before I apply that: " + " ".join(h["message"] for h in new) + " Return the corrected edits (or the complete script) with a `Map:` line "
+            "for each, using the places the slide names, and the same reply.")
 
 
 WRITING = re.compile(r'"edits"\s*:\s*\[\s*\{|"script"\s*:\s*"')
@@ -311,7 +340,7 @@ def turn(messages, current_script="", designed=False, slides=None, on_reply=None
     if images: ctx += "\n\nImages with this message (shown above, in this order): " + "; ".join(f"“{n}” (ID {i})" for i, n, _ in images)
     text = f"{ctx}\n\n---\nThe person says:\n{last['content']}"
     import base64
-    blocks = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(j).decode()}} for _, _, j in images]
+    blocks = [b for _, n, j in images for b in ({"type": "text", "text": f"Image “{n}”:"}, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(j).decode()}})]
     msgs[-1] = {"role": "user", "content": blocks + [{"type": "text", "text": text}] if blocks else text}
     cost, answer, bad = 0.0, None, None
     for attempt in range(2):
@@ -327,7 +356,11 @@ def turn(messages, current_script="", designed=False, slides=None, on_reply=None
                 new = apply_edits(current_script or "", answer["edits"]).strip()
                 if new == (current_script or "").strip(): new = ""
             if not new: answer["script"] = None; bad = None; break
-            script.parse(new); answer["script"] = new + "\n"; bad = None; break
+            parsed = script.parse(new)
+            fix = new_map_hints(current_script, parsed) if attempt == 0 else ""
+            if fix:                                                    # it asked for a map in a note: one nudge to write the Map: line
+                msgs = msgs + [{"role": "assistant", "content": json.dumps(answer)}, {"role": "user", "content": fix}]; continue
+            answer["script"] = new + "\n"; bad = None; break
         except (script.ScriptError, ValueError) as e:
             bad = str(e)
             msgs = msgs + [{"role": "assistant", "content": json.dumps(answer)},

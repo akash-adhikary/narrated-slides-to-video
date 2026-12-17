@@ -18,6 +18,8 @@
       <a href="#create" data-page="create">Create video</a>
       <a href="#settings" data-page="settings">Settings</a>
     </nav>
+    <button class="top-link wn-link" type="button" id="rpOpen" title="Save a file that shows what went wrong, to send to whoever looks after the Studio">Report a problem</button>
+    <button class="top-link wn-link" type="button" id="wnOpen" title="What changed in this version">What's new<i id="wnDot" hidden></i></button>
     <a class="top-link" href="#library">Your videos <b id="libCount">0</b></a>
   </div>
 </header>
@@ -64,9 +66,10 @@
     <div class="card-h"><span class="num">1</span><h2 id="hScript">Your script</h2><p id="wStats"></p></div>
     <div class="script-tools">
       <button class="link ask" type="button" id="wAsk"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6z"/></svg>Build it with AI</button>
+      <button class="link" type="button" id="wFormat" title="Pasted from another tool, a document or your notes? Put it into the Studio's format">Format as script</button>
       <button class="link" type="button" id="wExample">Insert an example</button>
       <label class="link" for="wFile">Open a text file</label><input type="file" id="wFile" accept=".txt,.md,text/plain" hidden>
-      <label class="link" for="wImport" title="A module file (.html, .h2m.json or .h2m.yaml) you or a colleague downloaded from the Studio">Open a module file</label><input type="file" id="wImport" accept=".html,.htm,.json,.yaml,.yml,text/html,application/json" hidden>
+      <label class="link" for="wImport" title="A module file (.html, .h2m.json or .h2m.yaml) from the Studio, or a narrated HTML slide module made elsewhere, such as one written in a Claude chat">Open a module file</label><input type="file" id="wImport" accept=".html,.htm,.json,.yaml,.yml,text/html,application/json" hidden>
       <details class="share imgpick" id="wImgPick"><summary class="link" title="Put an image from your media library on the slide you're writing">Insert image</summary>
         <div class="share-menu ip-menu" id="wImgMenu"></div></details>
       <button class="link" type="button" id="wHelp">How to write it</button>
@@ -94,13 +97,17 @@ Say: Feedback is how teams get better.
 Say: Done well, it builds trust.
 Note: three cards, left to right</pre>
       </div>
+      <div class="ai-guide"><div><b>Writing it with another AI?</b> Give ChatGPT, Gemini or Copilot these instructions and it writes scripts that fit straight in.</div>
+        <button class="btn-2 sm" type="button" id="wGuideCopy">Copy instructions</button><a class="link" href="/api/write/ai-guide?download=true">Download</a></div>
       <p class="fine">The first line is the title. Each narration sentence can make something appear on screen. Your narration is never reworded.</p>
     </div>
     <div class="ai-banner" id="wAiBanner" role="status" aria-live="polite" hidden><span class="ab-text"></span><ol class="ab-steps"><li data-step="reply">Reply</li><li data-step="script">Script</li><li data-step="slides">Slides</li></ol><button type="button" class="ab-x" aria-label="Dismiss">×</button></div>
+    <div class="fmt-bar" id="wFmt" role="status" aria-live="polite" hidden></div>
     <div class="script-wrap">
     <textarea id="wScript" class="script-area" spellcheck="true" placeholder="Paste your script here…" aria-label="Script"></textarea></div>
     <div class="hl-legend" aria-hidden="true"><span class="k-heard"><b>Say:</b> heard</span><span class="k-seen"><b>Show: Image: Map:</b> seen</span><span class="k-char"><b>Spotter say:</b> character</span><span class="k-tag">[pause]</span><span class="k-dir">Note: Hold: directions, never shown or spoken</span></div>
     <div class="script-status" id="wStatus" aria-live="polite"></div>
+    <div class="script-hints" id="wHints" aria-live="polite" hidden></div>
     <div class="w-actions">
       <button class="btn-2" type="button" id="wReview"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Check my script</button>
       <button class="btn" type="button" id="wDesign"><svg viewBox="0 0 16 16"><path d="M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6z"/></svg><span id="wDesignText">Design slides</span></button>
@@ -505,6 +512,26 @@ Note: three cards, left to right</pre>
 </div>
 </main>
 
+<dialog class="wndlg" id="wnDlg" aria-labelledby="wnH">
+  <div class="wn-head"><div><span class="wn-ver" id="wnVer"></span><h2 id="wnH">What's new</h2><p id="wnLead"></p></div>
+    <button class="link" type="button" id="wnClose" aria-label="Close">Close</button></div>
+  <div class="wn-body" id="wnBody"></div>
+  <div class="wn-foot"><span>The full list is in CHANGELOG.md.</span><button class="btn sm" type="button" id="wnOk">Got it</button></div>
+</dialog>
+<dialog class="wndlg" id="rpDlg" aria-labelledby="rpH">
+  <div class="wn-head"><div><h2 id="rpH">Report a problem</h2><p>Makes one file to send to whoever looks after the Studio. Nothing is sent from here, and your keys are left out.</p></div>
+    <button class="link" type="button" id="rpClose" aria-label="Close">Close</button></div>
+  <div class="wn-body rp-body">
+    <label for="rpNote">What went wrong?</label>
+    <textarea id="rpNote" rows="4" placeholder="What you asked for, what happened, and on which slide. For example: on slide 3 I asked for a pause after “Ready?”, and it didn't pause."></textarea>
+    <p class="rp-for" id="rpFor"></p>
+    <label class="rp-opt"><input type="checkbox" id="rpChat" checked><span><b>The conversation with the assistant</b> for this module</span></label>
+    <label class="rp-opt"><input type="checkbox" id="rpScript" checked><span><b>The script</b> and its earlier versions</span></label>
+    <label class="rp-opt"><input type="checkbox" id="rpSlides"><span><b>The finished slides</b> with their pictures (a much bigger file, best for problems with how something looks)</span></label>
+    <details id="rpSee"><summary>See what's in it</summary><pre id="rpText"></pre></details>
+  </div>
+  <div class="wn-foot"><span id="rpState" aria-live="polite"></span><button class="btn sm" type="button" id="rpSave">Save the report</button></div>
+</dialog>
 <dialog class="namedlg" id="nameDlg" aria-labelledby="ndH">
   <form id="nameForm" autocomplete="off">
     <h2 id="ndH">Name your module</h2>
@@ -576,7 +603,7 @@ Note: three cards, left to right</pre>
     <header class="ai-h">
       <span class="ai-spark" aria-hidden="true"></span>
       <div class="ai-title"><b>Script assistant</b><span class="ai-mod" id="aiModule"></span><small id="aiState" aria-live="polite">Ready when you are</small></div>
-      <button type="button" class="ai-ic" id="aiNew" title="Start a new conversation">New chat</button>
+      <button type="button" class="ai-ic" id="aiNew" title="Start a new conversation. The earlier one stays with the module, for problem reports">New chat</button>
       <button type="button" class="ai-ic sq" id="aiWide" aria-label="Make the chat larger" title="Larger"><svg viewBox="0 0 16 16"><path d="M9.5 2H14v4.5M6.5 14H2V9.5M14 2L9 7M2 14l5-5"/></svg></button>
       <button type="button" class="ai-ic sq" id="aiClose" aria-label="Close the chat"><svg viewBox="0 0 16 16"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
     </header>
@@ -602,6 +629,7 @@ Note: three cards, left to right</pre>
 <script src="/static/vendor/codemirror.js"></script>
 <script src="/static/write.js"></script>
 <script src="/static/scripteditor.js"></script>
+<script src="/static/formatscript.js"></script>
 <script src="/static/chat.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/media.js"></script>

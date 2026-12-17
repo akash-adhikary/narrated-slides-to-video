@@ -344,6 +344,27 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function talking(on){                            // a talking character (an animated image) moves only while the voice does: a named
     stage.classList.toggle('speaking', !!on);      // speaker's character only while that speaker talks
     var w = on ? whoNow() : ''; if (w) stage.setAttribute('data-speaker', w); else stage.removeAttribute('data-speaker');
+    mouths(on, w);
+  }
+  var mouthTimer = null, mouthEls = [];
+  function mouths(on, who){          // a character made from a video of someone talking: only its frames with the head facing the viewer
+    clearInterval(mouthTimer); mouthTimer = null;
+    mouthEls.forEach(function(e){ e.style.animationName = ''; e.style.backgroundPositionX = ''; }); mouthEls = [];
+    if (!on) return;
+    var use = [];
+    document.querySelectorAll('.slide.active .h2m-sprite.h2m-char[data-jawfree]').forEach(function(e){
+      if ((e.getAttribute('data-speaker') || '') !== who) return;
+      var j = (e.getAttribute('data-jaw') || '').split(',').map(Number), ok = []; j.forEach(function(v, k){ if (v >= 0) ok.push(k); });
+      if (ok.length > 1 && j.length > 1) { use.push([e, ok, j.length, j]); e.style.animationName = 'none'; mouthEls.push(e); }
+    });
+    if (!use.length) return;
+    var lv = mode === 'studio' && studio && ((studio.mouth || [])[flat[pos][0]] || [])[flat[pos][1]], i = 0;       // the studio voice: the mouth follows it
+    function tick(){ use.forEach(function(u){
+      var k = u[1][i % u[1].length];
+      if (lv && audio) { var want = lv[Math.min(lv.length - 1, Math.floor(audio.currentTime * 10))] || 0, last = u[4] || 0;
+        k = u[1].slice().sort(function(a, b){ return Math.abs(u[3][a] - want) - Math.abs(u[3][b] - want) || Math.abs(a - last) - Math.abs(b - last); })[0]; u[4] = k; }
+      u[0].style.backgroundPositionX = (k / (u[2] - 1) * 100) + '%'; }); i++; }
+    tick(); mouthTimer = setInterval(tick, lv ? 50 : 85);
   }
   function stopAudio(){ talking(false); stopActs(); try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} if (audio) { audio.onended = audio.onerror = null; audio.pause(); audio = null; } }
   function dropPreload(){ if (nextAudio) { nextAudio.onerror = null; nextAudio = null; } }
@@ -451,6 +472,9 @@ PLAYER_JS = r"""/*h2m:player-js*/
     return g;
   }
   var TURN = /^(so|now|but|here's|here is|next|then|and now|okay|ok|alright|meanwhile|finally|in short|the result|the best part|the catch|the twist|which means|that's why|guess what)\b[,!?.…—\s]/i;
+  function insideOf(si, ci){                       // pauses written inside a sentence: [[words said before it, seconds], ...]
+    return (dlOf(si, ci).at || '').split(',').map(function(x){ var p = x.split(':'); return [parseInt(p[0], 10), parseFloat(p[1]) || 0]; }).filter(function(p){ return p[0] > 0 && p[1]; });
+  }
   function beforeOf(si, ci){ return parseFloat(dlOf(si, ci).before) || 0; }
   function settle(my){
     var next = flat[pos + 1], leaving = next && next[0] !== flat[pos][0], h = scenes[flat[pos][0]].hold;
@@ -458,10 +482,12 @@ PLAYER_JS = r"""/*h2m:player-js*/
     timers.push(setTimeout(function(){ if (token !== my || !playing) return; if (pos >= flat.length - 1) { pause(); return; } pos++; playStep(); }, gap / rate));
   }
   function armEstimate(text, my, factor){        // when no word timing is available: appear after about 0.42 s per word
+    var inside = insideOf(flat[pos][0], flat[pos][1]);
     cued.slice().forEach(function(e){
       var k = cueIndex(e, text); e._char = k > 0 ? wordsOf(text)[k][1] : 0;
       if (k <= 0) { reveal(e); return; }
-      timers.push(setTimeout(function(){ if (token === my) reveal(e); }, Math.max(0, k * 0.42 - LEAD) / rate * 1000 * factor));
+      var held = inside.reduce(function(s, p){ return s + (p[0] <= k ? p[1] : 0); }, 0);
+      timers.push(setTimeout(function(){ if (token === my) reveal(e); }, (Math.max(0, k * 0.42 - LEAD) * factor + held) / rate * 1000));
     });
   }
   // a character's browser voice: one of its gender (from its real voice), and not the narrator's, so Spotter sounds like a he
@@ -472,15 +498,23 @@ PLAYER_JS = r"""/*h2m:player-js*/
     var fit = all.filter(function(v){ return sex === 'male' ? MALE.test(v.name) && !FEMALE.test(v.name) : sex === 'female' ? FEMALE.test(v.name) : true; });
     return fit.filter(function(v){ return v !== voice; })[0] || fit[0] || null;
   }
-  function speakBrowser(my){
-    var text = flat[pos][2], u = new SpeechSynthesisUtterance(text);
+  function speakBrowser(my){                       // a sentence with a pause inside it is said in parts
+    var text = flat[pos][2], parts = [], from = 0, n = 0, inside = insideOf(flat[pos][0], flat[pos][1]), re = /\S+/g, m;
+    while ((m = re.exec(text))) { inside.forEach(function(p){ if (p[0] === n && m.index > from) { parts.push([text.slice(from, m.index), from, p[1]]); from = m.index; } }); n++; }
+    parts.push([text.slice(from), from, 0]);
+    (function next(i){ speakPart(my, parts[i][0], parts[i][1], i < parts.length - 1 ? function(){
+      talking(false); timers.push(setTimeout(function(){ if (token === my) next(i + 1); }, parts[i][2] * 1000 / rate));
+    } : function(){ talking(false); revealAll(); after(my); }); })(0);
+  }
+  function speakPart(my, text, offset, done){
+    var u = new SpeechSynthesisUtterance(text);
     if (voice) { u.voice = voice; u.lang = voice.lang; } u.rate = rate;
     var who = whoNow();
     if (who) { var cv = charVoice(who); if (cv) { u.voice = cv; u.lang = cv.lang; } u.pitch = cv && cv !== voice ? 1.08 : 1.2; }   // a character: its own voice, never a pitched-up narrator
-    u.onboundary = function(ev){ if (token !== my) return; var ch = ev.charIndex || 0; cued.slice().forEach(function(e){ if (ch >= e._char) reveal(e); }); };
+    u.onboundary = function(ev){ if (token !== my) return; var ch = offset + (ev.charIndex || 0); cued.slice().forEach(function(e){ if (ch >= e._char) reveal(e); }); };
     u.onstart = function(){ if (token === my) talking(true); };
-    u.onend = function(){ if (token !== my) return; talking(false); revealAll(); after(my); };
-    u.onerror = function(ev){ if (token !== my || ev.error === 'interrupted' || ev.error === 'canceled') return; talking(false); revealAll(); after(my); };
+    u.onend = function(){ if (token === my) done(); };
+    u.onerror = function(ev){ if (token !== my || ev.error === 'interrupted' || ev.error === 'canceled') return; done(); };
     speechSynthesis.cancel(); try { speechSynthesis.resume(); } catch (e) {} speechSynthesis.speak(u);
   }
   function preload(){                              // fetch the next sentence while this one plays, so there is no wait between them
@@ -509,7 +543,14 @@ PLAYER_JS = r"""/*h2m:player-js*/
       else if (!err || err.name !== 'AbortError') studioFailed(my);
     });
     preload();
-    (function loop(){ if (token !== my) return; var t = audio ? audio.currentTime : 0; cued.slice().forEach(function(e){ if (t >= e._at) reveal(e); }); requestAnimationFrame(loop); })();
+    var cuts = ((studio.cuts || [])[si] || [])[ci] || [], cut = 0;
+    function holdAt(){                             // a pause written inside the sentence: the voice waits there
+      if (token !== my || cut >= cuts.length || a.paused || a.currentTime < cuts[cut][0]) return;
+      var secs = cuts[cut++][1]; a.pause(); talking(false);
+      timers.push(setTimeout(function(){ if (token !== my) return; var p = a.play(); if (p && p.catch) p.catch(function(){ if (token === my) studioFailed(my); }); }, secs * 1000 / rate));
+    }
+    a.ontimeupdate = holdAt;
+    (function loop(){ if (token !== my) return; holdAt(); var t = audio ? audio.currentTime : 0; cued.slice().forEach(function(e){ if (t >= e._at) reveal(e); }); requestAnimationFrame(loop); })();
   }
   // The studio voice stopped working (for example the Studio restarted): say so, reconnect once, and carry on from this sentence.
   function studioFailed(my){
@@ -549,10 +590,19 @@ PLAYER_JS = r"""/*h2m:player-js*/
     if (mode === 'studio' && studio) return playStudio(my);
     if (window.speechSynthesis && voice) { armEstimate(text, my, 1.7); return speakBrowser(my); }
     armEstimate(text, my, 1); talking(true);                                   // no voices available: silent, paced by reading speed
-    timers.push(setTimeout(function(){ if (token === my) { talking(false); revealAll(); after(my); } }, (text.split(/\s+/).length / 2.5 + 0.8) / rate * 1000));
+    timers.push(setTimeout(function(){ if (token === my) { talking(false); revealAll(); after(my); } }, (text.split(/\s+/).length / 2.5 + 0.8 + insideOf(flat[pos][0], flat[pos][1]).reduce(function(s, p){ return s + p[1]; }, 0)) / rate * 1000));
   }
   function pause(){ playing = false; token++; clearTimers(); stopAudio(); clipsRun(false); ui(); }
-  function resume(){ playing = true; if (pos >= flat.length - 1 && !cued.length) pos = 0; clipsRun(true); playStep(); }
+  // A character's own voice (Groq, ElevenLabs, ...) only exists in the studio voice; the browser can't make it. So when a page has speakers,
+  // switch the studio voice on by itself the first time it plays (the browser voice carries on until it's ready).
+  var autoStudio = false;
+  function wantStudio(){
+    if (autoStudio || !STUDIO || mode === 'studio' || studio) return; autoStudio = true;
+    if (!scenes.some(function(s){ return Object.keys(s.who || {}).length; })) return;
+    notice('This page has characters with their own voices, so the studio voice is being prepared.', 5000);
+    prepareStudio().catch(function(){});
+  }
+  function resume(){ wantStudio(); playing = true; if (pos >= flat.length - 1 && !cued.length) pos = 0; clipsRun(true); playStep(); }
   function go(i){ pos = Math.max(0, Math.min(flat.length - 1, i)); if (playing) playStep(); else { token++; clearTimers(); stopAudio(); showStep(false); } }
 
   play.onclick = function(){ if (playing) pause(); else resume(); };
@@ -713,7 +763,22 @@ def refresh_media(page):
         try: sexes = {k: voice_sex(v) for k, v in json.loads(m.group(1)).items()}
         except ValueError: sexes = None
         if sexes is not None: out = out[:m.end()] + f"var voiceSex = {json.dumps(sexes, ensure_ascii=False)};\n" + out[m.end():]
+    out = media.refresh_jaws(_refresh_delivery(out))
     return re.sub(r'(\.h2m-sprite\.h2m-char\[data-speaker=("[^"]*")\])::after\{opacity:1\}', r"\1{background-position-y:100%}", out)
+
+
+def _refresh_delivery(page):
+    """A page made when a [pause] inside a line was moved to its end gets its pauses where the script has them. Only the pauses, pace and
+    tone are replaced, and only when the page's sentences are still exactly the script's."""
+    from html2mp4 import script
+    data = read_project(page); block = re.search(r"var scenes = \[\n(.*?)\n\];", page, re.S)
+    if not data or not block or not script.TAG.search(data["script"]): return page
+    try: new = re.search(r"var scenes = \[\n(.*?)\n\];", scenes_js(script.parse(data["script"])), re.S).group(1)
+    except Exception: return page                                            # noqa: BLE001 — a script of another time: the page stays as it is
+    bare = lambda t: re.sub(r" dl:\{[^}]*\},", "", t)
+    plain = lambda t: re.sub(r"\]+ ", "", bare(t))                             # ("[pause]] One" used to leave a "] " in the narration)
+    if new == block.group(1) or plain(new) != plain(block.group(1)): return page
+    return page[:block.start(1)] + new + page[block.end(1):]
 
 
 def refresh_player(page):

@@ -533,3 +533,27 @@ def test_the_check_flags_a_character_that_speaks_on_a_slide_without_it():
     assert any("Spotter speaks or acts on slide s1 but isn't on it" in x for x in compose.check(p, m))
     m, p = page(t)
     assert compose.check(p, m) == []
+
+
+def test_an_action_named_in_two_words_is_not_also_the_shorter_one():
+    have = ["laugh", "wave", "big laugh", "pant"]
+    assert media.match_actions("wave, then a big laugh", have) == ["wave", "big laugh"]
+    assert media.match_actions("laughs", have) == ["laugh"] and media.match_actions("sticks his tongue out", have) == ["pant"]
+
+
+def test_importing_the_same_character_again_only_adds_its_new_actions(tmp_path, monkeypatch):
+    """Someone who already has Spotter gets his new moves, not a second Spotter, and keeps the voice they chose."""
+    import io, json, pathlib, zipfile
+    raw = (pathlib.Path(media.__file__).parents[2] / "examples" / "characters" / "Spotter.h2m-character.zip").read_bytes()
+    z = zipfile.ZipFile(io.BytesIO(raw)); m = json.loads(z.read("character.json")); main = next(i for i in m["items"] if i["id"] == m["main"])
+    main["actions"] = {k: v for k, v in main["actions"].items() if k in ("wave", "wink")}
+    old = io.BytesIO()
+    with zipfile.ZipFile(old, "w") as o:
+        for i in z.infolist(): o.writestr(i.filename, json.dumps(m) if i.filename == "character.json" else z.read(i.filename))
+    monkeypatch.setattr(media, "MEDIA", tmp_path / "lib")
+    mine, _ = media.import_bundle(old.getvalue())
+    with media._lock: items = media.listing(); next(i for i in items if i["id"] == mine["id"])["voice"] = "Buddy"; media._save(items)
+    got, notes = media.import_bundle(raw)
+    assert got["id"] == mine["id"] and got["voice"] == "Buddy" and {"wave", "spin", "dance", "big laugh"} <= set(got["actions"]) and "only what was new" in notes[0]
+    assert sum((i.get("animated") or {}).get("mode") == "character" for i in media.listing()) == 1
+    assert media.get(got["actions"]["spin"])["action_of"] == mine["id"]

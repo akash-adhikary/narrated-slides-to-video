@@ -133,3 +133,38 @@ def test_on_a_laptop_the_folders_are_the_usual_ones(monkeypatch):
     assert projects.root() == projects.MODULES and media._dir() == media.MEDIA
     assert studio.uploads_dir() == studio.UPLOADS and studio.output_dir() == studio.OUTPUT
     assert workspace.mine({"owner": 3}) and workspace.mine({})
+
+
+def test_a_problem_report_holds_only_your_own_errors(two, monkeypatch):
+    """The error log is one file for the whole server; two people can have a module with the same id."""
+    from html2mp4 import cli, report
+    (people, root) = two; alice, bob = people["alice"][0], people["bob"][0]
+    monkeypatch.setattr(cli, "CACHE", root / "cache")
+    pids = [c.post("/api/projects", json={"name": "Plan"}, headers=H).json()["id"] for c in (alice, bob)]
+    assert pids[0] == pids[1]
+    with workspace.using(workspace.for_user(people["alice"][1])):
+        report.note_error("design", "alice-module-secret", pids[0]); report.note_error("video", "alice-general-secret")
+    report.note_error("start-up", "server-detail")                                                  # nobody's: left out of everyone's report
+    def text(c, project): return c.post("/api/report", json={"project": project, "preview": True}, headers=H).json()["text"]
+    assert "alice-module-secret" in text(alice, pids[0]) and "alice-general-secret" in text(alice, None)
+    for project in (pids[1], None): assert "alice" not in text(bob, project) and "server-detail" not in text(bob, project)
+
+
+def test_an_unexpected_failure_is_noted_for_the_person_it_happened_to(two, monkeypatch):
+    from html2mp4 import cli, report
+    (people, root) = two; alice = people["alice"][0]
+    monkeypatch.setattr(cli, "CACHE", root / "cache")
+    def broken(*a, **k): raise RuntimeError("boom")
+    monkeypatch.setattr(studio.projects, "listing", broken)
+    with pytest.raises(RuntimeError): alice.get("/api/projects")
+    with workspace.using(workspace.for_user(people["alice"][1])): assert "boom" in report.errors()[-1]["message"]
+    with workspace.using(workspace.for_user(people["bob"][1])): assert report.errors() == []
+
+
+def test_a_script_being_formatted_is_private(two):
+    (people, _) = two; alice, bob = people["alice"][0], people["bob"][0]
+    studio.format_jobs["fmt1"] = {"id": "fmt1", "status": "done", "result": {"script": "secret"}, "created": time.time(), "owner": people["alice"][1]["id"]}
+    try:
+        assert alice.get("/api/write/format/fmt1").json() == {"id": "fmt1", "status": "done", "result": {"script": "secret"}}
+        assert bob.get("/api/write/format/fmt1").status_code == 404
+    finally: studio.format_jobs.pop("fmt1")

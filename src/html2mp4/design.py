@@ -266,7 +266,10 @@ def _scenes_text(module, ids):
         if s.show: lines.append("Exact on-screen text (use verbatim): " + " | ".join(f"“{x}”" for x in s.show))
         if s.screen: lines.append(f"The author's description of what should be on screen: {s.screen}")
         if s.note: lines.append(f"Design note: {s.note}")
-        if s.images: lines.append("Show these images from the media library: " + ", ".join(s.images))
+        if s.images:
+            lines.append("Show these images from the media library: " + ", ".join(s.images))
+            for name, cue in getattr(s, "image_cues", {}).items():
+                lines.append(f"The image “{name}” must appear exactly when the narrator says “{cue}”: give its element data-cue=\"{cue}\" (and data-c of the narration step that contains those words), so it is hidden until then.")
         for note in getattr(s, "map_notes", []): lines.append(note)
         if s.cast():
             from html2mp4 import media
@@ -284,6 +287,12 @@ def _scenes_text(module, ids):
             lines.append("Characters act between the sentences (nothing to draw): " + "; ".join(f"before step {a['at']}: {a['who']} {a['do']}" if a["at"] < len(s.say) else f"after the last step: {a['who']} {a['do']}" for a in s.acts))
         out.append("\n".join(lines))
     return "\n\n".join(out)
+
+
+def _with_neighbours(ids, only):
+    """The slides to change plus the one before and after each, in order: enough to match the look without sending the whole module."""
+    keep = {k for i, sid in enumerate(ids) if sid in only for k in (i - 1, i, i + 1) if 0 <= k < len(ids)}
+    return [sid for i, sid in enumerate(ids) if i in keep]
 
 
 def _current_text(slides, ids):
@@ -403,6 +412,7 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
     motion = motion or config.motion()
     ids = slide_ids(module)
     only = [i for i in (only or ids) if i in ids]
+    targeted = set(only) != set(ids)                                   # a change to some slides: only those are checked, reviewed and sent in full
     slides = {k: dict(v) for k, v in (previous or {}).items() if k in ids}
     run = Run(progress, activity, thought)
     from html2mp4 import maps, media
@@ -452,7 +462,8 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
         batches = plan_batches(only, lead=0)                  # side by side, one slide each while there are few: the wait is the slowest slide, not the sum
 
         def revise(batch, name):
-            content = (head + "\nThe current design of the slides to change (and the others, for consistency):\n" + _current_text(slides, ids)
+            content = (head + "\nThe current design of the slides to change" + (" (and their neighbours, for consistency):\n" if targeted else " (and the others, for consistency):\n")
+                       + _current_text(slides, _with_neighbours(ids, only) if targeted else ids)
                        + f"\n\nThe slides' narration and on-screen text:\n{_scenes_text(module, ids)}\n"
                        + (f"\n{timing_note}\n" if timing_note else "")
                        + f"\nFeedback to apply: {feedback}\n\nReturn the updated design only for the slides that need to change, from: {', '.join(batch)}. "
@@ -466,7 +477,7 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
         extra = f"\nThe author also asks: {feedback}\n{timing_note}\n" if feedback else ""
 
         def create(batch, name):
-            established = [k for k in ids if k in slides]
+            established = [k for k in (_with_neighbours(ids, batch) if targeted else ids) if k in slides and k not in batch]   # a few slides are enough to set the look
             content = (head
                        + (f"\nThe slides already designed for this module. Match their look and feel exactly (card style, heading, spacing, type treatments, and text conventions such as capitalisation and punctuation):\n{_current_text(slides, established)}\n" if established else "")
                        + extra + f"\nDesign these slides:\n\n{_scenes_text(module, batch)}\n\nReturn one entry for each of: {', '.join(batch)}.")
@@ -485,7 +496,7 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
     while True:
         run.say(0.45 + 0.02 * n, "Checking every slide, step by step"); n += 1
         run.event("check", "Rendering every step of every slide to check fit, overlap, type sizes and contrast.")
-        page, issues, shots = _check(module, brand, slides, banned, motion, script_text, glossary)
+        page, issues, shots = _check(module, brand, slides, banned, motion, script_text, glossary, only=only if targeted else None)
         errors = [i for i in issues if i.severity == "error"]
         if not errors: run.event("check", "The checker found nothing to fix.")
         else:
@@ -561,7 +572,7 @@ def _merge(slides, data, wanted):
         if sid in got: slides[sid] = _clean(got[sid])
 
 
-def _check(module, brand, slides, banned, motion="lively", script_text=None, glossary=None):
+def _check(module, brand, slides, banned, motion="lively", script_text=None, glossary=None, only=None):
     """Assemble the module and inspect it. Returns (html, issues, screenshots)."""
     ids = slide_ids(module)
     issues = []
@@ -580,7 +591,7 @@ def _check(module, brand, slides, banned, motion="lively", script_text=None, glo
                             motion=motion, project=project)
     for sid, msg in compose.check_detailed(page, module): issues.append(verify.Issue(sid, 0, "narration", "error", msg))
     issues += _character_issues(module, slides)
-    r = verify.inspect(page, module, banned)
+    r = verify.inspect(page, module, banned, only=only)
     return page, issues + r["issues"], r["shots"]
 
 

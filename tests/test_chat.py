@@ -169,3 +169,42 @@ def test_a_turn_can_answer_with_edits_instead_of_the_whole_script():
     f = Fake({"reply": "x", "edits": [{"op": "replace", "slide": "s7", "text": "## A\nSay: b."}]}, {"reply": "Fixed.", "edits": [edit]})
     r = chat.turn([{"role": "user", "content": "shorten"}], current_script=DRAFT, call=f)
     assert r["script"] and "no slide s7" in f.calls[1]["messages"][-1]["content"]
+
+
+MAPLESS = "Title: T\nSay: Hi.\n\n## Who we are\nNote: a simple map, then photos\nSay: We work in Mountain View and Bangalore.\n"
+MAPPED = MAPLESS.replace("Note: a simple map", "Map: Mountain View, California · Bangalore, India\nNote: show the map")
+
+
+def test_the_assistant_is_told_when_a_slide_asks_for_a_map_without_one():
+    f = Fake({"reply": "Slide 2 asks for a map; I'd add a Map: line."})
+    chat.turn([{"role": "user", "content": "anything to improve?"}], current_script=MAPLESS, call=f)
+    sent = f.calls[0]["messages"][-1]["content"]
+    assert "Studio notes about this script" in sent and "Who we are" in sent and "Map:" in sent
+    assert "Map:" in f.calls[0]["system"] and "Never ask for a map in a `Note:`" in f.calls[0]["system"]
+    f = Fake({"reply": "Fine."})
+    chat.turn([{"role": "user", "content": "hi"}], current_script=MAPPED, call=f)
+    assert "Studio notes" not in f.calls[0]["messages"][-1]["content"]
+
+
+def test_an_edit_that_asks_for_a_map_in_a_note_is_sent_back_for_a_map_line():
+    f = Fake({"reply": "Added the slide.", "script": MAPLESS, "summary": ["Added Who we are"]},
+             {"reply": "Added the slide, with a real map.", "script": MAPPED, "summary": ["Added Who we are, with a real map"]})
+    r = chat.turn([{"role": "user", "content": "add a slide on where we work, with a simple map"}], current_script="Title: T\nSay: Hi.\n\n## Other\nSay: x.\n", call=f)
+    assert len(f.calls) == 2 and "Map:" in f.calls[1]["messages"][-1]["content"] and "Who we are" in f.calls[1]["messages"][-1]["content"]
+    assert "Map: Mountain View, California" in r["script"] and r["reply"].endswith("real map.")
+
+
+def test_a_map_problem_the_script_already_had_is_not_nagged_about_on_every_edit():
+    other = MAPLESS + "\n## Extra\nSay: More.\n"
+    f = Fake({"reply": "Added a slide.", "script": other, "summary": ["Added Extra"]})
+    r = chat.turn([{"role": "user", "content": "add an Extra slide"}], current_script=MAPLESS, call=f)
+    assert len(f.calls) == 1 and "## Extra" in r["script"]
+
+
+def test_many_pictures_are_all_shown_to_the_assistant_in_one_message():
+    f = Fake({"reply": "Done."})
+    imgs = [(f"id{i}", f"Photo {i}", b"\xff\xd8jpeg") for i in range(8)]
+    chat.turn([{"role": "user", "content": "Add these. (Attached: “Photo 0” → show it at the words “our office”)"}], images=imgs, call=f)
+    blocks = f.calls[0]["messages"][-1]["content"]
+    assert sum(b["type"] == "image" for b in blocks) == 8 and "Image “Photo 7”:" in [b.get("text") for b in blocks]
+    assert len(f.calls) == 1 and "@ \"exact words\"" in f.calls[0]["system"]

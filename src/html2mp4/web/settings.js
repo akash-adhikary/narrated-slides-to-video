@@ -278,8 +278,7 @@ function showVoice(v){
   });
   sel.value = v.narrator;
   const el11 = v.narrator.startsWith("el:");
-  $("#nvNote").textContent = v.fallback ? "ElevenLabs isn't available right now (see the key below), so the voice on this computer is being used."
-    : el11 ? "An ElevenLabs voice: lifelike, with natural inflection. Each sentence is voiced once, then kept."
+  $("#nvNote").textContent = el11 ? "An ElevenLabs voice: lifelike, with natural inflection. Each sentence is voiced once, then kept."
     : k.set ? "A voice on this computer (Kokoro): free and offline. Choose an ElevenLabs voice above for a more natural delivery."
     : "A voice on this computer (Kokoro): free and offline. Add an ElevenLabs key below for more natural, expressive voices.";
   const seg = $("#elModel"); seg.innerHTML = "";
@@ -301,7 +300,7 @@ function showVoice(v){
     b.addEventListener("click", () => saveVoice({google_model: m.id}, "Saved. New sentences use this model.")); });
   $("#ggModelNote").textContent = (v.google_models.find(m => m.id === v.google_model) || {}).desc || "";
   $("#ggModelRow").hidden = $("#ggModelNote").hidden = !g.set;
-  if (v.narrator.startsWith("gg:") && !v.fallback) $("#nvNote").textContent = "A Google (Gemini) voice: natural and directable. Each sentence is voiced once, then kept.";
+  if (v.narrator.startsWith("gg:")) $("#nvNote").textContent = "A Google (Gemini) voice: natural and directable. Each sentence is voiced once, then kept.";
   const q = v.groq_key, qs = $("#gqKeyStatus");
   qs.className = "key-status" + (q.set ? " ok" : "");
   qs.innerHTML = !q.set ? "No Groq key yet. Paste one below to use Groq's Orpheus voices."
@@ -309,7 +308,7 @@ function showVoice(v){
     : `Using <code>GROQ_API_KEY</code> from this computer's environment (<code>${esc(q.masked)}</code>).`;
   $("#gqKeyRemove").hidden = !(q.set && q.source === "settings");
   $("#gqKeyTest").hidden = !q.set;
-  if (v.narrator.startsWith("gq:") && !v.fallback) $("#nvNote").textContent = "A Groq (Orpheus) voice: expressive, acts on tone markers. Each sentence is voiced once, then kept.";
+  if (v.narrator.startsWith("gq:")) $("#nvNote").textContent = "A Groq (Orpheus) voice: expressive, acts on tone markers. Each sentence is voiced once, then kept.";
   $("#voiceOrder").hidden = [k.set, g.set, q.set].filter(Boolean).length < 2;
 }
 async function saveVoice(body, msg){

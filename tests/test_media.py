@@ -152,7 +152,7 @@ def test_the_assistant_can_see_attachments_and_edit_images(client, monkeypatch):
         if j["status"] != "running": break
         __import__("time").sleep(0.05)
     assert j["status"] == "done", j
-    assert seen["blocks"][0]["type"] == "image" and "The media library" in seen["blocks"][-1]["text"] and up["id"] in seen["blocks"][-1]["text"]
+    assert seen["blocks"][0]["type"] == "text" and seen["blocks"][1]["type"] == "image" and "The media library" in seen["blocks"][-1]["text"] and up["id"] in seen["blocks"][-1]["text"]
     made = j["result"]["media"]
     assert made[0]["item"]["name"] == "Banner subject" and made[0]["item"]["kind"] == "mascot"
     assert made[1]["item"]["name"] == "Banner square" and made[1]["item"]["w"] == made[1]["item"]["h"]           # "previous" chained onto the crop
@@ -224,3 +224,34 @@ def test_claude_finds_the_parts_and_the_mouth(monkeypatch):
     no_mouth = Look([{"parts": [TAIL]}, {"found": False, "box": [], "line": None, "note": "no mouth"}])
     it2, _ = media.smart_edit(src["id"], "animate", {}, "Tail only", call=no_mouth)
     assert it2["animated"]["mode"] == "loop" and it2["animated"]["rows"] == 1                 # it moves, but there's nothing to talk with
+
+
+def _talking_character():
+    rows = [[Image.new("RGBA", (60, 60), (200, 150, 100, 255)) for _ in range(6)] for _ in range(2)]
+    data, fw, fh = media._sprite_rows(rows)
+    return media._store(data, "webp", fw, fh, True, "Rex", "mascot", "", None, "test", {"frames": 6, "fps": 12, "mode": "character", "rows": 2})
+
+
+def test_a_characters_talking_frames_are_judged_once_and_the_jaw_table_uses_them():
+    it = _talking_character()
+    class U: input_tokens, output_tokens = 100, 50
+    def fake(system, content, schema, **kw):
+        assert any(b.get("type") == "image" for b in content)
+        return {"frames": [{"n": k, "open": 0.2 * k, "usable": k != 2} for k in range(6)]}, U()
+    got, cost = media.measure_jaw(it["id"], call=fake)
+    assert got["animated"]["jaw"] == [0.0, 0.2, -1, 0.6, 0.8, 1.0] and cost > 0
+    page = media.resolve(f'<img data-asset="{it["id"]}">')[0]
+    assert media.page_jaws(page)[it["id"]] == {"jaw": [0.0, 0.2, -1, 0.6, 0.8, 1.0], "free": True} and "data-jawfree" in page
+    calls = []
+    media.ensure_jaws(call=lambda *a, **k: calls.append(1))                      # already measured: no second look
+    assert not calls
+    html, _ = media.resolve(f'<img data-asset="{it["id"]}" alt="Rex">')
+    assert 'data-jaw="0.00,0.20,-1.00,0.60,0.80,1.00"' in html and "data-jawfree" in html
+
+
+def test_a_character_that_cannot_be_measured_keeps_working():
+    it = _talking_character()
+    def boom(*a, **k): raise RuntimeError("no key")
+    media.ensure_jaws(call=boom)
+    assert media.get(it["id"])["animated"].get("jaw_failed") and "jaw" not in media.get(it["id"])["animated"]
+    media.ensure_jaws(call=boom)                                                  # and it is not asked again every render

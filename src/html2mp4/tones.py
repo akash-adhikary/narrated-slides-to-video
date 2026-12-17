@@ -91,7 +91,7 @@ def same_shape(old, new):
     if len(a.intro) != len(b.intro): return "the title slide has a different number of narration lines"
     for i, (x, y) in enumerate(zip(a.slides, b.slides), 1):
         if len(x.say) != len(y.say): return f"slide s{i} has {len(y.say)} narration lines instead of {len(x.say)}"
-        if (x.title, x.show, x.screen, x.images, x.maps) != (y.title, y.show, y.screen, y.images, y.maps):
+        if (x.title, x.show, x.screen, x.images, x.image_cues, x.maps) != (y.title, y.show, y.screen, y.images, y.image_cues, y.maps):
             return f"slide s{i}'s title, on-screen text, images or maps changed"
     return ""
 

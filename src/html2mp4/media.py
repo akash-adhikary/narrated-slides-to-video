@@ -9,7 +9,7 @@ Edits never overwrite: each makes a new item, so the original stays. Slides use 
 by the image itself when the page is put together, so a module carries its images wherever it goes and each version keeps the exact
 image it was made with.
 """
-import base64, html as _html, io, json, os, pathlib, re, threading, time
+import base64, hashlib, html as _html, io, json, os, pathlib, re, threading, time
 
 from PIL import Image, ImageOps
 
@@ -545,6 +545,154 @@ def speaker_css(names):
     return "\n".join(out)
 
 
+DRAWN_FRAMES = 32                       # a character drawn from one picture (character_frames) always has this many; its jaw movement is known
+
+
+def jaw_table(mode, n, jaws=None):
+    """How open the jaw is in each frame of a talking sprite (0 shut .. 1 open), so a renderer can pick the frame that matches the voice."""
+    import math
+    if jaws is not None and len(jaws) == n: return list(jaws)                                              # measured from the pictures themselves
+    if mode == "character" and n != DRAWN_FRAMES: return []                                                # made from a clip and not measured yet: unknown
+    if mode == "character": return [0.5 - 0.5 * math.cos(2 * math.pi * 8 * k / n) for k in range(n)]      # character_frames: jaw about four times a loop
+    if mode == "talk":                                                                                     # talk_frames: open and close
+        up = [0, .4, .75, 1, .7, .35]; return (up + up[::-1][1:-1])[:n]
+    return []
+
+
+# ---------------------------------------------------------------- a character made from a clip: how open its mouth is in each talking frame
+JAW_SCHEMA = {"type": "object", "properties": {"frames": {"type": "array", "items": {"type": "object", "properties": {
+    "n": {"type": "integer"}, "open": {"type": "number"}, "usable": {"type": "boolean"}},
+    "required": ["n", "open", "usable"], "additionalProperties": False}}}, "required": ["frames"], "additionalProperties": False}
+
+
+def steady_frames(row, tolerance=1.08):
+    """Which talking frames keep the head in one pose. A clip of a character talking usually swings its head (turning a little away, back to the
+    viewer, and so on), and playing every frame while speaking makes the head sway back and forth. The head's width in the picture tells the
+    pose apart, so only the frames with the narrowest head (the one facing the viewer) are used."""
+    import numpy as np
+    widths = []
+    for f in row:
+        al = np.array(f.convert("RGBA").getchannel("A")) > 20; ys = np.where(al.any(1))[0]
+        if not len(ys): widths.append(0); continue
+        top = al[: ys[0] + int((ys[-1] - ys[0]) * 0.4)]; xs = np.where(top.any(0))[0]; widths.append(int(xs[-1] - xs[0]) if len(xs) else 0)
+    ok = [w for w in widths if w > 0]
+    if not ok: return set(range(len(row)))
+    keep = {k for k, w in enumerate(widths) if 0 < w <= min(ok) * tolerance}
+    return keep if len(keep) >= 3 else set(range(len(row)))
+
+
+def measure_row(row, call=None):
+    """How open the mouth is in each talking frame (-1: a frame not to use), judged once by Claude from the pictures. Returns (jaw, cost)."""
+    from PIL import ImageDraw
+    n = len(row); cols, tile = 6, 300
+    sheet = Image.new("RGB", (cols * tile, ((n + cols - 1) // cols) * tile), (30, 30, 60)); d = ImageDraw.Draw(sheet)
+    for k, f in enumerate(row):
+        f = f.convert("RGBA"); box = f.getchannel("A").getbbox() or (0, 0, f.width, f.height)
+        top = f.crop((box[0], box[1], box[2], box[1] + int((box[3] - box[1]) * 0.45)))            # the head is in the top of the character
+        top.thumbnail((tile - 6, tile - 30)); bg = Image.new("RGBA", top.size, (30, 30, 60, 255)); bg.alpha_composite(top)
+        x, y = (k % cols) * tile + 3, (k // cols) * tile + 24; sheet.paste(bg.convert("RGB"), (x, y)); d.text((x + 4, y - 20), str(k), fill=(255, 255, 0))
+    from html2mp4 import ai
+    call = call or ai.structured
+    block = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(_jpeg(sheet)).decode()}}
+    text = (f"These are {n} frames (numbered 0 to {n - 1}, in yellow) of a cartoon character's head while it talks. For each frame give `open`: how "
+            "far its mouth is open, from 0 (shut, or a closed smile) to 1 (as wide open as it gets in these frames), spread across the range. "
+            "Give `usable`: true when its eyes are open and looking forward and its head faces the viewer, false for a wink, a blink, closed eyes "
+            "or a head turned or tilted far away.")
+    answer, usage = call(LOOK_SYSTEM, [block, {"type": "text", "text": text}], JAW_SCHEMA, effort="low", max_tokens=4000)
+    by = {int(x["n"]): x for x in answer.get("frames", [])}
+    steady = steady_frames(row)
+    jaw = [round(min(1.0, max(0.0, float(by[k]["open"]))), 2) if k in by and by[k].get("usable") and k in steady else -1 for k in range(n)]
+    if sum(1 for v in jaw if v >= 0) < 3: raise MediaError("Couldn't tell which talking frames to use.")
+    return jaw, ai.cost(usage)
+
+
+def measure_jaw(item_id, call=None):
+    """A character made from a video clip talks with real frames of it speaking, in whatever order the clip had them: a closed mouth, a wide
+    one, a smile, a wink. To make the mouth follow the narration, each talking frame needs to be judged once: how open the mouth is (0 shut,
+    1 wide open) and whether the frame is usable for talking (eyes open, no wink, head not turned away). Saved on the item as `animated.jaw`
+    (-1 for a frame not to use). Returns the new item and Claude's cost."""
+    it = get(item_id)
+    if it is None or (it.get("animated") or {}).get("mode") != "character": raise MediaError("Only a talking character has a mouth to measure.")
+    jaw, cost = measure_row(frames(it, row=1), call)
+    with _lock:
+        items = listing(); cur = next(i for i in items if i["id"] == item_id)
+        cur["animated"] = {**cur["animated"], "jaw": jaw, "jaw_steady": True}; _save(items)
+    return cur, cost
+
+
+def ensure_jaws(call=None, page=None):
+    """Measure the talking frames of every character that hasn't been (once each; needs an API key): those in `page`, when it is given.
+    Quiet when it can't."""
+    from html2mp4 import ai
+    done = 0
+    for it in listing():
+        a = it.get("animated") or {}
+        if page is not None and (a.get("mode") != "character" or data_uri(it) not in page): continue      # (the same picture, not just the same name)
+        if a.get("jaw") and not a.get("jaw_steady"):                            # measured before the head pose was checked: no new look needed
+            try:
+                keep = steady_frames(frames(it, row=1))
+                with _lock:
+                    items = listing(); cur = next((i for i in items if i["id"] == it["id"]), None)
+                    if cur:
+                        an = cur["animated"]; cur["animated"] = {**an, "jaw": [v if k in keep else -1 for k, v in enumerate(an["jaw"])], "jaw_steady": True}
+                        if sum(1 for v in cur["animated"]["jaw"] if v >= 0) < 3: cur["animated"]["jaw"] = an["jaw"]
+                        _save(items)
+            except Exception: pass                                              # noqa: BLE001
+        if a.get("mode") == "character" and a.get("rows", 1) > 1 and "jaw" not in a and not a.get("jaw_failed"):
+            try: measure_jaw(it["id"], call); done += 1
+            except ai.AIError: break                                            # no key, offline, a busy service: it keeps its old loop, and the next video tries again
+            except Exception:                                                   # noqa: BLE001 — an odd picture: it keeps its old loop for good
+                with _lock:
+                    items = listing(); cur = next((i for i in items if i["id"] == it["id"]), None)
+                    if cur: cur["animated"] = {**cur["animated"], "jaw_failed": True}; _save(items)
+    return done
+
+
+SPRITE_TAG = re.compile(r'<span\b[^>]*\bclass="h2m-sprite h2m-char\b[^>]*>|<span\b[^>]*\bclass="[^"]*\bh2m-sprite h2m-char\b[^>]*>')
+
+
+def page_jaws(page, measure=False, call=None):
+    """{image id: {jaw: how open the jaw is in each frame, free: whether any frame may be shown}} for the talking characters in a page, from
+    the pictures the page itself carries: a module made on another computer has its own Spotter, whose frames aren't this library's. Each
+    picture is measured once (with `measure`; needs an API key) and remembered. `jaw` is empty for one made from a clip that hasn't been
+    measured: guessing would open the mouth when the voice is quiet, so it keeps its plain loop."""
+    from html2mp4 import ai, cli
+    out, store = {}, cli.CACHE / "jaws"
+    for m in SPRITE_TAG.finditer(page):
+        tag = m.group(0); pic = re.search(r"h2m-pic-([\w-]+)", tag); n = re.search(r"steps\((\d+)", tag)
+        iid = pic.group(1) if pic else _attr(tag, "data-asset")
+        if not iid or iid in out or not n: continue
+        n, at = int(n.group(1)), page.find(f".h2m-pic-{iid}{{") if pic else m.start()
+        uri = re.compile(r"url\([\"']?(data:image/[\w+.-]+;base64,([A-Za-z0-9+/=]+))").search(page, max(0, at))
+        if not uri: continue
+        key = hashlib.sha256(f"{n}:{uri.group(1)}".encode()).hexdigest()[:24]; f = store / f"{key}.json"
+        it = get(iid); an = (it or {}).get("animated") or {}; jaw = None
+        if an.get("frames") == n and data_uri(it) == uri.group(1):
+            jaw = an.get("jaw")
+        if not jaw and n == DRAWN_FRAMES: out[iid] = {"jaw": jaw_table("character", n), "free": False}; continue
+        if not jaw and f.exists(): jaw = json.loads(f.read_text())
+        if jaw is None and measure:
+            try:
+                sheet = Image.open(io.BytesIO(base64.b64decode(uri.group(2)))).convert("RGBA"); w, h = sheet.width // n, sheet.height // 2
+                jaw = measure_row([sheet.crop((k * w, h, k * w + w, h * 2)) for k in range(n)], call)[0]
+            except ai.AIError: jaw = None                                        # no key, offline: the next video tries again
+            except Exception: jaw = []                                           # noqa: BLE001 — an odd picture: not looked at again
+            if jaw is not None: store.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(jaw))
+        out[iid] = {"jaw": jaw or [], "free": bool(jaw)}
+    return out
+
+
+def refresh_jaws(page):
+    """The page's talking characters with what is known now about their mouths (pages made earlier carry none, or a guess)."""
+    known = page_jaws(page)
+    def one(m):
+        tag = m.group(0); pic = re.search(r"h2m-pic-([\w-]+)", tag); j = known.get(pic.group(1) if pic else _attr(tag, "data-asset"))
+        if j is None: return tag
+        tag = re.sub(r'\sdata-jaw="[^"]*"|\sdata-jawfree(?:="[^"]*")?', "", tag)
+        return tag if not j["jaw"] else tag[:-1] + f' data-jaw="{",".join(f"{x:.2f}" for x in j["jaw"])}"' + (" data-jawfree>" if j["free"] else ">")
+    return SPRITE_TAG.sub(one, page) if known else page
+
+
 def asset_ids(html): return [m.group(2) for m in ASSET_TAG.finditer(html or "")]
 
 
@@ -577,6 +725,7 @@ def resolve(html, lookup=None, clips=None, defs=None):
         cls, style = _attr(attrs, "class"), _attr(attrs, "style")          # either quote style (a second class="" would be ignored by the browser)
         rest = re.sub(r'\s(?:class|style)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', "", " " + attrs).strip()
         mode = {"talk": "h2m-talk", "character": "h2m-char"}.get(an.get("mode"), "h2m-loop")
+        jaw = ",".join(f"{x:.2f}" for x in jaw_table(an.get("mode"), n, an.get("jaw"))); jaw_attr = (f' data-jaw="{jaw}"' + (" data-jawfree" if an.get("jaw") else "")) if jaw else ""
         css = (f"aspect-ratio:{it['w']}/{it['h']};{picture()}background-size:{n * 100}% {an.get('rows', 1) * 100}%;"
                f"animation-duration:{n / an['fps']:.3f}s;animation-timing-function:steps({n},jump-none);" + (style or ""))
         who = it.get("speaker"); used = sorted((clips or {}).get(who, ())) if who else []
@@ -590,9 +739,9 @@ def resolve(html, lookup=None, clips=None, defs=None):
                            f'disablepictureinpicture></video>' for k in used)
             outer = f"aspect-ratio:{it['w']}/{it['h']};" + (style or "")
             return (f'<span role="img" aria-label="{alt}" data-asset="{iid}" class="h2m-actor{(" " + cls) if cls else ""}" style="{outer}"{(" " + rest) if rest else ""}>'
-                    f'<span class="h2m-sprite {mode}{(" " + pic_class) if pic_class else ""}" data-speaker="{_html.escape(who, quote=True)}" style="{inner_css}"></span>{vids}</span>')
+                    f'<span class="h2m-sprite {mode}{(" " + pic_class) if pic_class else ""}" data-speaker="{_html.escape(who, quote=True)}"{jaw_attr} style="{inner_css}"></span>{vids}</span>')
         klass = f"h2m-sprite {mode}" + (f" {pic_class}" if pic_class else "") + (f" {cls}" if cls else "")
-        return f'<span role="img" aria-label="{alt}" data-asset="{iid}" class="{klass}" style="{css}"{(" " + rest) if rest else ""}></span>'
+        return f'<span role="img" aria-label="{alt}" data-asset="{iid}" class="{klass}"{jaw_attr} style="{css}"{(" " + rest) if rest else ""}></span>'
 
     return ASSET_TAG.sub(one, html or ""), missing
 
@@ -910,6 +1059,10 @@ MOTIONS = {  # built-in motions of the character's picture: name -> seconds. The
     "jump": 1.1, "hop": 0.6, "nod": 1.1, "shake": 1.2, "bounce": 1.4, "wiggle": 1.2, "spin": 1.2,
 }
 SYNONYMS = {  # canonical action -> words or phrases that mean it
+    "pant": "pants panting tongue",
+    "dance": "dances dancing trot trots prance prances",
+    "excited": "excitedly thrilled overjoyed",
+    "big laugh": "hysterically guffaw guffaws",
     "wave": "wave waves waving hello hi hey greet greets greeting goodbye bye welcome",
     "wink": "wink winks winking",
     "laugh": "laugh laughs laughing giggle giggles chuckle chuckles lol haha laughter",
@@ -956,8 +1109,10 @@ def match_actions(text, available):
         keys = set(SYNONYMS.get(act, "").split()) | {act.lower(), act.lower() + "s", act.lower() + "ing"}
         pos = [i for i, w in enumerate(words) if w in keys]
         for phrase in [x for x in keys if " " in x]:
-            if f" {phrase} " in joined: pos.append(joined.index(f" {phrase} "))
+            if f" {phrase} " in joined: pos.append(len(joined[:joined.index(f" {phrase} ")].split()))
         if pos: found.append((min(pos), act))
+    named = [a for _, a in found if " " in a and f" {a} " in joined]        # "big laugh" is that action, not a laugh as well
+    found = [(p, a) for p, a in found if a in named or not any(set(n.split()) & ({a} | set(SYNONYMS.get(a, "").split())) for n in named)]
     # words that name one thing must not also pick a loose neighbour: "wiggle his tail" is a wag (wag mentions tail), not a wiggle,
     # when the character has a wag clip; so when two actions answer the same word, the character's own clip wins
     ordered = [a for _, a in sorted(found)]
@@ -1488,13 +1643,20 @@ def import_bundle(raw):
     notes, new = [], {}
     with _lock:
         items = listing(); first = None
+        # the same character (he speaks as the same name and was cut from the same camera frame, so his clips line up): only what it can't do yet is added
+        src = next(e for e, _ in loaded if e["id"] == m["main"]); acts = src.get("actions") or {}
+        own = next((i for i in items if (i.get("animated") or {}).get("mode") == "character" and src.get("crop") and i.get("crop") == src["crop"] and i.get("frame") == src.get("frame")
+                    and (i.get("speaker") or "").casefold() == str(src.get("speaker") or "—").casefold()), None)
+        more = {str(k)[:24]: v for k, v in acts.items() if own and k not in (own.get("actions") or {}) and any(e["id"] == v for e, _ in loaded)}
+        if more:
+            loaded = [(e, d) for e, d in loaded if e["id"] in more.values()]
         for e, data in loaded:                                                   # new ids and names first, so references can be remapped
             taken = items + list(new.values())                                         # (each pending item has an id and a name)
             name = _unique_name(str(e.get("name") or "Character")[:60], taken)
             base = _unique_id(name, taken)
             new[e["id"]] = {"id": base, "name": name}
         main_old = m["main"]
-        if any((i.get("speaker") or "").casefold() == str((next(e for e, _ in loaded if e["id"] == main_old).get("speaker")) or "—").casefold() for i in items):
+        if not more and any((i.get("speaker") or "").casefold() == str((next(e for e, _ in loaded if e["id"] == main_old).get("speaker")) or "—").casefold() for i in items):
             notes.append("There is already a character that speaks as the same name. Both are in the library: remove one, or give one a different “Speaks as”.")
         for e, data in loaded:
             n = new[e["id"]]; ext = pathlib.PurePosixPath(e["file"]).suffix.lower()
@@ -1503,7 +1665,8 @@ def import_bundle(raw):
             clean = {k: v for k, v in clean.items() if v is not None}
             if clean.get("kind") not in KINDS: clean["kind"] = "other"
             if "parent" in clean: clean["parent"] = new.get(clean["parent"], {}).get("id")
-            if "action_of" in clean: clean["action_of"] = new.get(clean["action_of"], {}).get("id")
+            if more: clean["action_of"] = own["id"]; clean.pop("parent", None)
+            elif "action_of" in clean: clean["action_of"] = new.get(clean["action_of"], {}).get("id")
             if "actions" in clean: clean["actions"] = {str(k)[:24]: new[v]["id"] for k, v in (clean["actions"] or {}).items() if v in new}
             clean = {k: v for k, v in clean.items() if v is not None or k not in ("parent", "action_of")}
             _dir().mkdir(parents=True, exist_ok=True)
@@ -1512,5 +1675,8 @@ def import_bundle(raw):
                     "transparent": bool(e.get("transparent")), "format": ext.lstrip("."), "w": int(e.get("w", 0)), "h": int(e.get("h", 0))}
             items.append(item)
             if e["id"] == main_old: first = item
+        if more:
+            own.setdefault("actions", {}).update({k: new[v]["id"] for k, v in more.items()}); first = own
+            notes.append(f"You already had {own['name']}, so only what was new was added: {', '.join(more)}. The voice and everything else stayed as it was.")
         _save(items)
     return first, notes

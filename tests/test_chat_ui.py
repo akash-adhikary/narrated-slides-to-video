@@ -3,7 +3,7 @@ import json, socket, threading, time
 import pytest
 import uvicorn
 from playwright.sync_api import sync_playwright
-from html2mp4 import ai, config, projects, studio
+from html2mp4 import __version__, ai, config, projects, studio
 
 DRAFT = "Title: Onboarding Basics\nSubtitle: Week one\nSay: Welcome aboard.\n\n## Your first day\nShow: Meet your buddy · Set up your laptop\nNote: a flow of two steps\nSay: On day one you meet your buddy.\nSay: Then you set up your laptop.\n"
 
@@ -50,6 +50,7 @@ def bare(app):
     """The Write page as a visitor first sees it: no module open yet."""
     with sync_playwright() as p:
         b = p.chromium.launch(); pg = b.new_page(viewport={"width": 1100, "height": 800})
+        pg.add_init_script(f"localStorage.setItem('h2m-seen-version', '{__version__}')")       # What's new has been read: it opens over the page once per version
         pg.goto(app + "/#write"); pg.wait_for_selector("#wStart")
         yield pg
         b.close()
@@ -462,3 +463,36 @@ def test_the_script_editor_colours_folds_and_stays_in_step_with_the_script(page)
     assert page.evaluate("scriptEditor.state.doc.toString()") == "Title: Set from outside\n"
     page.evaluate("document.querySelector('#wScript').readOnly = true")
     assert page.evaluate("scriptEditor.state.readOnly") is True
+
+
+# ---------------------------------------------------------------- pictures on words, map hints, modules made elsewhere
+def test_a_map_asked_for_in_a_note_gets_a_hint_until_the_map_line_is_there(bare):
+    write = lambda t: bare.evaluate("t => { const b = document.querySelector('#wScript'); b.value = t; b.dispatchEvent(new Event('input', {bubbles: true})); }", t)
+    base = "Title: Offices\n\n## Where we are\n%sSay: We are in London.\n"
+    write(base % "Note: a simple world map\n"); bare.wait_for_selector("#wHints:not([hidden])", state="attached")
+    assert "Map:" in bare.text_content("#wHints")
+    write(base % "Map: London, United Kingdom\nNote: a simple world map\n"); bare.wait_for_selector("#wHints[hidden]", state="attached")
+    write(base % 'Image: Office @ "in Paris"\n'); bare.wait_for_selector("#wStatus.err", state="attached")
+    assert "in Paris" in bare.text_content("#wStatus")
+
+
+def test_a_module_made_elsewhere_opens_and_plays_in_the_studio(bare, tmp_path):
+    from test_htmlimport import WITH_PLAYER
+    errors = []; bare.on("pageerror", lambda e: errors.append(str(e)))
+    f = tmp_path / "course.html"; f.write_text(WITH_PLAYER)
+    bare.set_input_files("#wImport", str(f)); bare.wait_for_selector("#rvSlides button", timeout=20000)
+    fr = bare.frame_locator("#rvFrame"); fr.locator("#play").wait_for(timeout=20000)
+    assert fr.locator("#play").count() == 1 and fr.locator("#stage").count() == 1
+    fr.locator("#play").click(); bare.wait_for_timeout(800)
+    assert not errors
+
+
+def test_report_a_problem_can_be_read_first_and_saves_one_file(bare):
+    new_module(bare, "Broken one")
+    bare.click("#rpOpen"); bare.wait_for_selector("#rpDlg[open]"); assert "Broken one" in bare.text_content("#rpFor")
+    bare.fill("#rpNote", "The pause is missing"); bare.click("#rpSee summary")
+    bare.wait_for_function("() => document.querySelector('#rpText').textContent.includes('The pause is missing')")
+    with bare.expect_download() as d: bare.click("#rpSave")
+    assert d.value.suggested_filename.startswith("Broken one problem report") and d.value.suggested_filename.endswith(".zip")
+    bare.wait_for_function("() => document.querySelector('#rpState').textContent.includes('Saved')")
+

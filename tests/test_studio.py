@@ -1,3 +1,4 @@
+import pathlib
 import re
 import time
 import pytest
@@ -423,3 +424,43 @@ def test_a_characters_voice_can_be_chosen_for_one_video(client, monkeypatch, tmp
     html = tmp_path / "m.html"; html.write_text(page)
     with pytest.raises(RuntimeError): cli.convert(html, tmp_path / "o.mp4", voice="af_heart", music="none", cast={"Spotter": "gq:troy|2|1"})
     assert seen[-1] == {1: "gq:troy|2|1", 2: "gq:troy|2|1", 3: "gq:daniel|2|1"}
+
+
+def test_whats_new_matches_this_version(client):
+    """The What's new window shows this version's notes (shown once after an update): the notes and the version never drift apart."""
+    from html2mp4 import __version__
+    w = client.get("/api/whatsnew").json()
+    assert w["version"] == __version__ == w["studio"] and w["sections"] and all(len(i) == 2 and all(i) for s in w["sections"] for i in s["items"])
+    assert f"## [{__version__}]" in (pathlib.Path(studio.__file__).parents[2] / "CHANGELOG.md").read_text()
+
+
+def test_the_studio_voice_preview_never_uses_a_paid_voice(monkeypatch):
+    monkeypatch.setattr(studio.config, "narrator_voice", lambda: "gq:hannah")
+    assert studio.narration_voice() == studio.config.KOKORO_DEFAULT
+    scenes = studio.preview_scenes([{"chunks": ["a", "b"], "voices": {1: "gq:austin", 0: "bm_daniel"}}, {"chunks": ["c"]}])
+    assert scenes[0]["voices"][1] == studio.cli.join_voice("am_puck", 0, 1.10) and scenes[0]["voices"][0] == "bm_daniel"
+    assert not studio.cloudvoice.online(scenes[0]["voices"][1])
+
+
+def test_the_studio_voice_uses_the_real_voice_only_when_it_is_already_saved(client, monkeypatch, tmp_path):
+    """Listening while writing never spends a paid voice: voices on this computer stand in. Once a video has been made, its clips are
+    there and cost nothing, so the real voices are heard. A page that started with one of them keeps it."""
+    import numpy as np, soundfile as sf
+    from html2mp4 import cli
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache"); (tmp_path / "cache" / "tts").mkdir(parents=True)
+    monkeypatch.setattr(studio.config, "narrator_voice", lambda: "gg:Puck")
+    page = ('<div id="stage"><div id="s1"></div></div><script>var voices = {"Owl": "gq:daniel|2|1"};\nvar scenes = [\n'
+            '  {id:\'s1\', who:{"1": "Owl"}, chunks:["Hi.", "Hoot."]}\n];</script>')
+    monkeypatch.setattr(studio.projects, "get", lambda pid: {"current": 1}); monkeypatch.setattr(studio.projects, "version_html", lambda pid, v: page)
+    plan = studio.narration_plan("x", None)
+    assert plan[4] == "am_michael" and not studio.cloudvoice.online(plan[0][0]["voices"][1])                  # a man's voice stands in for a man's
+    for f in studio.narration_plan("x", None, real=True)[3][0]: sf.write(f, np.zeros(2400, np.float32), 24000); f.with_suffix(".json").write_text("[]")
+    plan = studio.narration_plan("x", None)
+    assert plan[4] == "gg:Puck" and plan[0][0]["voices"][1] == "gq:daniel|2|1"
+    assert "real=1" in studio.narration_ready("x", None, plan)["urls"][0][0] and studio.narration_plan("x", None, real=False)[4] == "am_michael"
+
+
+def test_redesigning_one_slide_keeps_what_was_said_about_the_others():
+    p = {"current": 2, "versions": [{"n": 1, "issues": []}, {"n": 2, "issues": [{"slide": "s1", "message": "too small"}, {"slide": "s2", "message": "overlap"}, {"slide": "s3", "message": "low contrast"}]}]}
+    assert studio.kept_issues(p, ["s2"], None, []) == [{"slide": "s1", "message": "too small"}, {"slide": "s3", "message": "low contrast"}]
+    assert studio.kept_issues(p, ["s2"], {"s1": "s1", "s3": "s2", "s4": "s3"}, []) == [{"slide": "s1", "message": "too small"}, {"slide": "s3", "message": "overlap"}, {"slide": "s4", "message": "low contrast"}]

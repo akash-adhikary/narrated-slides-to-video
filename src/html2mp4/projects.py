@@ -136,6 +136,23 @@ def chat_save(pid, items):
     (folder(pid) / "chat.json").write_text(json.dumps(items[-60:]))
 
 
+def chat_log(pid, turn):
+    """Every turn with the assistant, with its time, in full (chat.json is only what the chat window shows: its last messages, emptied by New
+    chat). It stays in the module's folder, for a problem report, and goes when the module is deleted."""
+    if _read(pid) is None: return
+    with open(folder(pid) / "chat-log.jsonl", "a", encoding="utf-8") as f: f.write(json.dumps(turn, ensure_ascii=False) + "\n")
+
+
+def chat_history(pid):
+    out = []
+    try: lines = (folder(pid) / "chat-log.jsonl").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError: return out
+    for x in lines:
+        try: out.append(json.loads(x))
+        except ValueError: pass                                              # a line cut short (the Studio was closed while writing it)
+    return out
+
+
 def set_script(pid, script_text):
     p = _read(pid); p["script"] = script_text; p["draft"] = None; p["updated"] = time.time()
     _write(p); (folder(pid) / "script.txt").write_text(script_text)
