@@ -22,19 +22,51 @@ const store = {
 const STARTERS_NEW = ["Help me plan a module from scratch", "Write a 5 minute script on a topic", "I'll paste my notes"];
 const STARTERS_HAVE = ["Make it shorter", "Make the opening more engaging", "Add a closing recap slide"];
 
-/* a small, safe renderer: paragraphs, **bold**, `code` and "- " lists */
+/* a small, safe renderer for what the assistant writes: paragraphs, headings, lists (numbered, and one inside another), quotes, **bold**,
+   *italic*, `code`, and lines of a script in the editor's colours. Everything is escaped first; nothing else becomes markup. */
+const SCRIPT_LINE = /^\s*(say|show|image|map|subtitle|on[- ]screen)\s*:/i, SCRIPT_MORE = /^\s*(title|note|hold|voice)\s*:|^\s*\/\/|^##\s/i;
+function scriptLine(raw){
+  const t = raw.trim(), m = t.match(/^(?:([A-Z][\w'’-]{1,19}) (?:say|bubble|animate)|[A-Za-z][A-Za-z -]{1,12}?)\s*:/);
+  const tags = h => h.replace(/\[[^\[\]]{1,40}\]/g, x => `<span class="t">${x}</span>`);
+  if(/^##\s/.test(t)) return `<div class="slide">${esc(t)}</div>`;
+  if(/^\/\//.test(t) || !m) return `<div class="${/^\/\//.test(t) ? "dir" : ""}">${tags(esc(t)) || "&nbsp;"}</div>`;
+  const k = m[1] ? "char" : /^(show|on)/i.test(t) ? "seen" : /^(image|map)/i.test(t) ? "seen media" : /^(note|hold|voice)/i.test(t) ? "dir" : /^(title|subtitle)/i.test(t) ? "title" : "heard";
+  return `<div class="${k}"><b>${esc(m[0])}</b>${tags(esc(t.slice(m[0].length)))}</div>`;
+}
+const scriptBlock = lines => `<div class="ai-script">${lines.map(scriptLine).join("")}</div>`;
 function md(text){
-  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
-  const out = []; let list = null;
-  for(const line of String(text).split("\n")){
-    const li = line.match(/^\s*[-*•]\s+(.*)/);
-    if(li){ (list ||= []).push(`<li>${inline(li[1])}</li>`); continue; }
-    if(list){ out.push(`<ul>${list.join("")}</ul>`); list = null; }
-    if(line.trim()) out.push(`<p>${inline(line)}</p>`);
+  const inline = s => esc(s).split(/(`[^`]+`)/).map(p => /^`[^`]+`$/.test(p) ? `<code>${p.slice(1, -1)}</code>`
+    : p.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[\s(])\*([^\s*][^*]*?)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")).join("");
+  const lines = String(text).split("\n"), out = []; let n = 0;
+  const item = l => l.match(/^(\s*)(?:[-*•]|(\d{1,2})[.)])\s+(.*)/);
+  function list(depth){                                                    // consecutive items; deeper ones belong to the item above them
+    const first = item(lines[n]), num = !!first[2], rows = [];
+    while(n < lines.length){
+      const m = item(lines[n]);
+      if(!m){ if(!lines[n].trim() && lines[n + 1] && item(lines[n + 1])){ n++; continue; } break; }
+      if(m[1].length < depth || (m[1].length <= depth + 1 && !!m[2] !== num)) break;
+      if(m[1].length > depth + 1 && rows.length){ rows[rows.length - 1] += list(m[1].length); continue; }
+      rows.push(inline(m[3])); n++;
+    }
+    return `<${num ? `ol start="${+first[2]}"` : "ul"}>${rows.map(r => `<li>${r}</li>`).join("")}</${num ? "ol" : "ul"}>`;
   }
-  if(list) out.push(`<ul>${list.join("")}</ul>`);
+  while(n < lines.length){
+    const l = lines[n], h = l.match(/^\s*#{1,4}\s+(.*)/);
+    if(/^\s*```/.test(l)){                                                  // (a block still being written runs to the end)
+      const body = []; n++; while(n < lines.length && !/^\s*```/.test(lines[n])) body.push(lines[n++]); n++;
+      while(body.length && !body[body.length - 1].trim()) body.pop();
+      out.push(body.some(x => SCRIPT_LINE.test(x) || /^##\s/.test(x)) ? scriptBlock(body) : `<pre>${esc(body.join("\n"))}</pre>`); continue;
+    }
+    if(SCRIPT_LINE.test(l)){ const body = []; while(n < lines.length && (SCRIPT_LINE.test(lines[n]) || SCRIPT_MORE.test(lines[n]))) body.push(lines[n++]); out.push(scriptBlock(body)); continue; }
+    if(item(l)){ out.push(list(item(l)[1].length)); continue; }
+    if(/^\s*>/.test(l)){ const body = []; while(n < lines.length && /^\s*>/.test(lines[n])) body.push(lines[n++].replace(/^\s*>\s?/, ""));
+      out.push(body.some(x => SCRIPT_LINE.test(x)) ? scriptBlock(body) : `<blockquote>${body.filter(x => x.trim()).map(inline).join("<br>")}</blockquote>`); continue; }
+    if(l.trim()) out.push(h ? `<h6>${inline(h[1])}</h6>` : `<p>${inline(l)}</p>`);
+    n++;
+  }
   return out.join("");
 }
+const isLong = t => t.length > 420 || t.split("\n").length > 7;
 
 /* ---------- open and close ---------- */
 function setOpen(on){
@@ -70,7 +102,9 @@ const SPARK = `<svg viewBox="0 0 16 16"><path d="M8 1.5l1.4 3.9L13.5 7 9.4 8.4 8
 const designed = () => !!(W.project && W.current && W.current.versions && W.current.versions.length);
 function card(i, idx){
   if(i.kind !== "update") return "";
-  const scriptRows = (i.changes || []).map(c => `<li><span class="tag ${c.kind}">${c.kind}</span><span>${c.slide === "s0" ? "Title slide · " : ""}${esc(c.title)}</span></li>`).join("")
+  const goTo = (id, title, text) => `<button type="button" class="ai-goto" data-goto="${esc(id)}" data-title="${esc(title)}" title="Show it in the script">${text}</button>`;
+  const scriptRows = (i.changes || []).map(c => { const t = `${c.slide === "s0" ? "Title slide · " : ""}${esc(c.title)}`;
+      return `<li><span class="tag ${c.kind}">${c.kind}</span>${c.kind === "removed" || i.undone ? `<span>${t}</span>` : goTo(c.slide, c.title, t)}</li>`; }).join("")
     || (i.summary || []).map(s => `<li><span>${esc(s)}</span></li>`).join("");
   const lookRows = (i.requests || []).map(r => `<li><span class="tag look">${r.slides.length ? r.slides.map(slideTitle).join(", ") : "all slides"}</span><span>${esc(r.request)}</span></li>`).join("");
   const title = scriptRows && lookRows ? "Script and look" : lookRows ? "Change to how it looks" : "Script updated";
@@ -91,18 +125,23 @@ function render(){
   }else{
     // only things that have not been on screen yet fade in, so a streaming reply doesn't flicker as it grows
     const fresh = i => { const n = !i.shown; return n ? " new" : ""; };
+    let open = false, spoke = false;                                        // a turn: what you asked, the answer, and what came of it
     const html = C.items.map((i, k) => {
       const h = i.kind === "media" ? (typeof mediaCard === "function" ? mediaCard(i).replace('class="ai-card media"', `class="ai-card media${fresh(i)}"`) : "")
         : i.kind ? card(i, k).replace('class="ai-card"', `class="ai-card${fresh(i)}"`)
-        : i.role === "user" ? `<div class="ai-msg user${fresh(i)}">${(i.images || []).map(m => `<img class="ai-msg-img" src="${m.preview}" alt="${esc(m.name)}">`).join("")}${esc(i.text).replace(/\n/g, "<br>")}</div>`
+        : i.role === "user" ? `<div class="ai-msg user${fresh(i)}${isLong(i.text) ? (i.open ? " long" : " long cut") : ""}">${(i.images || []).map(m => `<img class="ai-msg-img" src="${m.preview}" alt="${esc(m.name)}">`).join("")}<div class="ai-said">${esc(i.text).replace(/\n/g, "<br>")}</div>${isLong(i.text) ? `<button type="button" class="ai-more" data-more="${k}" aria-expanded="${!!i.open}">${i.open ? "Show less" : "Show more"}</button>` : ""}</div>`
         : i.error ? `<div class="ai-msg err${fresh(i)}">${esc(i.text)}</div>` : i.text ? `<div class="ai-msg bot${fresh(i)}">${md(i.text)}</div>` : "";
       if(h) i.shown = true;
-      return h;
+      if(!h) return "";
+      const mine = i.role === "user", turn = mine || !open ? `${open ? "</section>" : ""}<section class="ai-turn">` : "";
+      if(turn){ open = true; spoke = false; }
+      const who = !mine && !spoke ? `<div class="ai-who">${SPARK}Assistant</div>` : ""; if(!mine) spoke = true;
+      return turn + who + h;
     }).join("");
     const replied = C.items.at(-1) && C.items.at(-1).streaming && C.items.at(-1).text;
-    log.innerHTML = html
+    log.innerHTML = html + (C.busy && !spoke && open ? `<div class="ai-who">${SPARK}Assistant</div>` : "")
       + (C.busy && !replied ? `<div class="ai-typing" aria-label="Thinking"><i></i><i></i><i></i></div>` : "")
-      + (C.busy && replied ? `<div class="ai-working"><span class="spin"></span>${esc(C.stage && C.stage !== "Replying…" ? C.stage : "Still working…")} Not done yet.</div>` : "");
+      + (C.busy && replied ? `<div class="ai-working"><span class="spin"></span>${esc(C.stage && C.stage !== "Replying…" ? C.stage : "Still working…")} Not done yet.</div>` : "") + (open ? "</section>" : "");
     const lastBot = [...C.items].reverse().find(i => i.role === "assistant" && !i.kind && !i.error);
     renderChips(!C.busy && lastBot && lastBot === C.items.filter(i => !i.kind).at(-1) && lastBot.suggestions ? lastBot.suggestions : []);
   }
@@ -235,6 +274,23 @@ async function applyCard(i){
   C.applying = false; C.stage = ""; store.save(); render();
 }
 
+// a slide named on a card: show it in the script (found by its heading, since numbers move as slides come and go)
+function showSlide(id, title){
+  const heads = [], lines = box.value.split("\n"); let at = 0;
+  for(const l of lines){ if(/^(##\s|scene\s+\d+)/i.test(l)) heads.push({at, end: at + l.length, t: l.replace(/^(##\s*|scene\s+\d+\s*[:.–—-]?\s*)/i, "").trim()}); at += l.length + 1; }
+  const h = id === "s0" ? {at: 0, end: lines[0].length} : heads.find(x => x.t === title) || heads[+id.slice(1) - 1];
+  if(!h){ toast("That slide isn't in the script any more."); return; }
+  if(innerWidth <= 640) setOpen(false);                                      // on a phone the assistant covers the script
+  const v = window.scriptEditor; (v ? v.dom : box).scrollIntoView({block: "center"});
+  if(!v){ box.focus(); box.setSelectionRange(h.at, h.end); return; }
+  const folds = []; CM.foldedRanges(v.state).between(h.at, h.end + 1, (from, to) => { folds.push(CM.unfoldEffect.of({from, to})); });
+  v.dispatch({selection: {anchor: h.at, head: h.end}, effects: [...folds, CM.EditorView.scrollIntoView(h.at, {y: "center"})]}); v.focus();
+}
+aiEl.log.addEventListener("click", e => {
+  const m = e.target.closest("[data-more]"), g = e.target.closest("[data-goto]");
+  if(m){ const i = C.items[+m.dataset.more]; i.open = !i.open; const y = aiEl.log.scrollTop; render(); aiEl.log.scrollTop = y; }
+  if(g) showSlide(g.dataset.goto, g.dataset.title);
+});
 aiEl.log.addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if(!b) return;
   const i = C.items[+b.closest(".ai-card").dataset.i];

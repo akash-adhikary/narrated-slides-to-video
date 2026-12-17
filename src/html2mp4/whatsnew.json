@@ -23,6 +23,7 @@
         ["Add a slide from \"Ask for a change\"", "Say where it goes and what it's about; Claude writes it in your tone and designs only that slide."],
         ["The script language guide", "Every line type, marker and rule in one place (docs/script-language.md)."],
         ["Open slides made elsewhere", "A narrated HTML page written in a Claude chat opens in Write, with its slides kept as they are."],
+        ["A chat that is easier to read","Shorter replies, script lines in colour, and a click on a changed slide takes you to it."],
         ["You can see what the assistant is doing", "A Reply → Script → Slides bar over the script until everything is done."]
       ]
     },

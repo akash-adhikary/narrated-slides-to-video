@@ -28,6 +28,7 @@ The highlights, in plain words, are in the Studio's **What's new** (src/html2mp4
 - **Narration written as JSON, or laid out differently, wasn't read.** Any layout of the `scenes` list now works.
 
 ### Added
+- **The assistant's conversation is easier to read.** A plain background, each question grouped with its answer, formatted replies (lists, headings, quotes), script lines in the editor's colours, and long messages folded behind Show more. Click a changed slide on a card to go to it in the script. Replies are also shorter.
 - **Report a problem**, in the header: one file with the conversation, the script and its versions, and recent errors, to send to whoever looks after the Studio. It can be read before saving, nothing is sent anywhere, and keys, embedded pictures and the user name are taken out. Every turn with the assistant is now kept with its time, in the module's folder on this computer, also after New chat; deleting the module deletes it.
 - **A character's action can have a name of several words** ("big laugh"), and it no longer also plays the shorter one ("laugh").
 - **Spotter's mouth follows his voice.** The loudness of each moment opens and shuts it, on frames that keep his head facing the viewer. Each mouth position lasts three frames, so his tail doesn't twitch. A character made from a clip has its talking frames looked at once by Claude (a cent or so), the first time it is in a video. Videos are recorded again once.
