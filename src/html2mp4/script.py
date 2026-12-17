@@ -72,6 +72,7 @@ class Module:
     intro_shown: list = dataclasses.field(default_factory=list)
     intro_delivery: dict = dataclasses.field(default_factory=dict)
     feel: str = ""                                            # the feeling of the whole video, for every slide without its own
+    companion: str = ""                                       # a character that keeps the viewer company: small, in the corner of every slide it isn't already on
 
     @property
     def sentences(self): return len(self.intro) + sum(len(s.say) for s in self.slides)
@@ -82,11 +83,12 @@ class Module:
     def to_dict(self): return dataclasses.asdict(self)
 
 
-MARKER = re.compile(r"^(title|subtitle|say|show|note|hold|image|map|feel)\s*:\s*(.*)$", re.I)
+MARKER = re.compile(r"^(title|subtitle|say|show|note|hold|image|map|feel|companion)\s*:\s*(.*)$", re.I)
 # The sequence of a slide, written between its Say: lines: "Show now: old chart", "Hide: old chart", "Highlight: new chart" happen exactly there,
 # and a [pause 2s] on a line of its own is a silence there. They are kept with what characters do between sentences (`acts`), with no "who".
-BEAT = re.compile(r"^(show now|hide|highlight)\s*:\s*(.*)$", re.I)
-BEAT_SECONDS = {"show": 0.5, "hide": 0.5, "highlight": 0.3}
+BEAT = re.compile(r"^(show now|hide|highlight|focus)\s*:\s*(.*)$", re.I)
+FOCUS_OFF = ("off", "none", "everything", "all", "whole-slide", "the-whole-slide")       # "Focus: off": the camera goes back to the whole slide
+BEAT_SECONDS = {"show": 0.5, "hide": 0.5, "highlight": 0.3, "focus": 0.7}
 BEAT_TOGETHER = 0.12                    # several things shown (or hidden) one after another, with nothing in between, go almost together
 
 
@@ -99,6 +101,11 @@ def beat_parts(do):
     """('show' | 'hide' | 'highlight' | 'wait', name or seconds) of a beat kept in `acts`."""
     op, _, what = do.partition(": ")
     return op, float(what) if op == "wait" else what
+
+
+def beat_names(slide):
+    """{key: name} of everything on a slide that the script times (what needs a data-beat)."""
+    return {beat_key(x): x for _, op, x in beats(slide) if not (op == "focus" and x == "off")}
 
 
 def beats(slide, waits=False):
@@ -114,6 +121,7 @@ def _beat_line(line, m, slide, n):
         names = [x for x in names if beat_key(x)]
         if slide is None: raise ScriptError(f"Line {n}: '{b.group(1)}:' belongs under a '## Slide title'.")
         if not names: raise ScriptError(f"Line {n}: '{b.group(1)}:' needs what to {op}, like “{b.group(1)}: old chart”.")
+        if op == "focus": names = ["off" if beat_key(names[0]) in FOCUS_OFF else names[0]]
         for x in names: slide.acts.append({"at": len(slide.say), "who": "", "do": f"{op}: {x}"})
         return True
     tags = TAG.findall(line)
@@ -339,6 +347,9 @@ def parse(text, title=None, subtitle=None):
         mk = MARKER.match(line)
         if mk:
             kind, value = mk.group(1).lower(), mk.group(2).strip()
+            if kind == "companion":
+                if slide is not None: raise ScriptError(f"Line {n}: 'Companion:' goes at the top, before the first slide.")
+                m.companion = value[:40]; last = None; continue
             if kind == "feel": setattr(slide or m, "feel", value[:160]); last = None; continue
             if kind in ("title", "subtitle"):
                 if slide is not None: raise ScriptError(f"Line {n}: '{kind.title()}:' goes at the top, before the first slide.")

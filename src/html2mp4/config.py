@@ -122,6 +122,17 @@ HOLDS = {"standard": 0.0, "comfortable": 1.5, "relaxed": 3.0}     # extra second
 def motion(): return load().get("motion", "lively")
 
 
+TRANSITIONS = ("push", "zoom", "fade")                           # how one slide gives way to the next
+
+
+def transition(): return load().get("transition") if load().get("transition") in TRANSITIONS else "push"
+
+
+def set_transition(value):
+    if value not in TRANSITIONS: raise ValueError("transition must be push, zoom or fade")
+    data = load(); data["transition"] = value; save(data)
+
+
 def hold(): return load().get("hold", "standard") if load().get("hold") in HOLDS else "standard"
 
 

@@ -42,7 +42,7 @@ class FakeClaude:
             elif kind == "revise": ids = [x.strip() for x in re.search(r"from: ([^.]*)\.", text).group(1).split(",")]
             else: ids = [x.strip() for x in re.search(r"Return one entry for each of: ([^.]*)\.", text).group(1).split(",")]
             with self.lock:
-                answer = {"slides": [(self.fixes[i].pop(0) if kind == "fix" else self.designs.get(i) or simple(i)) for i in ids]}
+                answer = {"slides": [(self.fixes[i].pop(0) if kind == "fix" and self.fixes.get(i) else self.designs.get(i) or simple(i)) for i in ids]}
         if on_text: on_text(json.dumps(answer, separators=(",", ":")))
         class U: input_tokens, output_tokens = 1000, 500
         return answer, U()

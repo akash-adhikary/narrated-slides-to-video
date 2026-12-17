@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **The Studio watches the slides before you do.** A new design is checked the way a viewer sees it: a screen that sits still while the voice carries on, a heading left alone, a mostly empty slide, real content in the smallest type, a screenshot too small to read, and a `Note:` that wasn't followed. Claude then improves what was found, for up to two rounds. On the Welcome module the still time it measures went from 64 seconds to 0. **Check it** under the slides runs the same check on any module for free, and **Improve with Claude** fixes what it finds.
+- **A camera.** `Focus: name` in a script moves in on that thing until `Focus: off`; the designer can also mark a screenshot, map or chart so the camera moves in while its sentence is said.
+- **Slides change with a movement** (slide across, zoom through, or the old fade): Settings > Motion.
+- **`Companion: Spotter`** at the top of a script keeps a character small in the corner of every slide it isn't already on, reacting once a slide. Nothing waits for it.
+- **Captions printed into the video** (Create > Captions > Always visible), for places that play videos muted.
 - **Search and folding in the media library.** Settings > Media library can be folded away, its groups (characters, photos, logos, each pack) fold on their own, and a search finds things by name, company, type or description. **Insert image** has the same search.
 - **Two fallback Google keys** (Settings > Voice), from projects with billing on. They take over in order when the first key has nothing left today, with the same voice, under one monthly limit. A key on the free plan is recognised when it is saved, and Usage shows what they have cost.
 - **Picture packs** ([docs](docs/packs.md)): a shared folder of pictures, such as customer logos, that the Studio adds to the media library by itself. The assistant lists them compactly, so a big pack doesn't crowd out your own pictures.

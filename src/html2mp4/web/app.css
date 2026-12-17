@@ -962,3 +962,7 @@ body[data-viewing] .script-editor{opacity:.8}
 
 .gf-slot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}.gf-slot>b{width:24px;height:24px;border-radius:50%;background:var(--line-2);color:var(--muted);font-size:12.5px;display:grid;place-items:center;flex:none}
 .gf-slot .key-form{flex:1;margin:0;min-width:260px}.gf-slot .key-status{flex:1;margin:0}.gf-err{flex:1 1 100%;padding:9px 12px;border-radius:10px;background:var(--err-soft);color:var(--err);font-size:13px;line-height:1.5}.gf-err[hidden]{display:none}
+
+.watch{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;margin:12px 0;padding:14px 16px;border:1px solid var(--line);border-radius:14px}
+.watch small{display:block;color:var(--muted);font-size:13px;margin-top:2px}.watch [hidden]{display:none}
+.watch ul{grid-column:1/-1;margin:4px 0 0;padding-left:18px;font-size:13.5px;line-height:1.5}.watch li{margin:4px 0}

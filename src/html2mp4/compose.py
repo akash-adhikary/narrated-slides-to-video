@@ -89,7 +89,16 @@ html,body{{height:100%;background:#000;overflow:hidden}}
   font-family:var(--bfont);transform-origin:center center}}
 .slide{{position:absolute;inset:0;opacity:0;visibility:hidden;transform:scale(1.025);transition:opacity .7s ease,transform 1s cubic-bezier(.2,.7,.2,1)}}
 .slide.active{{opacity:1;visibility:visible;transform:none}}
-.slide-body{{position:absolute;left:80px;right:80px;top:64px;bottom:96px}}
+/* changing slides: the old one leaves to the left as the new one arrives from the right (or grows into the next), instead of a cut */
+html[data-transition] .slide{{transition:opacity .34s ease,transform .8s cubic-bezier(.5,0,.2,1),visibility .34s linear}}
+html[data-transition] .slide.active{{transition:opacity .6s ease .14s,transform .9s cubic-bezier(.16,.8,.2,1),visibility 0s linear}}
+html[data-transition=push] .slide{{transform:translateX(220px)}} html[data-transition=push] .slide.past{{transform:translateX(-220px)}}
+html[data-transition=zoom] .slide{{transform:scale(.86)}} html[data-transition=zoom] .slide.past{{transform:scale(1.16)}}
+html[data-transition] .slide.active{{transform:none}}
+.slide-body{{position:absolute;left:80px;right:80px;top:64px;bottom:96px;transform-origin:0 0;transition:transform .95s cubic-bezier(.5,0,.15,1)}}
+.slide-foot{{transition:opacity .5s ease}} .slide.h2m-zoomed .slide-foot{{opacity:0}}
+.slide.h2m-zoomed [data-c].on:not(.h2m-focus):not(:has(.h2m-focus)):not(.h2m-focus *){{opacity:.1;transition:opacity .6s ease var(--late,0s)}}
+.h2m-companion{{position:absolute;left:12px;bottom:10px;width:92px;z-index:3}} .h2m-companion > *{{width:100%}}
 [data-c]{{opacity:0;transform:translateY(14px);transition:opacity .7s ease var(--d,0s), transform .7s cubic-bezier(.2,.7,.2,1) var(--d,0s), filter .7s ease var(--d,0s), clip-path .8s cubic-bezier(.4,0,.2,1) var(--d,0s)}}
 [data-c].on{{opacity:1;transform:none;filter:none}}
 h1,h2,h3{{font-family:var(--hfont);font-weight:600;letter-spacing:-.02em;line-height:1.1}}
@@ -288,7 +297,7 @@ def basic_slide(slide):
     attrs = [f'data-c="{c}"' + (f' data-cue="{esc(x)}"' if sp is not None else "") + (f' data-d="{d:g}"' if d else "")
              for x, c, d, sp in zip(items, cue, stagger, spoken_in)]
     first = {}
-    for _, op, x in beats: op != "highlight" and first.setdefault(script.beat_key(x), op)
+    for _, op, x in beats: op not in ("highlight", "focus") and first.setdefault(script.beat_key(x), op)
     attrs = [(f'data-c="0" data-beat="{script.beat_key(x)}"' if first.get(script.beat_key(x)) == "show" else f'{a} data-beat="{script.beat_key(x)}"') if script.beat_key(x) in keys else a
              for x, a in zip(items, attrs)]
     if len(items) <= 6 and all(len(x) <= 60 for x in items):
@@ -321,19 +330,40 @@ function h2mByWord(slide, c){
   });
   return n > 1 || (n === 1 && other);
 }
-function h2mStarts(e, beats){ var k = e.getAttribute('data-beat'); if (!k) return ''; for (var i = 0; i < beats.length; i++) if (beats[i].key === k && beats[i].op !== 'highlight') return beats[i].op; return ''; }
+function h2mStarts(e, beats){ var k = e.getAttribute('data-beat'); if (!k) return ''; for (var i = 0; i < beats.length; i++) if (beats[i].key === k && beats[i].op !== 'highlight' && beats[i].op !== 'focus') return beats[i].op; return ''; }
 function h2mPlace(e, beats, ci, done){          // is it on screen at sentence `ci`, once `done` of the slide's beats have happened?
   var on = +e.getAttribute('data-c') <= ci, k = e.getAttribute('data-beat'), hi = false, last = '';
   if (k) {
     if (h2mStarts(e, beats) === 'show') on = false;
     for (var i = 0; i < beats.length && i < done; i++) {
       if (beats[i].op === 'highlight') { last = beats[i].key; continue; }
+      if (beats[i].op === 'focus') continue;
       if (beats[i].key === k) on = beats[i].op === 'show';
     }
     hi = on && last === k;
   }
   e.classList.toggle('on', on); e.classList.toggle('h2m-hi', hi);
   return on;
+}
+// The camera: "Focus: name" moves in on that thing until the next Focus (or "Focus: off"); an element with data-focus gets the same by itself, for the
+// rest of its own sentence. Positions are read from the layout, so a zoom in progress never disturbs the next one.
+function h2mCamera(slide, beats, ci, done){
+  var body = slide.querySelector('.slide-body'); if (!body) return;
+  var el = null, key = '', late = 0;
+  for (var i = 0; i < beats.length && i < done; i++) if (beats[i].op === 'focus') key = beats[i].key;
+  if (key && key !== 'off') el = body.querySelector('[data-beat="' + key + '"].on');
+  if (!el && !key) [].forEach.call(body.querySelectorAll('[data-focus].on'), function(e){
+    if (+e.getAttribute('data-c') === ci && !e.hasAttribute('data-beat')) { el = e; late = (parseFloat(e.style.getPropertyValue('--d')) || 0) + 0.9; } });
+  [].forEach.call(body.querySelectorAll('.h2m-focus'), function(e){ if (e !== el) e.classList.remove('h2m-focus'); });
+  if (!el) { slide.classList.remove('h2m-zoomed'); body.style.transitionDelay = '0s'; body.style.transform = ''; return; }
+  var box = el; while (box && box.offsetWidth === undefined) box = box.parentElement;                        // (a part of a drawing: the drawing)
+  var x = 0, y = 0, w = box.offsetWidth, h = box.offsetHeight, W = body.offsetWidth, H = body.offsetHeight;
+  for (var n = box; n && n !== body; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop; }
+  if (!w || !h) return;
+  var z = Math.max(1, Math.min(2.6, W * 0.94 / w, (H + 40) * 0.96 / h));
+  el.classList.add('h2m-focus'); slide.classList.add('h2m-zoomed');
+  body.style.transformOrigin = '0 0'; body.style.transitionDelay = late + 's'; body.style.setProperty('--late', late + 's');
+  body.style.transform = 'translate(' + (W / 2 - (x + w / 2) * z).toFixed(1) + 'px,' + (H / 2 + 8 - (y + h / 2) * z).toFixed(1) + 'px) scale(' + z.toFixed(3) + ')';
 }
 // Built-in motions of a character's picture (jump, nod...): u runs 0..1 over the motion; each gives [lift (of the picture's height), width, height,
 // tilt (degrees), sideways]. The page's player and the video renderer both use these, so they match frame for frame.
@@ -420,9 +450,17 @@ PLAYER_JS = r"""/*h2m:player-js*/
   // ---- characters that act. An action is a clip of the character or a built-in motion of its picture (jump, nod...); it happens between two
   // sentences, as a beat of its own: the narration waits for it. (The video follows the same rule, with the same durations.)
   var cast = {}; try { cast = JSON.parse(document.getElementById('h2m-cast').textContent) || {}; } catch (e) {}
-  var acting = null, BEATS = scenes.map(function(s){ return h2mBeats(s.id); }), BEAT_SECONDS = {show: 0.5, hide: 0.5, highlight: 0.3};
+  var acting = null, BEATS = scenes.map(function(s){ return h2mBeats(s.id); }), BEAT_SECONDS = {show: 0.5, hide: 0.5, highlight: 0.3, focus: 0.7};
   function beatsBefore(si, ci){ return BEATS[si].filter(function(b){ return b.at <= ci; }).length; }        // how many have happened once sentence `ci` starts
-  function place(si, ci, done){ [].forEach.call(document.getElementById(scenes[si].id).querySelectorAll('[data-c]'), function(e){ h2mPlace(e, BEATS[si], ci, done); }); }
+  function place(si, ci, done){ [].forEach.call(document.getElementById(scenes[si].id).querySelectorAll('[data-c]'), function(e){ h2mPlace(e, BEATS[si], ci, done); }); shoot(si, ci, done); }
+  var shot = [0, 0, 0];
+  function shoot(si, ci, done){ shot = [si, ci, done]; h2mCamera(document.getElementById(scenes[si].id), BEATS[si], ci, done); }
+  // the companion's reaction: it plays under the narration, and nothing waits for it
+  function aside(my, si, a){
+    var el = actorEl(si, a[0]), sprite = el && spriteOf(el), info = (((cast.actors || {})[a[0]] || {}).actions || {})[a[1]] || {}, t0 = performance.now();
+    if (sprite) (function tick(){ var u = (performance.now() - t0) / 1000 * rate / (info.seconds || 1), go = token === my && u < 1;
+      sprite.style.transition = go ? 'none' : ''; sprite.style.transform = go ? h2mMotion(a[1], u) : ''; if (go) requestAnimationFrame(tick); })();
+  }
   function actorEl(si, name){ var root = document.getElementById(scenes[si].id); return root && root.querySelector('[data-speaker="' + name + '"]'); }
   function actsAt(si, ci){                         // what happens before sentence `ci` of slide `si`; an action of a character that isn't on the slide is skipped
     var row = ((cast.acts || {})[scenes[si].id] || {})[ci] || [];
@@ -431,7 +469,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function spriteOf(el){ return el.classList.contains('h2m-sprite') ? el : (el.querySelector('.h2m-sprite') || el); }
   function openSlide(si){                          // a slide that opens with an action shows up with its characters, before the first sentence
     scenes.forEach(function(s, i){
-      var el = document.getElementById(s.id), was = el.classList.contains('active'); el.classList.toggle('active', i === si);
+      var el = document.getElementById(s.id), was = el.classList.contains('active'); el.classList.toggle('active', i === si); el.classList.toggle('past', i < si);
       if (i === si && !was) clipsStart(el); if (i !== si && was) clipsStop(el);
     });
     [].forEach.call(document.getElementById(scenes[si].id).querySelectorAll('[data-speaker]'), function(e){
@@ -485,7 +523,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function showStep(live){
     var si = flat[pos][0], ci = flat[pos][1], text = flat[pos][2], many = listed(si, ci); cued = [];
     scenes.forEach(function(s, i){
-      var el = document.getElementById(s.id), was = el.classList.contains('active'); el.classList.toggle('active', i === si);
+      var el = document.getElementById(s.id), was = el.classList.contains('active'); el.classList.toggle('active', i === si); el.classList.toggle('past', i < si);
       if (i === si && !was) clipsStart(el); if (i !== si && was) clipsStop(el);
       el.querySelectorAll('[data-c]').forEach(function(e){
         var c = +e.dataset.c, d = parseFloat(e.getAttribute('data-d') || 0), now = i < si || (i === si && c <= ci);
@@ -497,6 +535,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
         else e.classList.toggle('on', now);
       });
     });
+    shoot(si, ci, beatsBefore(si, ci));
     ui();
   }
   // video clips on a slide play from its start, silently, and only while the module plays (the renderer seeks them frame by frame)
@@ -504,7 +543,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function clipsStart(el){ clipsOf(el).forEach(function(v){ v.muted = true; try { v.currentTime = 0; } catch (e) {} if (playing) { var p = v.play(); if (p && p.catch) p.catch(function(){}); } }); }
   function clipsStop(el){ clipsOf(el).forEach(function(v){ v.pause(); }); }
   function clipsRun(on){ clipsOf(document.querySelector('#stage .slide.active')).forEach(function(v){ if (on) { var p = v.play(); if (p && p.catch) p.catch(function(){}); } else v.pause(); }); }
-  function reveal(e){ e.classList.add('on'); var i = cued.indexOf(e); if (i >= 0) cued.splice(i, 1); }
+  function reveal(e){ e.classList.add('on'); if (e.hasAttribute('data-focus')) shoot(shot[0], shot[1], shot[2]); var i = cued.indexOf(e); if (i >= 0) cued.splice(i, 1); }
   function revealAll(){ cued.slice().forEach(reveal); }
   function ui(){
     cap.textContent = flat[pos][2]; capbox.textContent = ccOn ? flat[pos][2] : ''; capbox.hidden = !ccOn;
@@ -638,7 +677,8 @@ PLAYER_JS = r"""/*h2m:player-js*/
   }
   function playStep(){
     token++; var my = token; clearTimers(); stopAudio();
-    var si = flat[pos][0], ci = flat[pos][1], list = actsAt(si, ci);
+    var si = flat[pos][0], ci = flat[pos][1], all = actsAt(si, ci), list = all.filter(function(a){ return a[2] !== 'along'; });
+    all.forEach(function(a){ if (a[2] === 'along') aside(my, si, a); });
     if (!list.length) return begin(my);
     var along = goesWith(si, ci, list) ? list[list.length - 1] : null;
     if (ci === 0) { if (list[0][0]) openSlide(si); else { showStep(false); place(si, 0, 0); } }       // opening on a beat: the heading is up while it waits
@@ -916,6 +956,11 @@ def voice_sex(spec):
     return "female" if "female" in d.lower() else "male" if "male" in d.lower() else ""
 
 
+def transition_attr():
+    from html2mp4 import config
+    return "" if config.transition() == "fade" else f' data-transition="{config.transition()}"'
+
+
 def scenes_js(module):
     """The narration as the page's script: `var voices` (the speakers other than the narrator and their voices, when there are any) and
     `var scenes`, one entry per slide with its sentences verbatim, its own hold, who says which sentence (`who`, by index) and how a
@@ -938,6 +983,17 @@ def scenes_js(module):
     return (head + f"var scenes = [\n{body}\n];").replace("</", "<\\/")      # "</" escaped so it can't end the script block
 
 
+REACTIONS = (("excited playful upbeat cheerful", "hop"), ("proud momentum", "bounce"), ("curious puzzled", "wiggle"))       # how a companion takes a slide, from its Feel: line
+
+
+def companion_reacts(cast, module, i, motions):
+    """The companion moves once on a slide, as its second sentence starts. Nothing waits for it: it happens under the narration ("along")."""
+    s, who = module.slides[i], module.companion; feel = (s.feel or module.feel or "").lower()
+    act = next((a for words, a in REACTIONS if any(w in feel for w in words.split())), "nod")
+    cast["actors"].setdefault(who, {"item": None, "actions": {}})["actions"][act] = {"kind": "motion", "seconds": float(motions[act])}
+    cast["acts"].setdefault(f"s{i + 1}", {}).setdefault(str(min(1, len(s.say) - 1)), []).append([who, act, "along"])
+
+
 def assemble(module, brand, slides, css="", motion="lively", project=None):
     """Build the module document. `slides` is a list of (layout_class, inner_html), one per content slide.
     `project` (script text, slide designs...) is embedded so the file can be opened again as an editable project."""
@@ -955,9 +1011,13 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
         extra = f'<img data-asset="{esc(actor["id"])}" class="title-actor" alt="{esc(who)}" data-c="0" data-d="0.4">' if actor else ""
         inner = media.resolve(extra, clips=cast["by_slide"].get("s0", {}), defs=defs)[0] if extra else ""
         sections.append(f'<section class="slide title-slide{" has-actor" if actor else ""}" id="s0">{title_slide(module, brand)}{inner}{_footer(brand, -1, 0)}</section>')
+    mate = media.actor(module.companion) if getattr(module, "companion", "") else None
     for i, (layout, inner) in enumerate(slides):
+        with_mate = mate and module.companion not in module.slides[i].cast() and f'data-asset="{mate["id"]}"' not in inner
+        if with_mate: companion_reacts(cast, module, i, media.MOTIONS)
         inner = media.resolve(inner, clips=cast["by_slide"].get(f"s{i + 1}", {}), defs=defs)[0]       # library images go into the page itself, so it travels with them
-        sections.append(f'<section class="slide {esc(layout)}" id="s{i + 1}"><div class="slide-body">{inner}</div>'
+        corner = (f'<div class="h2m-companion">' + media.resolve(f'<img data-asset="{esc(mate["id"])}" alt="{esc(module.companion)}">', clips={module.companion: set()}, defs=defs)[0] + "</div>") if with_mate else ""
+        sections.append(f'<section class="slide {esc(layout)}" id="s{i + 1}"><div class="slide-body">{inner}</div>{corner}'
                         f'{_footer(brand, i, total)}</section>')
     scene_js = scenes_js(module)
     pictures_css = "\n".join(f".h2m-pic-{k}{{background-image:url({v})}}" for k, v in defs.items())
@@ -966,7 +1026,7 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
                  if cast["acts"] else "")
     faces, covered = font_faces(brand)
     page = f"""<!DOCTYPE html>
-<html lang="en" data-motion="{'calm' if motion == 'calm' else 'lively'}">
+<html lang="en" data-motion="{'calm' if motion == 'calm' else 'lively'}"{transition_attr()}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1076,7 +1136,7 @@ def check_detailed(html_text, module):
     from html2mp4 import script
     for sid, s in zip(scene_ids(module)[1 if module.intro else 0:], module.slides):
         here = re.search(rf'<section class="slide[^"]*" id="{sid}">(.*?)</section>', html_text, re.S)
-        for k, x in {script.beat_key(x): x for _, _, x in script.beats(s)}.items():
+        for k, x in script.beat_names(s).items():
             if here and f'data-beat="{k}"' not in here.group(1):
                 problems.append((sid, f"The script shows, hides or highlights “{x}” on slide {sid}, but nothing on the slide is marked for it: give that element data-beat=\"{k}\" (and a data-c)."))
     # a character that speaks or acts on a slide must be on it: otherwise it is heard over a slide without it, and its actions are skipped

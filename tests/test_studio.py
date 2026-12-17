@@ -337,7 +337,7 @@ def test_an_old_video_reopens_with_its_settings_and_the_same_video_is_never_made
     assert not client.post("/api/jobs", json=body).json().get("reused")                         # made in a fallback voice: not it
     r = client.post(f"/api/jobs/{first['id']}/reopen").json()
     assert r["upload"]["title"] == up["title"] and r["upload"]["upload_id"] != up["upload_id"]
-    assert r["settings"] == {"voice": "af_heart", "speed": 0.9, "music": "bright-groove", "music_volume": "subtle", "quality": "1080p", "cast": {}}
+    assert r["settings"] == {"voice": "af_heart", "speed": 0.9, "music": "bright-groove", "music_volume": "subtle", "quality": "1080p", "burn": False, "cast": {}}
     studio.jobs[first["id"]]["html_path"] = str(tmp_path / "gone.html")
     assert client.post(f"/api/jobs/{first['id']}/reopen").status_code == 410
     src = inspect.getsource(cli.render_video)
@@ -370,7 +370,7 @@ def test_a_video_package_has_everything_and_opens_again_without_a_voice_service(
     assert r.status_code == 200, r.text
     got = r.json()
     assert got["clips_added"] == 1 and (cli.CACHE / "tts" / clip.name).read_bytes() == b"RIFFfake"            # no voice service needed again
-    assert got["settings"] == {"voice": "gq:hannah", "speed": 0.9, "music": "tech-pulse", "music_volume": "subtle", "quality": "1080p", "cast": {}}
+    assert got["settings"] == {"voice": "gq:hannah", "speed": 0.9, "music": "tech-pulse", "music_volume": "subtle", "quality": "1080p", "burn": False, "cast": {}}
     assert got["project"] is None and got["upload"]["title"]                       # not made in the Studio: no module, but it can be made again
     files = [("files", (f"Example/{p.relative_to(folder)}", p.read_bytes(), "application/octet-stream")) for p in folder.rglob("*") if p.is_file()]
     assert client.post("/api/packages/open", files=files).status_code == 200                                    # the folder itself

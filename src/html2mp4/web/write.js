@@ -265,6 +265,7 @@ async function openProject(pid, version){
       + o.slides.map(s => `<option value="add:${s.id}">New slide after ${num(s.id)} · ${esc(s.title)}</option>`).join("") + `</optgroup>` : "");
   if([...$("#fbScope").options].some(x => x.value === keep)) $("#fbScope").value = keep;
   fbMode();
+  if(watchReset.at !== `${p.id}/${W.version}`){ watchReset.at = `${p.id}/${W.version}`; watchReset(); }
   const total = p.versions.reduce((a, v) => a + (v.cost || 0), 0);
   $("#rvCost").textContent = total ? `Claude usage so far: about $${total.toFixed(2)}` : "";
   updateButtons();
@@ -343,6 +344,21 @@ $("#fbGo").addEventListener("click", () => {
   }
   startJob(post(`/api/projects/${W.project}/revise`, {feedback: text, scope: scope ? [scope] : []}).then(r => { $("#fbText").value = ""; return {...r, project: W.project}; }));
 });
+// how the slides watch: measured on request (free); then Claude improves what was found, as a new version
+function watchReset(){ $("#rvWatchList").hidden = true; $("#rvImprove").hidden = true; $("#rvWatchGo").hidden = false; $("#rvWatchNote").textContent = "Looks for still screens, empty space, small text and pictures nobody can read. Free."; }
+$("#rvWatchGo").addEventListener("click", async () => {
+  if(W.viewing){ toast("Go back to the current version first."); return; }
+  const b = $("#rvWatchGo"), pid = W.project, v = W.version; b.disabled = true; b.textContent = "Watching…";
+  try{
+    const r = await api(`/api/projects/${pid}/watch`); if(W.project !== pid || W.version !== v) return;
+    const n = r.issues.length, still = Math.round(r.still);
+    $("#rvWatchNote").textContent = n ? `${still} of ${Math.round(r.seconds)} seconds have nothing new on screen. ${n} thing${n > 1 ? "s" : ""} to improve on ${r.slides.length} slide${r.slides.length > 1 ? "s" : ""}.` : "Nothing to improve: something is always happening, the slides are full, and everything can be read.";
+    $("#rvWatchList").innerHTML = r.issues.map(i => `<li><b>${slideName(i.slide)}</b>: ${esc(i.message)}</li>`).join(""); $("#rvWatchList").hidden = !n;
+    $("#rvImprove").hidden = !n; $("#rvImprove").title = `Claude redesigns the slides listed, for roughly $${(0.25 + 0.3 * r.slides.length).toFixed(2)} to $${(0.5 + 0.7 * r.slides.length).toFixed(2)}. Saved as a new version.`;
+  }catch(err){ toast(err.message); }
+  finally{ b.disabled = false; b.textContent = "Check it"; }
+});
+$("#rvImprove").addEventListener("click", () => startJob(post(`/api/projects/${W.project}/improve`, {}).then(r => ({...r, project: W.project}))));
 $("#rvUse").addEventListener("click", async () => {
   if(W.viewing){ toast("Restore this version, or go back to the current one, to make a video."); return; }
   try{ const u = await post(`/api/projects/${W.project}/to-video`, {}); showUpload(u); location.hash = "#create"; toast("Slides ready. Choose a voice and music."); }

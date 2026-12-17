@@ -147,6 +147,8 @@ Note: three cards, left to right</pre>
       <aside class="rv-side"><h4>Slides</h4><ol id="rvSlides"></ol></aside>
     </div>
     <div id="rvIssues"></div>
+    <div class="watch" id="rvWatch"><div><b>How does it watch?</b><small id="rvWatchNote">Looks for still screens, empty space, small text and pictures nobody can read. Free.</small></div>
+      <button class="btn-2 sm" type="button" id="rvWatchGo">Check it</button><button class="btn sm" type="button" id="rvImprove" hidden>Improve with Claude</button><ul id="rvWatchList" hidden></ul></div>
     <div class="feedback">
       <h4>Ask for a change</h4>
       <div class="fb-row"><select id="fbScope" aria-label="Which slides"></select>
@@ -246,6 +248,13 @@ Note: three cards, left to right</pre>
         <div class="seg" id="qual" role="radiogroup" aria-label="Video quality">
           <button role="radio" data-v="1440p" aria-checked="true">Sharpest · 1440p</button>
           <button role="radio" data-v="1080p" aria-checked="false">Faster · 1080p</button>
+        </div>
+      </div>
+      <div class="row">
+        <div class="row-label">Captions<small>A captions button is always included. Print them in for places that play videos muted.</small></div>
+        <div class="seg" id="burn" role="radiogroup" aria-label="Captions">
+          <button role="radio" data-v="off" aria-checked="true">With a button</button>
+          <button role="radio" data-v="on" aria-checked="false">Always visible</button>
         </div>
       </div>
       <div class="create">
@@ -427,6 +436,12 @@ Note: three cards, left to right</pre>
       <button type="button" role="radio" data-v="calm" aria-checked="false">Calm</button>
     </div>
     <p class="fine" id="mvNote"></p>
+    <div class="seg" id="trSeg" role="radiogroup" aria-label="Changing slides">
+      <button type="button" role="radio" data-v="push" aria-checked="true">Slide across</button>
+      <button type="button" role="radio" data-v="zoom" aria-checked="false">Zoom through</button>
+      <button type="button" role="radio" data-v="fade" aria-checked="false">Fade</button>
+    </div>
+    <p class="fine">How one slide gives way to the next. Applies to slides put together from now on.</p>
   </section>
 
   <section class="card" aria-labelledby="hPace">

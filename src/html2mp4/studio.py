@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, documents, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, usage, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, documents, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, usage, verify, watch
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -132,7 +132,7 @@ def worker(lane):
                               preview_seconds=PREVIEW_SECONDS if preview else None, progress=progress,
                               cancel=cancels.setdefault(jid, threading.Event()),
                               nice=0 if preview else 10, pausable=not preview,   # full videos yield to previews
-                              hold=config.hold_seconds(), cast=job.get("cast_specs") or None)
+                              hold=config.hold_seconds(), cast=job.get("cast_specs") or None, burn=bool(job.get("burn")))
             if not preview:
                 try: make_package(folder, job, res)
                 except Exception as e: cli.log(f"couldn't finish the video's package ({type(e).__name__}: {e}); the video itself is fine")  # noqa: BLE001
@@ -353,6 +353,7 @@ class JobRequest(BaseModel):
     music: str = music_beds.DEFAULT
     music_volume: str = "balanced"
     quality: str = "1440p"
+    burn: bool = False                                # captions printed into the picture, for places that play videos muted
     cast: dict[str, str] = {}                         # a character's voice for this video ({"Spotter": "gq:troy +2"}); others keep their own
 
 
@@ -399,7 +400,7 @@ def create_job(req: JobRequest, kind: str = "video"):
     work = PREVIEW_SECONDS * 2.2 + 15 if kind == "preview" else 40 + seconds * (1.4 if req.quality == "1080p" else 2.2)
     jobs[jid] = {"id": jid, "kind": kind, "title": cli.page_title(text, htmls[0].stem), "filename": htmls[0].name,
                  "voice": req.voice, "speed": req.speed, "music": req.music, "music_arg": music_arg,
-                 "music_volume": req.music_volume, "quality": req.quality, "upload_id": req.upload_id, "voice_requested": asked or req.voice, "sig": sig, "cast": req.cast, "cast_specs": cast_specs,
+                 "music_volume": req.music_volume, "quality": req.quality, "burn": req.burn, "upload_id": req.upload_id, "voice_requested": asked or req.voice, "sig": sig, "cast": req.cast, "cast_specs": cast_specs,
                  "project": (folder / "project.txt").read_text().strip() if (folder / "project.txt").exists() else None,
                  "html_path": str(htmls[0]), "status": "queued", "progress": 0.0, "label": "Waiting to start",
                  "created": time.time(), "estimate": work}
@@ -427,7 +428,7 @@ def video_signature(text, req, music_arg):
     m = pathlib.Path(music_arg)
     track = hashlib.sha1(m.read_bytes()).hexdigest()[:12] if req.music.startswith("upload:") and m.exists() else req.music
     return hashlib.sha256(json.dumps([text, req.voice, req.speed, track, req.music_volume, req.quality, config.hold_seconds(),
-                                      sorted((req.cast or {}).items())]).encode()).hexdigest()[:24]
+                                      sorted((req.cast or {}).items()), *(["burn"] if req.burn else [])]).encode()).hexdigest()[:24]
 
 
 @app.post("/api/jobs/{jid}/reopen")
@@ -441,7 +442,7 @@ def reopen_job(jid: str):
         raise HTTPException(410, "The module this video was made from is no longer here. Open it from the Write page, or upload it again.")
     u = register_upload(src.name, src.read_bytes())
     return {"upload": u, "settings": {"voice": job.get("voice_requested") or job["voice"], "speed": job["speed"], "music": job["music"],
-                                      "music_volume": job.get("music_volume", "balanced"), "quality": job.get("quality", "1440p"), "cast": job.get("cast") or {}}}
+                                      "music_volume": job.get("music_volume", "balanced"), "quality": job.get("quality", "1440p"), "burn": bool(job.get("burn")), "cast": job.get("cast") or {}}}
 
 
 @app.get("/api/jobs/{jid}/package.zip")
@@ -477,7 +478,7 @@ def open_package(files: list[UploadFile] = File(...)):
     if imported: (UPLOADS / u["upload_id"] / "project.txt").write_text(imported["project"])
     return {"project": imported and imported["project"], "name": imported["name"] if imported else u["title"], "upload": u, "clips_added": added,
             "settings": {"voice": how.get("voice"), "speed": how.get("speed", 0.9), "music": music,
-                         "music_volume": how.get("music_volume", "balanced"), "quality": how.get("quality", "1440p"), "cast": how.get("cast") or {}}}
+                         "music_volume": how.get("music_volume", "balanced"), "quality": how.get("quality", "1440p"), "burn": bool(how.get("burn")), "cast": how.get("cast") or {}}}
 
 
 @app.get("/api/jobs")
@@ -573,7 +574,7 @@ class KeyIn(BaseModel):
 @app.get("/api/settings")
 def get_settings():
     return {"api_key": config.api_key_status(), "brand": config.brand(), "fonts": config.available_fonts(),
-            "design_quality": config.design_quality(), "motion": config.motion(), "hold": config.hold(), "voice": voice_settings(),
+            "design_quality": config.design_quality(), "motion": config.motion(), "transition": config.transition(), "hold": config.hold(), "voice": voice_settings(),
             "tone": tone_settings()}
 
 
@@ -785,6 +786,14 @@ def put_hold(body: dict):
     try: config.set_hold(body.get("value", ""))
     except ValueError as e: raise HTTPException(400, str(e))
     return {"hold": config.hold()}
+
+
+@app.put("/api/settings/transition")
+def put_transition(body: dict):
+    """How one slide gives way to the next (push, zoom or fade), for slides put together from now on."""
+    try: config.set_transition(body.get("value", ""))
+    except ValueError as e: raise HTTPException(400, str(e))
+    return {"transition": config.transition()}
 
 
 @app.put("/api/settings/motion")
@@ -1208,6 +1217,11 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
                 projects.save_version(project_id, page, prev, note or "Script edited", issues=found)
                 job.update(status="done", progress=1.0, label="Done", cost=0)
                 return
+            if mode == "improve":                         # watch the slides as they are, and let the designer improve what a viewer would notice
+                res = design.design(m, brand, reference=ref, previous=prev, progress=progress, tone=p.get("tone"), activity=activity, thought=thought, effort={"design": config.design_effort()},
+                                    motion=config.motion(), script_text=p["script"], polish="always", watching=True)
+                projects.save_version(project_id, res["html"], res["slides"], note or "Improved after watching it", cost=res["cost"], issues=res["issues"])
+                job.update(status="done", progress=1.0, label="Done", cost=round(res["cost"], 2)); return
             if mode == "basic":
                 page = compose.basic_module(m, brand, motion=config.motion(), script_text=p["script"])
                 job.update(progress=0.3, label="Checking every slide, step by step")
@@ -1215,7 +1229,7 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
                 projects.save_version(project_id, page, None, note or "Quick layout", issues=found, mode="basic")
                 job.update(status="done", progress=1.0, label="Done", cost=0)
                 return
-            res = design.design(m, brand, reference=ref, previous=prev, only=only, feedback=feedback, progress=progress, tone=p.get("tone"),
+            res = design.design(m, brand, reference=ref, previous=prev, only=only, feedback=feedback, progress=progress, tone=p.get("tone"), watching=not feedback,
                                 activity=activity, thought=thought, effort={"design": config.design_effort()},
                                 motion=config.motion(), script_text=p["script"],
                                 timing_note=(moment_note(m) + "\n" + history_note(p, only, feedback)).strip() if feedback else "")
@@ -1861,6 +1875,33 @@ def revise(pid: str, body: ReviseIn):
     if not body.feedback.strip(): raise HTTPException(400, "Write what you'd like changed.")
     projects.add_feedback(pid, body.feedback.strip(), body.scope or "all")
     return {"job": start_design(pid, only=body.scope or None, feedback=body.feedback.strip(), note=f"Feedback: {body.feedback.strip()[:70]}", check=body.feedback.strip())}
+
+
+@app.get("/api/projects/{pid}/watch")
+def watch_project(pid: str):
+    """Watch the current slides as a viewer would: still screens, empty space, small type, unreadable pictures. Measured, so it is free."""
+    p = projects.get(pid)
+    if not p or not p["versions"]: raise HTTPException(404, "Design the slides first.")
+    v = json.loads((projects.folder(pid) / "versions" / f"v{p['current']}.json").read_text())
+    r = watch.watch(compose.refresh_media(projects.version_html(pid, p["current"])), parse_or_422(v.get("script") or p["script"]))
+    return {"issues": [i.to_dict() for i in r["issues"]], "still": r["still"], "seconds": r["seconds"], "slides": sorted({i.slide for i in r["issues"]}, key=lambda x: int(x[1:]))}
+
+
+@app.post("/api/projects/{pid}/improve")
+def improve_project(pid: str):
+    """Watch the slides, and have Claude improve what a viewer would notice. Saved as a new version."""
+    p = projects.get(pid)
+    if not p or not p["versions"]: raise HTTPException(404, "Design the slides first.")
+    if p["versions"][-1].get("mode") == "basic": raise HTTPException(400, "The quick layout can't be improved this way. Press 'Design with Claude' first.")
+    if not config.api_key_status()["set"]: raise HTTPException(400, "Add your Anthropic API key in Settings first.")
+    if script_changed(p): raise HTTPException(409, "The script has changes that aren't in the slides yet. Update the slides first.")
+    return {"job": start_design(pid, mode="improve", note="Improved after watching it")}
+
+
+def script_changed(p):
+    """Does the saved script ask for something the current slides don't have yet?"""
+    v = json.loads((projects.folder(p["id"]) / "versions" / f"v{p['current']}.json").read_text()).get("script")
+    return bool(v) and bool(align_slides(v, p["script"])[1])
 
 
 def align_slides(old_text, new_text):

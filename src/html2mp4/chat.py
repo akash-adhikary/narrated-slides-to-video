@@ -99,12 +99,15 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
 - The sequence of a slide: what is shown, hidden or brought forward, and when, in between what is said. Each goes on its own line among the
   `Say:` lines and happens exactly there, in order:
     `Show now: NAME`   something appears here, not before       `Hide: NAME`   it leaves here
+    `Focus: NAME`      the camera moves in on it (a screenshot, a map, a chart), until `Focus: off` or the next Focus
     `Highlight: NAME`  it comes forward, until the next Highlight       `[pause 2s]` on a line of its own   a silence here
   NAME is an item from `Show:`, an `Image:` name, or a short name for something to draw (explain it in `Note:`). Use the same NAME each time, 2 to 5
   words. "Say A, then show the chart, wait, then say B" is: `Say: A` / `Show now: the chart` / `[pause 1s]` / `Say: B`. To do something in the middle of a
   sentence, split it into two `Say:` lines. When one thing replaces another: `Hide:` the first, then `Show now:` the second. Moving these lines, or changing
   a pause, is free (no redesign); a NAME that isn't already in one of these lines on that slide, or splitting or rewording a `Say:` line, means that slide is redesigned
   (a paid step the person starts with "Apply to slides"). Never tell them a change is free or needs no redesign when it does either of those. Several `Hide:` (or `Show now:`) in a row go together. Only use them when the order matters: normally things appear as they are said.
+- `Companion: NAME` at the top (under the title) keeps a character from the media library small in the bottom-left corner of every slide it isn't already on; it reacts
+  once a slide (a nod, a hop), from the slide's `Feel:`. Offer it when someone wants the character around more. It costs no redesign.
 - `Feel: proud` is the feeling a slide is told with (under its heading), or the whole video (under the title lines); every line without its own tone is said that way.
   It starts with one of: excited, curious, warm, confident, proud, serious, calm, thoughtful, playful, reassuring, dramatic, upbeat, sincere, gentle. In a new script,
   give the video and each slide one, as an arc that moves: neighbours close, one or two turns. `*word*` in a narration line stresses that word (at most one a line, where

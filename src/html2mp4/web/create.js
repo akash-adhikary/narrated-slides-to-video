@@ -1,7 +1,7 @@
 // The Create video page: upload, voice, music, preview, render, library.
 const STEPS = ["Recording the voiceover","Timing the animations","Animating the slides","Mixing the sound","Finishing up"];
 const SHORT = ["Voiceover","Timing","Animation","Sound mix","Finishing"];
-const state = { upload:null, voice:"af_heart", speed:0.9, music:"gentle-pulse", volume:"balanced", quality:"1440p", job:null, options:null, preview:null };
+const state = { upload:null, voice:"af_heart", speed:0.9, music:"gentle-pulse", volume:"balanced", quality:"1440p", burn:"off", job:null, options:null, preview:null };
 const VOL = {subtle:"subtle", balanced:"balanced", present:"present"};
 const settingsKey = () => [state.upload?.upload_id, state.voice, state.speed, state.music, state.volume, JSON.stringify(sortedCast(state.cast))].join("|");
 const sortedCast = c => Object.keys(c || {}).sort().reduce((o, k) => (o[k] = c[k], o), {});
@@ -39,7 +39,7 @@ function select(group, id, byUser){
   markGroups(); summary(); if(byUser) afterChange();
 }
 // a video is made and a setting changes: back to Preview / Create for the new version (the made one stays in Your videos)
-const fullKey = () => settingsKey() + "|" + state.quality;
+const fullKey = () => settingsKey() + "|" + state.quality + "|" + state.burn;
 state.made = state.made || {};                                         // settings -> the finished video made with them, this session
 function afterChange(){
   if(!state.upload || !$("#result").classList.contains("show")) { changedNote(); return; }
@@ -55,6 +55,7 @@ function changedNote(){
                 last.music !== state.music && `music: ${esc(mus(last.music))} → <b>${esc(mus(state.music))}</b>`,
                 last.volume !== state.volume && `music volume → <b>${esc(state.volume)}</b>`,
                 last.quality !== state.quality && `quality → <b>${esc(state.quality)}</b>`,
+                (last.burn || "off") !== state.burn && `captions → <b>${state.burn === "on" ? "always visible" : "with a button"}</b>`,
                 ...[...new Set([...Object.keys(last.cast || {}), ...Object.keys(state.cast || {})])].filter(n => (last.cast || {})[n] !== (state.cast || {})[n])
                   .map(n => `${esc(n)}'s voice → <b>${esc(name((state.cast || {})[n] || "") || "their own")}</b>`)].filter(Boolean);
   const again = state.made[fullKey()];
@@ -71,6 +72,7 @@ function seg(sel, key, after){
   }));
 }
 seg("#vol", "volume");
+seg("#burn", "burn");
 seg("#qual", "quality", () => { $("#qualHint").textContent = state.quality === "1440p"
   ? "Sharpest text, still a small web-friendly file" : "Full HD, quicker to make and a little smaller"; });
 /* Many voices and tracks: shown one group at a time (ElevenLabs / Google / this computer; upbeat / calm), each list scrolling within a
@@ -180,7 +182,7 @@ function summary(){
 
 /* ---------- preview ---------- */
 const jobBody = () => ({upload_id: state.upload.upload_id, voice: state.voice, speed: state.speed, music: state.music,
-                        music_volume: state.volume, quality: state.quality, cast: state.cast || {}});
+                        music_volume: state.volume, quality: state.quality, burn: state.burn === "on", cast: state.cast || {}});
 const waitText = x => x.waiting_for ? `Waiting for “${x.waiting_for}” to finish first` : "Starting…";
 function describe(j){
   const o = state.options, v = o.voices.find(x => x.id === j.voice)?.name || j.voice;
@@ -276,9 +278,9 @@ function renderJob(j){
 function showResult(j){
   view("result"); $("#createChanged").hidden = true;
   if(state.upload && j.upload_id === state.upload.upload_id){
-    const k = [j.upload_id, j.voice_requested || j.voice, j.speed, j.music, j.music_volume, JSON.stringify(sortedCast(j.cast))].join("|") + "|" + j.quality;
+    const k = [j.upload_id, j.voice_requested || j.voice, j.speed, j.music, j.music_volume, JSON.stringify(sortedCast(j.cast))].join("|") + "|" + j.quality + "|" + (j.burn ? "on" : "off");
     if(!j.voice_note) state.made[k] = j;                                  // a video in a fallback voice isn't the one asked for
-    state.lastJob = {upload: j.upload_id, voice: j.voice_requested || j.voice, music: j.music, volume: j.music_volume, quality: j.quality, cast: j.cast || {}};
+    state.lastJob = {upload: j.upload_id, voice: j.voice_requested || j.voice, music: j.music, volume: j.music_volume, quality: j.quality, burn: j.burn ? "on" : "off", cast: j.cast || {}};
   }
   const note = $("#resNote"); note.hidden = !j.voice_note;
   if(j.voice_note) note.innerHTML = `<b>Not the voice you chose.</b> ${esc(j.voice_note)} Choose the voice again later (or another one) and press Create video.`;
@@ -354,10 +356,10 @@ async function reopen(j){
     if(known(state.options.voices, st.voice)) select("voice", st.voice, false);
     if(st.music === "none" || known(state.options.music, st.music) || st.music.startsWith("upload:")) select("music", st.music, false);
     state.speed = st.speed;
-    [["#vol", "volume", st.music_volume], ["#qual", "quality", st.quality]].forEach(([sel, key, v]) => {
+    [["#vol", "volume", st.music_volume], ["#qual", "quality", st.quality], ["#burn", "burn", st.burn ? "on" : "off"]].forEach(([sel, key, v]) => {
       state[key] = v; document.querySelectorAll(`${sel} button`).forEach(b => b.setAttribute("aria-checked", b.dataset.v === v)); });
     state.cast = st.cast || {}; renderCast();
-    state.lastJob = {upload: r.upload.upload_id, voice: st.voice, music: st.music, volume: st.music_volume, quality: st.quality, cast: state.cast};
+    state.lastJob = {upload: r.upload.upload_id, voice: st.voice, music: st.music, volume: st.music_volume, quality: st.quality, burn: state.burn, cast: state.cast};
     state.made[fullKey()] = j;
     view("result"); summary();
   }catch(err){ toast(err.message); }
@@ -376,7 +378,7 @@ async function openPackage(files){
     if(known(state.options.voices, st.voice)) select("voice", st.voice, false);
     if(st.music === "none" || known(state.options.music, st.music) || st.music.startsWith("upload:")) select("music", st.music, false);
     state.speed = st.speed;
-    [["#vol", "volume", st.music_volume], ["#qual", "quality", st.quality]].forEach(([sel, key, v]) => {
+    [["#vol", "volume", st.music_volume], ["#qual", "quality", st.quality], ["#burn", "burn", st.burn ? "on" : "off"]].forEach(([sel, key, v]) => {
       state[key] = v; document.querySelectorAll(`${sel} button`).forEach(b => b.setAttribute("aria-checked", b.dataset.v === v)); });
     state.cast = st.cast || {}; renderCast();
     view("create"); summary();
