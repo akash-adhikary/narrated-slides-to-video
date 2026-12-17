@@ -139,7 +139,37 @@ def _speech(body):
     data = _request("/audio/speech", body, api_key=backup, timeout=90, raw=True); usage.count_backup(len(body["input"])); return data
 
 
+HOLES = (1216, 1584, 1888, 3088, 4096)          # samples: the sizes of the pieces that go missing
+
+
+def lost(audio):
+    """Seconds of a recording that Groq lost. Often enough to matter (about one saved sentence in ten, December 2026) its sound comes back with pieces
+    replaced by digital silence, up to half of it, so the voice stutters like a bad phone line. The pieces have a few exact sizes, again and again, which
+    tells them from real pauses: those can be pure silence too, but are of any length."""
+    z = np.abs(np.asarray(audio)) <= 1e-4; d = np.diff(np.r_[0, z.astype(int), 0]); s, e = np.where(d == 1)[0], np.where(d == -1)[0]
+    runs = [y - x for x, y in zip(s, e) if x > 0 and y < len(z) and any(abs(y - x - h) <= 30 for h in HOLES)]
+    return sum(runs) / SR if len(runs) > 1 else 0.0
+
+
+TAKES = 4                                       # how often a damaged recording is asked for again
+
+
 def _say(text, voice):
+    """One request, whole: a recording with pieces missing is asked for again, and the best one is kept."""
+    best, gone = None, None
+    for take in range(TAKES):
+        try: a = _once(text, voice)
+        except GroqVoiceError:
+            if best is None: raise
+            break                                                          # nothing left to ask with: the best so far
+        now = lost(a)
+        if best is None or now < gone: best, gone = a, now
+        if not now: break
+        print(f"[html2mp4] Groq sent a recording with {now:.1f} s missing; asking again", flush=True)
+    return best
+
+
+def _once(text, voice):
     body = {"model": MODEL, "voice": voice, "input": text, "response_format": "wav"}
     for attempt in range(5):
         try:

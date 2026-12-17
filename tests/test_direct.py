@@ -76,3 +76,28 @@ def test_a_sentence_that_came_back_too_soft_or_loud_is_evened_out():
     assert db(soft) == pytest.approx(-22.5, abs=0.3) and db(loud) == pytest.approx(-17.5, abs=0.3)                     # still a little softer, and a little louder
     ok = t * 0.15; assert cli.level(ok, "gq:daniel") is ok and cli.level(t * 0.03, "af_heart")[100] == pytest.approx((t * 0.03)[100])
     assert db(cli.level(t * 0.03, "gq:daniel|0|1|whispers")) < -26 and np.abs(cli.level(np.r_[t * 0.01, np.float32(0.9)], "gq:daniel")).max() <= 0.971
+
+
+def _broken(): a = (np.random.default_rng(1).normal(0, 0.1, cli.TTS_SR * 2)).astype(np.float32); [a.__setitem__(slice(k, k + 3088), 0) for k in range(4096, 40000, 5760)]; return a
+
+
+def test_a_recording_groq_sent_with_pieces_missing_is_asked_for_again(monkeypatch):
+    whole = np.random.default_rng(2).normal(0, 0.1, cli.TTS_SR * 2).astype(np.float32); pause = whole.copy(); pause[20000:26000] = 0; pause[30000:33400] = 0; pause[38000:40500] = 0
+    assert groqvoice.lost(whole) == 0 == groqvoice.lost(pause) == groqvoice.lost(np.r_[np.zeros(9000), whole, np.zeros(9000)]) and groqvoice.lost(_broken()) > 0.7      # real pauses, however silent, aren't damage
+    takes = [_broken(), _broken(), whole]; monkeypatch.setattr(groqvoice, "_once", lambda t, v: takes.pop(0)); assert groqvoice._say("Hi.", "hannah") is whole and not takes
+    worse = _broken(); worse[43000:46088] = 0; takes = [worse, b := _broken(), worse, worse]; assert groqvoice._say("Hi.", "hannah") is b                 # never whole: the best one
+    def once(t, v, got=[_broken()]):
+        if got: return got.pop()
+        raise groqvoice.GroqVoiceError("used up", fatal=True)
+    monkeypatch.setattr(groqvoice, "_once", once); assert groqvoice.lost(groqvoice._say("Hi.", "hannah")) > 0
+
+
+def test_a_damaged_recording_saved_earlier_is_voiced_again(tmp_path):
+    import soundfile as sf
+    f = cli.clip_path("Hi.", "gq:hannah", 0.9, tmp_path); sf.write(f, _broken(), cli.TTS_SR); assert cli._needs("Hi.", "gq:hannah", 0.9, tmp_path, None, False)
+    f = cli.clip_path("Yo.", "gq:hannah", 0.9, tmp_path); sf.write(f, np.random.default_rng(3).normal(0, 0.1, 48000), cli.TTS_SR); assert not cli._needs("Yo.", "gq:hannah", 0.9, tmp_path, None, False)
+    import json
+    parts = [cli.clip_path(x, "gq:hannah", 0.9, tmp_path) for x in ("One.", "Two.")]; t = f"One. {cli.PART}Two."
+    for x in [*parts, j := cli.clip_path(t, "gq:hannah", 0.9, tmp_path)]: sf.write(x, np.random.default_rng(4).normal(0, 0.1, 48000), cli.TTS_SR); x.with_suffix(".json").write_text(json.dumps([]))
+    a = np.random.default_rng(4).normal(0, 0.1, 96000); a[9000:15000] = 0; a[50000:56000] = 0; sf.write(j, a, cli.TTS_SR); assert not cli._needs(t, "gq:hannah", 0.9, tmp_path, None, False)      # our own pauses
+    sf.write(parts[1], _broken(), cli.TTS_SR); assert cli._needs(t, "gq:hannah", 0.9, tmp_path, None, False)

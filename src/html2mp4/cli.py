@@ -19,7 +19,7 @@ usage:
   html2mp4 module.html --preview 10 -o preview.mp4   # first 10 seconds only
   html2mp4 module.html --quality 1440p --music-volume present
 """
-import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, sys, textwrap, time
+import functools, argparse, hashlib, json, os, pathlib, re, shutil, subprocess, sys, textwrap, time
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np, soundfile as sf
 
@@ -611,8 +611,18 @@ def chunk_voice(scene, ci, voice):
     return with_delivery(v, d.get("pace", 1.0), tone) if d.get("pace") or tone else v
 
 
+@functools.lru_cache(maxsize=4096)
+def _damaged(path, _mtime):
+    from html2mp4 import groqvoice
+    try: return groqvoice.lost(sf.read(path, dtype="float32")[0]) > 0
+    except Exception: return False                                          # noqa: BLE001
+
+
 def _needs(text, voice, speed, cache, pronounce, timings):
     f = clip_path(text, voice, speed, cache, pronounce)
+    if voice.startswith("gq:"):                                        # saved before damaged recordings were noticed (a line voiced in parts: its parts, as the silence between them is ours)
+        saved = [clip_path(x.strip(), voice, speed, cache, pronounce) for x in text.split(PART)]
+        if any(x.exists() and _damaged(str(x), x.stat().st_mtime) for x in saved): return True
     return not f.exists() or (timings and not f.with_suffix(".json").exists())
 
 
@@ -643,7 +653,8 @@ def _synthesize_todo(todo, voice, speed, key, progress, say=lambda t: t, need=la
         if not need(text): continue                                    # made meanwhile by another caller
         if PART in text:                                               # voiced part by part, then joined with a breath between (where the pause goes)
             parts, gap, a, words = [x.strip() for x in text.split(PART)], int(0.24 * TTS_SR), [], []
-            _synthesize_todo(parts, voice, speed, key, lambda f: None, plainly, lambda t: not key(t).exists() or not key(t).with_suffix(".json").exists(), context)
+            _synthesize_todo(parts, voice, speed, key, lambda f: None, plainly,
+                             lambda t: not key(t).exists() or not key(t).with_suffix(".json").exists() or (groq and _damaged(str(key(t)), key(t).stat().st_mtime)), context)
             for k, x in enumerate(parts):
                 if k: a.append(np.zeros(gap, np.float32))
                 at = sum(map(len, a)) / TTS_SR; a.append(sf.read(key(x), dtype="float32")[0]); words += [(w, round(at + t, 3)) for w, t in json.loads(key(x).with_suffix(".json").read_text())]

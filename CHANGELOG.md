@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 - **Groq's one-time voice terms are checked when a key is saved or tested.** If they still have to be accepted, the page says so and links to the right place.
 
 ### Fixed
+- **Some Groq sentences stuttered, as if the line was breaking up.** Groq sometimes sends a recording with up to half of its sound replaced by silence, in small pieces. Every recording is now checked and a damaged one is asked for again; damaged ones saved earlier are voiced again the next time they're needed.
 - **A sentence could come back from an online voice so soft that it was lost under the music.** Sentences are now at an even loudness, keeping the small differences a feeling makes.
 
 ## [0.6.0] - 2026-12-17
