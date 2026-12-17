@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import auth, workspace, chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, documents, facing, htmlimport, illustrate, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, usage, verify, watch
+from html2mp4 import auth, workspace, chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, documents, htmlimport, illustrate, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, usage, verify, watch
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -1391,8 +1391,6 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
             p = projects.get(project_id)
             m = script.parse(p["script"])
             brand = config.brand()
-            turn = facing.needed(m)
-            if turn: facing.ensure(turn, status=lambda t: job.update(label=t))            # a character on the left that looks left is turned towards the slide, once
             ref = brandkit.reference_file().read_text() if brandkit.reference_file().exists() else None
             prev = projects.slides(project_id) if p["versions"] else {}
             if remap is not None: prev = {new: remap_design(prev[old], old, new) for new, old in remap.items() if old in prev}   # reuse designs after slides moved
@@ -2489,7 +2487,7 @@ def restore_slide(pid: str, body: RestoreSlideIn):
 def to_video(pid: str):
     p = projects.get(pid)
     if not p or not p["versions"]: raise HTTPException(404, "Design the slides first.")
-    page = (projects.folder(pid) / "module.html").read_bytes()
+    page = compose.refresh_media((projects.folder(pid) / "module.html").read_text(encoding="utf-8")).encode("utf-8")
     u = register_upload(f"{p['name']}.html", page)
     (uploads_dir() / u["upload_id"] / "project.txt").write_text(pid)          # a video made from it knows its module (for its package)
     return u | {"project": pid}

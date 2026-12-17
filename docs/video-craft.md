@@ -23,13 +23,14 @@ it does by itself, and what you control. Script lines are explained in full in [
 
 ```
 Title: Welcome to ThoughtSpot
-Presenter: Spotter, right, large
+Presenter: Spotter, large
 ```
 
-The character stands in a bottom corner of every slide for the whole video. It talks on its own lines (`Spotter say: …`), and between them it reacts
+The character stands in the bottom-right corner of every slide for the whole video. It talks on its own lines (`Spotter say: …`), and between them it reacts
 to each slide's `Feel:` by itself: a laugh on a playful slide, a thinking face on a curious one, a nod on a long one. Nothing waits for a reaction.
 
-- Side: `left` or `right` (right if you don't say). Size: `small`, `medium`, `large`.
+- Size: `small`, `medium`, `large`. It always stands on the right: the character looks to the left, so it looks into the slide. The designer follows the same
+  rule when it puts a character on a slide, and the review sends back one that stands on the left.
 - `close-up` shows head and shoulders, larger. Use it for a character drawn as a bust; a full-body picture looks cut off.
 - The slides are designed narrower, so nothing can end up under the presenter. Slides designed before you added the line may need **Update slides**.
 - `Companion: Spotter` is the quiet version: small, in the corner, one reaction a slide.

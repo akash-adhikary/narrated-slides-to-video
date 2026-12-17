@@ -63,7 +63,7 @@ STATE_JS = r"""
     body.querySelectorAll('.ticker,.countdown,.growth,img[data-asset]').forEach(e => { if (eff(e) < .05 || e.closest('.ticker') && !e.matches('.ticker')) return; const r = e.getBoundingClientRect();
       const w = Math.min(r.right, q.r) - Math.max(r.left, q.l), h = Math.min(r.bottom, p.bottom) - Math.max(r.top, q.t);
       if (w > 0 && h > 0 && (w * h > r.width * r.height * .02)) covered.push(e.matches('.ticker') ? 'the moving strip of logos' : e.matches('.countdown') ? 'the countdown' : e.matches('.growth') ? 'the rising line' : e.getAttribute('alt') || 'a picture'); }); }
-  return {covered, fill: cells.size / (COLS * 14), items, small, pictures, big, centred, speakers: [...body.querySelectorAll('[data-speaker]')].length, video: !!body.querySelector('video[data-h2m-video]'),
+  return {covered, fill: cells.size / (COLS * 14), items, small, pictures, big, centred, turned: [...body.querySelectorAll('.h2m-actor,.h2m-char')].filter(e => eff(e) > .3).filter(e => { const r = e.getBoundingClientRect(); return r.width > 40 && (r.left + r.right) / 2 < B.left + B.width * .55; }).map(e => e.getAttribute('aria-label') || e.getAttribute('data-speaker') || 'The character')[0] || '', video: !!body.querySelector('video[data-h2m-video]'),
           w: box ? (Math.min(box[2], B.right) - Math.max(box[0], B.left)) / B.width : 0, h: box ? (Math.min(box[3], B.bottom) - Math.max(box[1], B.top)) / B.height : 0,
           below: box ? Math.round(B.bottom - box[3]) : 560, right: box ? Math.round(B.right - box[2]) : 1120};
 }
@@ -172,6 +172,7 @@ def watch(page_html, module, only=None, shots=False):
                 if lasts > BARE_FOR and not (best["big"] >= 90 and best["centred"]):
                     say("empty", bare[0][0] + 1, f"For {lasts:.0f} of its {end - start:.0f} seconds (steps {', '.join(str(c) for c, _ in bare)}) the slide is nearly empty: only {min(full[c] for c, _ in bare):.0%} of it has something in it, with the rest bare. "
                                                  "Make what is there at those steps much larger, so it fills the space until the rest arrives, or show the whole structure from the start (each later thing's place as a dashed frame in the accent colour that can clearly be seen, class card, opacity .4 to .5, that its content then fills) and bring the first things in larger.")
+                if best["turned"]: say("facing", 0, f"{best['turned']} stands on the left or in the middle and looks to the left, with their back to the content. Put them on the right side of the slide, and the content on their left.")
                 if len(best["small"]) > 1:
                     say("small", 0, f"{len(best['small'])} pieces of real content are in the smallest type (16 px), too small in a video: " + ", ".join(_quote(x) for x in best["small"][:4]) + ". Use t-body or larger; keep t-small for eyebrow labels.")
                 photos = sum(1 for x in best["pictures"] if (kinds.get(x["id"]) or {}).get("kind") == "photo")
@@ -183,7 +184,7 @@ def watch(page_html, module, only=None, shots=False):
                     if it.get("kind") == "photo" and not wordy and (x["w"] >= 240 or photos >= 3 and x["w"] >= 150): continue      # snapshots of people: several small ones are a collage
                     if x["w"] < READABLE_W: say("unreadable", 0, f"The picture “{it.get('name', x['id'])}” (ID `{x['id']}`) is only {x['w']}×{x['h']} px on the slide, so nobody can read it. Show it at least {READABLE_W} px wide, and give its element data-focus so the camera moves in on it.")
                 mine = [i for i in issues if i.slide == sid]                # how it watches, as one number: lower is better (seconds of nothing, bareness, things that can't be read)
-                score = (idle - before) + lasts * .5 + 60 * max(0, FILLED - best["fill"]) * (0 if best["big"] >= 90 and best["centred"] else 1) + 5 * sum(i.kind in ("small", "unreadable", "presenter") for i in mine)
+                score = (idle - before) + lasts * .5 + 60 * max(0, FILLED - best["fill"]) * (0 if best["big"] >= 90 and best["centred"] else 1) + 5 * sum(i.kind in ("small", "unreadable", "presenter", "facing") for i in mine)
                 out[sid] = {"score": round(score, 1), "seconds": round(end - start, 1), "wide": round(best["w"], 2), "high": round(best["h"], 2), "fill": round(best["fill"], 2), "steps": {c: round(v, 2) for c, v in full.items()}}
             b.close()
     return {"issues": issues, "still": round(idle, 1), "seconds": round(total, 1), "slides": out, "shots": pics}

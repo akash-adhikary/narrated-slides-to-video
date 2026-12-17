@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 - **Make a copy** of a module (Write > Your modules): its script, slides and every version, to try something without touching the original.
 - **Your modules** shows the newest six, with **View more** and a search by name or title.
-- **`Presenter: Spotter`** at the top of a script makes a character the host of the whole video: large in a bottom corner of every slide (`left` or `right`; `small`, `medium`, `large`), talking on its lines and reacting to each slide's mood, with its laugh, its thinking face or a nod. Nothing waits for a reaction.
+- **`Presenter: Spotter`** at the top of a script makes a character the host of the whole video: large in the bottom-right corner of every slide (`small`, `medium`, `large`), talking on its lines and reacting to each slide's mood, with its laugh, its thinking face or a nod. Nothing waits for a reaction.
 - **A living background:** slow light and drifting specks behind every slide, so no moment looks frozen (Settings > Motion to turn it off).
 - **Ready-made moving parts** the designer uses from your `Note:`: a countdown that ticks and lands on the logo, a moving strip of logos, a rising line with milestones, and a world map of dots (`Map: dots: Mountain View, California · Bangalore, India`).
 - **Timing by hand:** under Slides, **Timing** shows the words of a slide with what appears at each; drag a label to another word. Free.
@@ -34,6 +34,7 @@ All notable changes to this project are documented here. The format follows
 - **`Voice: Spotter = same, pitch +2, pace 1.1`** changes a character's own voice a little. The assistant uses it, instead of swapping the voice for another one.
 
 ### Fixed
+- **A character always stands on the right, looking into the slide.** On the left it had its back to the content. The corner companion moves over in existing modules too, the next time a video is made.
 - **The camera never freezes on a shot:** it drifts slowly while it is looked at, and is back on the whole slide after about five seconds, however long the sentence.
 - **Empty slides are caught properly:** a slide that stays nearly bare for more than seven seconds is sent back even if it fills up later, and only what can really be seen counts.
 - **An improvement that watches worse than the slide it replaces is thrown away.**
