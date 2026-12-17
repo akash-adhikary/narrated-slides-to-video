@@ -525,3 +525,19 @@ def test_documents_and_logos_can_be_dropped_and_what_cannot_be_used_is_said(bare
     assert got[0][0][0][0] == "brief.docx" and "fact driven" in got[0][0][0][2] and "logo" in got[0][1][0][1].lower() and bare.locator("#aiDropNote").is_hidden() and bare.locator(".ai-doc").count() == 1
     bare.fill("#aiInput", "and shorter"); bare.click("#aiSend"); bare.wait_for_function("() => document.querySelectorAll('.ai-msg.bot').length === 2")
     assert got[1][0][0][0] == "brief.docx"                                                           # still known in the next message
+
+
+def test_the_media_library_folds_and_can_be_searched(page, app, tmp_path):
+    from PIL import Image
+    names = ["Zebra badge", "Yak office"]
+    for n in names: Image.new("RGB", (60, 40), (20, 120, 220)).save(tmp_path / f"{n}.png")
+    page.goto(app + "/#settings"); page.wait_for_selector("#cardMedia")
+    page.set_input_files("#mdFile", [str(tmp_path / f"{n}.png") for n in names]); page.wait_for_selector("#mdGrid .md-card >> text=Zebra badge")
+    page.fill("#mdSearch", "BADGE zeb"); assert page.locator("#mdGrid .md-card:visible").count() == 1 and "Zebra badge" in page.inner_text("#mdGrid")
+    page.fill("#mdSearch", "nothing like this"); assert "Nothing matches" in page.inner_text("#mdGrid")
+    page.fill("#mdSearch", ""); page.click("#mdAll"); assert page.locator("#mdGrid .md-card:visible").count() == 0 and page.inner_text("#mdAll") == "Expand all"
+    page.fill("#mdSearch", "yak"); assert page.locator("#mdGrid .md-card:visible").count() == 1                  # a search looks inside folded groups
+    page.fill("#mdSearch", ""); assert page.locator("#mdGrid .md-card:visible").count() == 0                     # and leaves them as they were
+    page.click("#mdFold"); assert not page.is_visible("#mdSearch")
+    page.reload(); page.wait_for_function("document.querySelector('#mdCount').textContent.includes('items')"); assert not page.is_visible("#mdSearch")       # remembered
+    page.click("#mdFold"); page.click("#mdAll"); assert page.locator("#mdGrid .md-card:visible").count() >= 2

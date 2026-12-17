@@ -71,7 +71,7 @@
       <label class="link" for="wFile">Open a text file</label><input type="file" id="wFile" accept=".txt,.md,text/plain" hidden>
       <label class="link" for="wImport" title="A module file (.html, .h2m.json or .h2m.yaml) from the Studio, or a narrated HTML slide module made elsewhere, such as one written in a Claude chat">Open a module file</label><input type="file" id="wImport" accept=".html,.htm,.json,.yaml,.yml,text/html,application/json" hidden>
       <details class="share imgpick" id="wImgPick"><summary class="link" title="Put an image from your media library on the slide you're writing">Insert image</summary>
-        <div class="share-menu ip-menu" id="wImgMenu"></div></details>
+        <div class="share-menu ip-menu"><input type="search" id="wImgSearch" placeholder="Search images" aria-label="Search images" autocomplete="off"><div id="wImgMenu"></div></div></details>
       <button class="link" type="button" id="wHelp">How to write it</button>
       <details class="share tonepick" id="wTonePick"><summary class="link" title="Switch the narration between writing tones">Tone: <b id="wToneName">Chill startup</b></summary>
         <div class="share-menu tone-menu" id="wToneMenu"></div></details>
@@ -454,15 +454,18 @@ Note: three cards, left to right</pre>
   </section>
 
   <section class="card" id="cardMedia" aria-labelledby="hMedia">
-    <div class="card-h"><h2 id="hMedia">Media library</h2><p>Images and clips any module can use</p></div>
+    <div class="card-h"><h2 id="hMedia"><button type="button" class="fold" id="mdFold" aria-expanded="true" aria-controls="mdBody">Media library</button></h2><p id="mdCount">Images and clips any module can use</p></div>
+    <div id="mdBody">
     <div class="md-drop" id="mdDrop">
       <input type="file" id="mdFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg,video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm" multiple hidden>
       <label for="mdFile" class="btn-2">Upload images or clips</label>
       <input type="file" id="mdImportFile" accept=".zip,application/zip" hidden><label for="mdImportFile" class="link" title="A character file someone exported with “Export this character as a file”">Import a character</label><button type="button" class="link" id="mdMap" title="A real map with your places pinned, from OpenStreetMap">Add a map</button><span>or drop them here: mascots, logos, icons, office photos (PNG, JPG, WebP, GIF, SVG) and short video clips (MP4, MOV, WebM; up to a minute).</span>
     </div>
-    <div class="md-grid" id="mdGrid"></div>
+    <div class="md-find"><input type="search" id="mdSearch" placeholder="Search by name, company, type or description" aria-label="Search the media library" autocomplete="off"><button type="button" class="link" id="mdAll">Collapse all</button></div>
+    <div id="mdGrid"></div>
     <p class="fine">Real photos (founders, offices, rooms) are shown like shared snapshots, and a map like a screenshot, so the video feels made by people.
       For a map, write a <code>Map:</code> line in the script (<code>Map: Mountain View, California · Bangalore, India</code>; an address pins the exact spot) or use <b>Add a map</b>. Put an image on a slide with an <code>Image:</code> line in the script (or <b>Insert image</b> above the script), or just ask the assistant. Open an image to cut out its background, make a character talk, crop it, convert it or download it as PNG, JPG, WebP or GIF. A clip plays silently on its slide from when the slide appears; a clip of a character speaking can become a talking character. Edits make a new item; the original stays.</p>
+    </div>
   </section>
 
   <section class="card" aria-labelledby="hBrand">

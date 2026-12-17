@@ -10,20 +10,49 @@ async function loadMedia(){
   M.items = r.items; M.kinds = r.kinds; renderMedia(); renderPicker();
   return r.items;
 }
+// What the library shows: groups that fold, and a search over names, companies, types and descriptions (every word typed has to be there).
+const plain = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function findMedia(q){
+  const words = plain(q).split(/\s+/).filter(Boolean);
+  return M.items.filter(it => !it.action_of).filter(it => {        // a clip cut out as a character's action lives with that character
+    const t = plain([it.name, it.company, it.speaker, KIND_LABEL[it.kind] || it.kind, badge(it), it.description, it.pack && it.note].join(" ")); return words.every(w => t.includes(w)); }).slice().reverse();
+}
+const GROUPS = {character: "Characters", clip: "Clips", mascot: "Mascots", photo: "Photos", logo: "Logos", icon: "Icons", background: "Backgrounds", other: "Other"};
+const groupOf = it => it.pack ? "pack:" + it.pack : it.animated && it.animated.mode === "character" ? "character" : it.video ? "clip" : GROUPS[it.kind] ? it.kind : "other";
+const onDark = it => it.pack && it.on === "dark" ? " ondark" : "";       // a white logo is shown on a dark tile, or it couldn't be seen
+const fold = {get all(){ try{ return JSON.parse(localStorage.getItem("h2m-media-fold")) || {}; }catch(e){ return {}; } },
+  set(k, open){ try{ localStorage.setItem("h2m-media-fold", JSON.stringify({...fold.all, [k]: open})); }catch(e){} }};
+const groupOpen = (k, n) => k in fold.all ? fold.all[k] : n <= 12;       // a big group starts closed
 function renderMedia(){
   const g = $("#mdGrid"); if(!g) return;
-  const shown = M.items.filter(it => !it.action_of);           // a clip cut out as a character's action lives with that character
-  g.innerHTML = shown.length ? shown.slice().reverse().map(it => `<button type="button" class="md-card" data-id="${esc(it.id)}">
-      <span class="md-th${it.transparent ? " chk" : ""}"><img src="${it.preview}" alt="" loading="lazy">${badge(it) ? `<i>${badge(it)}</i>` : ""}</span>
-      <b>${esc(it.name)}</b><small>${KIND_LABEL[it.kind] || it.kind} · ${it.w}×${it.h} · ${kb(it.bytes)}</small></button>`).join("")
-    : `<p class="md-empty">No images yet. Upload a mascot, a logo or an office photo to use them in your videos.</p>`;
+  const q = $("#mdSearch").value.trim(), shown = findMedia(q), total = M.items.filter(it => !it.action_of).length, by = {};
+  shown.forEach(it => (by[groupOf(it)] = by[groupOf(it)] || []).push(it));
+  const keys = [...Object.keys(GROUPS), ...Object.keys(by).filter(k => k.startsWith("pack:")).sort()].filter(k => by[k]);
+  $("#mdCount").textContent = total ? `${total} item${total > 1 ? "s" : ""} any module can use` : "Images and clips any module can use";
+  $(".md-find").hidden = !total; $("#mdAll").hidden = !!q || !keys.length;
+  $("#mdAll").textContent = keys.some(k => groupOpen(k, by[k].length)) ? "Collapse all" : "Expand all";
+  g.innerHTML = keys.map(k => `<details class="md-group" data-g="${esc(k)}" ${q || groupOpen(k, by[k].length) ? "open" : ""}><summary>${esc(GROUPS[k] || (by[k][0].note || "From a pack").replace(/^from /, ""))}<span>${by[k].length}</span></summary><div class="md-grid">`
+    + by[k].map(it => `<button type="button" class="md-card" data-id="${esc(it.id)}">
+      <span class="md-th${it.transparent ? " chk" : ""}${onDark(it)}"><img src="${it.preview}" alt="" loading="lazy">${badge(it) ? `<i>${badge(it)}</i>` : ""}</span>
+      <b>${esc(it.name)}</b><small>${KIND_LABEL[it.kind] || it.kind} · ${it.w}×${it.h} · ${kb(it.bytes)}</small></button>`).join("") + `</div></details>`).join("")
+    || `<p class="md-empty">${total ? `Nothing matches “${esc(q)}”.` : "No images yet. Upload a mascot, a logo or an office photo to use them in your videos."}</p>`;
 }
+$("#mdSearch").addEventListener("input", renderMedia);
+$("#mdGrid").addEventListener("click", e => {                             // (remembered only when a person folds it, not when a search opens it)
+  const s = e.target.closest("summary"); if(!s || $("#mdSearch").value.trim()) return;
+  fold.set(s.parentElement.dataset.g, !s.parentElement.open); setTimeout(() => { $("#mdAll").textContent = $("#mdGrid details[open]") ? "Collapse all" : "Expand all"; }, 0);
+});
+$("#mdAll").addEventListener("click", () => { const open = !$("#mdGrid details[open]"); document.querySelectorAll("#mdGrid details").forEach(d => fold.set(d.dataset.g, open)); renderMedia(); });
+function foldLibrary(open){ $("#mdBody").hidden = !open; $("#mdFold").setAttribute("aria-expanded", open); }
+$("#mdFold").addEventListener("click", () => { const open = $("#mdBody").hidden; fold.set("library", open); foldLibrary(open); });
+foldLibrary(fold.all.library !== false);
 
 /* ---------- uploading (Settings, and the assistant) ---------- */
 async function uploadImages(files){
   const fd = new FormData(); [...files].forEach(f => fd.append("files", f));
   const r = await api("/api/media", {method: "POST", body: fd});
   if(r.errors && r.errors.length) toast(r.errors.join("; "));
+  r.items.forEach(it => fold.set(groupOf(it), true)); $("#mdSearch").value = "";             // what was just added can be seen
   await loadMedia(); return r.items;
 }
 $("#mdFile").addEventListener("change", async e => {
@@ -183,11 +212,13 @@ $("#mdCropApply").addEventListener("click", () => { const b = M.crop && M.crop.b
 /* ---------- Insert image (above the script): adds "Image: NAME" to the slide the cursor is in ---------- */
 function renderPicker(){
   const m = $("#wImgMenu"); if(!m) return;
-  m.innerHTML = `<div class="menu-h">Media library</div>` + (M.items.filter(i => !i.action_of).length ? M.items.filter(i => !i.action_of).slice().reverse().map(it => `<button type="button" class="ip-row" data-name="${esc(it.name)}">
-      <span class="ip-th${it.transparent ? " chk" : ""}"><img src="${it.preview}" alt="" loading="lazy"></span><span><b>${esc(it.name)}</b><small>${KIND_LABEL[it.kind] || it.kind}${badge(it) ? " · " + badge(it) : ""}</small></span></button>`).join("")
+  const any = M.items.some(i => !i.action_of), q = $("#wImgSearch").value.trim(), found = findMedia(q); $("#wImgSearch").hidden = !any;
+  m.innerHTML = `<div class="menu-h">Media library</div>` + (any ? found.map(it => `<button type="button" class="ip-row" data-name="${esc(it.name)}">
+      <span class="ip-th${it.transparent ? " chk" : ""}${onDark(it)}"><img src="${it.preview}" alt="" loading="lazy"></span><span><b>${esc(it.name)}</b><small>${KIND_LABEL[it.kind] || it.kind}${badge(it) ? " · " + badge(it) : ""}</small></span></button>`).join("") || `<p class="ip-empty">Nothing matches “${esc(q)}”.</p>`
     : `<p class="ip-empty">No images yet. Add some in <a href="#settings">Settings > Media library</a>, or attach one in the assistant.</p>`);
 }
-$("#wImgPick").addEventListener("toggle", () => { if($("#wImgPick").open) loadMedia(); });
+$("#wImgPick").addEventListener("toggle", () => { if($("#wImgPick").open){ $("#wImgSearch").value = ""; loadMedia().then(() => $("#wImgSearch").focus()); } });
+$("#wImgSearch").addEventListener("input", renderPicker);
 $("#wImgMenu").addEventListener("click", e => {
   const b = e.target.closest(".ip-row"); if(!b) return;
   $("#wImgPick").open = false;
