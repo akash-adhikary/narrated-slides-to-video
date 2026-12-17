@@ -702,6 +702,17 @@ body[data-page="write"] .ai{display:block}
   .ip-row b{display:block;font-weight:600;font-size:13.5px}.ip-row small{display:block;color:var(--muted);font-size:12px}
   .ip-th{flex:none;width:44px;height:44px;border-radius:8px;overflow:hidden;display:grid;place-items:center;background:var(--surface-2)}
   .ip-th img{max-width:100%;max-height:100%;object-fit:contain}
+  .ip-menu input[type=search],.md-find input{width:100%;height:38px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font-size:14px}
+  .ip-menu input[type=search]{position:sticky;top:0;z-index:1}
+  .md-find{display:flex;align-items:center;gap:14px;margin:16px 0 4px}.md-find input{flex:1;min-width:0}.md-find .link{flex:none}
+  .md-find[hidden],.md-find [hidden],.ip-menu [hidden]{display:none}
+  .fold{font:inherit;letter-spacing:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+  .fold::before,.md-group summary::before{content:"▾";display:inline-block;width:18px;color:var(--muted);font-size:18px;line-height:1}
+  .fold[aria-expanded=false]::before,.md-group:not([open]) summary::before{content:"▸"}
+  .card-h:has(.fold[aria-expanded=false]){margin-bottom:0}
+  .md-group{border-top:1px solid var(--line);padding:4px 0}.md-group summary{cursor:pointer;list-style:none;font-weight:600;font-size:14.5px;padding:10px 0}
+  .md-group summary::-webkit-details-marker{display:none}.md-group summary span{margin-left:8px;font-weight:400;color:var(--muted);font-size:13px}
+  .md-th.ondark,.ip-th.ondark{background:#15152b!important}
   .ip-empty{padding:8px 10px;font-size:13px;color:var(--muted)}
   /* images in the assistant */
   .ai-form{flex-wrap:wrap}

@@ -103,7 +103,8 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
   NAME is an item from `Show:`, an `Image:` name, or a short name for something to draw (explain it in `Note:`). Use the same NAME each time, 2 to 5
   words. "Say A, then show the chart, wait, then say B" is: `Say: A` / `Show now: the chart` / `[pause 1s]` / `Say: B`. To do something in the middle of a
   sentence, split it into two `Say:` lines. When one thing replaces another: `Hide:` the first, then `Show now:` the second. Moving these lines, or changing
-  a pause, is free (no redesign); a new NAME means that slide is redesigned. Only use them when the order matters: normally things appear as they are said.
+  a pause, is free (no redesign); a NAME that isn't already in one of these lines on that slide, or splitting or rewording a `Say:` line, means that slide is redesigned
+  (a paid step the person starts with "Apply to slides"). Never tell them a change is free or needs no redesign when it does either of those. Several `Hide:` (or `Show now:`) in a row go together. Only use them when the order matters: normally things appear as they are said.
 - `Feel: proud` is the feeling a slide is told with (under its heading), or the whole video (under the title lines); every line without its own tone is said that way.
   It starts with one of: excited, curious, warm, confident, proud, serious, calm, thoughtful, playful, reassuring, dramatic, upbeat, sincere, gentle. In a new script,
   give the video and each slide one, as an arc that moves: neighbours close, one or two turns. `*word*` in a narration line stresses that word (at most one a line, where
@@ -280,6 +281,10 @@ moment. `check_timing` gives the exact times of everything said and shown, and t
 - What the designer can do with movement: how a thing enters (rises, pops, slides in from a side, zooms, sharpens, wipes), lines that draw themselves, numbers that
   count up, gentle floating or glowing, arrows between steps. It can't move a thing along a path, across the slide or from place to place, and it can't redraw a
   photo or a character. Never offer those; for "X moves there", hide it in one place and show it in the other.
+  It can't make anything leave or be replaced, either: that is the script's `Hide: NAME` and `Show now: NAME`. When one thing must make room for another, write those lines yourself (split
+  a sentence where it has to happen), use the same names in your request, and say both belong in the same place.
+- "Nothing happens while he says …" / "a gap" / "it looks empty": use `check_timing` to find the words, then give those words something to bring: split the sentence so the part that has
+  nothing on screen is a `Say:` line of its own, and have its picture appear with it.
 - A request can need both: do both in one reply. Break down a vague or unusual request yourself and do the nearest thing that achieves what they want.
 - If nothing you have can do it (say it needs a feature the studio lacks), say so plainly in one sentence, offer the closest thing, and suggest "Report a problem" at the top of the page.
 - For writing, rewording or a simple question, don't look at anything: just answer."""

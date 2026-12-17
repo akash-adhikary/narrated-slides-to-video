@@ -50,7 +50,7 @@ class Cancelled(Exception):
 
 class ConversionError(Exception):
     """A problem with the input or settings, with a message meant for the person converting."""
-RENDER_VERSION = 11                     # bump to invalidate cached video renders
+RENDER_VERSION = 13                     # bump to invalidate cached video renders
 
 FPS = 30
 # Output size; the stage is rendered natively at that scale (vector-sharp, never upscaled). 1440p keeps colour detail at
@@ -136,7 +136,7 @@ PAGE_JS = """
     setWordTimes: times => scenes.forEach((s, si) => items[si].forEach(e => {
       const cue = (e.getAttribute('data-cue') || '').split(/\\s+/).map(norm).filter(Boolean);
       if (!cue.length || h2mStarts(e, beats[si]) === 'show') return;          // its beat decides when it shows, not a word
-      if (new Set(items[si].filter(x => x.hasAttribute('data-cue') && x.dataset.c === e.dataset.c).map(x => norm(x.getAttribute('data-cue')))).size < 2) return;
+      if (!h2mByWord(s, e.dataset.c)) return;
       const words = ((times[si] || [])[+e.dataset.c]) || [];
       let at = 0;
       for (let i = 0; i + cue.length <= words.length; i++)
@@ -328,7 +328,9 @@ def load_scenes(html_text):
             known = lambda n, k: ((cast.get("actors") or {}).get(n) or {}).get("actions", {}).get(k, {})
             sc["acts"] = {int(at): [(n, k, known(n, k).get("kind", "motion"), float(known(n, k).get("seconds", 1.0)), *how) for n, k, *how in lst] for at, lst in row.items()}
             for lst in sc["acts"].values():
-                lst[:] = [x if x[0] else (*x[:2], "beat", float(x[1][5:]) if x[1].startswith("wait:") else script.BEAT_SECONDS[x[1].split(":")[0]]) for x in lst]
+                lst[:] = [x if x[0] else (*x[:2], "beat", float(x[1][5:]) if x[1].startswith("wait:") else 
+                           script.BEAT_TOGETHER if k + 1 < len(lst) and not lst[k + 1][0] and x[1].split(":")[0] == lst[k + 1][1].split(":")[0] in ("show", "hide") else
+                           script.BEAT_SECONDS[x[1].split(":")[0]]) for k, x in enumerate(lst)]
     if not scenes or not any(s["chunks"] for s in scenes):
         raise ConversionError("The narration script in this file is empty.")
     def has(i): return f'id="{i}"' in html_text or bool(re.search(r"\bid\s*=\s*[\"']" + re.escape(i) + r"[\"']", html_text))     # (the plain look first: pages carry megabytes of pictures)
