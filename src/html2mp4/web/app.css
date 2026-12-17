@@ -943,3 +943,8 @@ body[data-viewing] .script-editor{opacity:.8}
 .sub-h small{font-weight:500;color:var(--muted);font-size:12.5px;margin-left:6px}
 .gb-limit{display:inline-flex;align-items:center;gap:4px;font-size:13.5px;color:var(--ink-2)}.gb-limit input{width:76px;height:32px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--surface-2);font:13.5px var(--font);color:var(--ink)}
 .gq-terms a,.gq-help a{color:var(--accent);font-weight:600}
+
+/* documents in the assistant */
+.ai-chip-img.doc i,.ai-doc::before{font:700 10px var(--font);color:var(--accent)}.ai-chip-img.doc i{font-style:normal;min-width:28px;text-align:center;padding:8px 2px;border-radius:6px;background:var(--accent-soft)}.ai-chip-img.doc small{color:var(--muted);font-size:11.5px;white-space:nowrap}
+.ai-doc{display:inline-block;margin:0 6px 6px 0;padding:3px 9px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:12.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.ai-dropnote{order:-2;flex:1 1 100%;font-size:12.5px;line-height:1.45;color:var(--err);background:var(--err-soft);border-radius:10px;padding:8px 11px}.ai-dropnote[hidden]{display:none}

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, usage, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, documents, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, usage, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -1002,7 +1002,18 @@ class ChatIn(BaseModel):
     script: str = ""
     project_id: str | None = None
     attachments: list[str] = []           # media-library ids of images attached to the last message
+    documents: list[str] = []             # documents dropped in this conversation (ids from /api/write/documents)
     viewing: dict | None = None           # the slide in the player right now: {"slide": "s2", "step": 1}
+
+
+@app.post("/api/write/documents")
+def add_documents(files: list[UploadFile] = File(...)):
+    """Documents for the assistant to work from. Each one that can't be read is named, with why."""
+    out, errors = [], []
+    for f in files[:10]:
+        try: out.append(documents.add(f.file.read(documents.MAX_FILE + 1), f.filename or "document"))
+        except documents.DocumentError as e: errors.append(str(e))
+    return {"items": out, "errors": errors}
 
 
 MAX_ATTACHED = 12                       # pictures the assistant can look at in one message (they are small, scaled-down copies)
@@ -1014,12 +1025,12 @@ def chat_images(body):
     picks = [media.get(i) for i in body.attachments[:MAX_ATTACHED]]
     for it in media.listing():
         if len(picks) >= MAX_ATTACHED + 2: break
-        if it["id"] not in body.attachments and (it["name"].casefold() in last.casefold() or it["id"] in last) and it["format"] != "svg":
+        if it["id"] not in body.attachments and (it["name"].casefold() in last.casefold() or it["id"] in last):
             if sum(1 for p in picks if p and p["id"] not in body.attachments) < 2: picks.append(it)
     out = []
     for it in picks:
-        if it and it["format"] != "svg":
-            try: out.append((it["id"], it["name"], media.jpeg_for_claude(it)))
+        if it:
+            try: out.append((it["id"], it["name"] + (" (an SVG, shown on a light and a dark background)" if it["format"] == "svg" else " (a video clip: this is one moment of it)" if it["format"] in media.VIDEO_FORMATS else ""), media.jpeg_for_claude(it)))
             except Exception: pass
     return out
 
@@ -1051,7 +1062,7 @@ def run_chat(job, body, designed, slides, module=None):
         p = projects.get(body.project_id) if body.project_id and designed else None
         helper = look.Helper(body.script, projects.version_html(p["id"], p["current"]) if p else None, p["script"] if p else None,
                              on_stage=lambda st: job.update(stage=st)) if body.script.strip() else None
-        res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module, helper=helper, viewing=body.viewing,
+        res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module, helper=helper, viewing=body.viewing, documents=documents.for_assistant(body.documents),
                         library=media.catalog_text(), images=chat_images(body), on_stage=lambda st: job.update(stage="Writing the changes into your script…", writing=True))
         if res.get("image_ops"):
             job.update(reply=res["reply"], stage="Editing images…")

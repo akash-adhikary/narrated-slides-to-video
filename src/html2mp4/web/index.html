@@ -629,8 +629,9 @@ Note: three cards, left to right</pre>
     <div class="ai-log" id="aiLog" role="log" aria-live="polite" aria-label="Conversation"></div>
     <div class="ai-chips" id="aiChips"></div>
     <form class="ai-form" id="aiForm" autocomplete="off">
+      <div class="ai-dropnote" id="aiDropNote" role="alert" hidden></div>
       <div class="ai-att" id="aiAtt" hidden></div>
-      <input type="file" id="aiFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" multiple hidden>
+      <input type="file" id="aiFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.pdf,.docx,.pptx,.txt,.md,.csv" multiple hidden>
       <label class="ai-clip" for="aiFile" title="Attach images (or paste or drop them here)" aria-label="Attach images"><svg viewBox="0 0 24 24"><path d="M20.5 11.5l-8.2 8.2a5 5 0 01-7.1-7.1l8.6-8.6a3.4 3.4 0 014.8 4.8l-8.4 8.4a1.7 1.7 0 01-2.4-2.4l7.7-7.7"/></svg></label>
       <textarea id="aiInput" rows="1" placeholder="Tell me what to write or change…" aria-label="Message to the assistant"></textarea>
       <button type="button" class="ai-mic" id="aiMic" aria-label="Speak your message" title="Speak" hidden><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>

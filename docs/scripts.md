@@ -144,6 +144,9 @@ The assistant **sees your slides**: the one in the player goes with your message
 the exact timing, and try a timing change before making it. After a change to how up to three slides look, it compares them with what you asked. If it isn't right
 the designer gets one more go, and you're told what was seen. When something can't be done it says so and offers the closest thing.
 
+**Drop things into the chat.** Pictures, SVG logos and short clips (MP4, MOV) go to your media library and the assistant sees them. A PDF, Word, PowerPoint (.docx, .pptx) or text
+file is read, up to about 20 pages: say "write a script from this". A scanned PDF has no words to read, so drop pictures of its pages instead. What you drop is sent to Claude with your message.
+
 ## Writing a script
 
 The full reference, with every line type, marker and a cheat sheet, is [The script language](script-language.md).

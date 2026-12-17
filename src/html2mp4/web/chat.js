@@ -129,7 +129,7 @@ function render(){
     const html = C.items.map((i, k) => {
       const h = i.kind === "media" ? (typeof mediaCard === "function" ? mediaCard(i).replace('class="ai-card media"', `class="ai-card media${fresh(i)}"`) : "")
         : i.kind ? card(i, k).replace('class="ai-card"', `class="ai-card${fresh(i)}"`)
-        : i.role === "user" ? `<div class="ai-msg user${fresh(i)}${isLong(i.text) ? (i.open ? " long" : " long cut") : ""}">${(i.images || []).map(m => `<img class="ai-msg-img" src="${m.preview}" alt="${esc(m.name)}">`).join("")}<div class="ai-said">${esc(i.text).replace(/\n/g, "<br>")}</div>${isLong(i.text) ? `<button type="button" class="ai-more" data-more="${k}" aria-expanded="${!!i.open}">${i.open ? "Show less" : "Show more"}</button>` : ""}</div>`
+        : i.role === "user" ? `<div class="ai-msg user${fresh(i)}${isLong(i.text) ? (i.open ? " long" : " long cut") : ""}">${(i.images || []).map(m => `<img class="ai-msg-img" src="${m.preview}" alt="${esc(m.name)}">`).join("")}${(i.docs || []).map(d => `<span class="ai-doc">${esc(d.name)}</span>`).join("")}<div class="ai-said">${esc(i.text).replace(/\n/g, "<br>")}</div>${isLong(i.text) ? `<button type="button" class="ai-more" data-more="${k}" aria-expanded="${!!i.open}">${i.open ? "Show less" : "Show more"}</button>` : ""}</div>`
         : i.error ? `<div class="ai-msg err${fresh(i)}">${esc(i.text)}</div>` : i.text ? `<div class="ai-msg bot${fresh(i)}">${md(i.text)}</div>` : "";
       if(h) i.shown = true;
       if(!h) return "";
@@ -181,14 +181,15 @@ async function sendMessage(text){
   if(C.listening) stopListening();
   const pid = W.project;                                       // this reply belongs to the module it was asked in, even if you move on
   aiEl.input.value = ""; autosize();
-  const att = (C.attach || []).splice(0); if(typeof renderAttach === "function") renderAttach();
-  const said = att.length ? `${text}\n\n(Attached: ${att.map(a => `“${a.name}”` + ((a.at || "").trim() ? ` → show it at the words “${a.at.trim()}”` : "")).join("; ")})` : text;
-  C.items.push({role: "user", text, images: att.map(a => ({id: a.id, name: a.name, preview: a.preview})), said}); C.busy = true; C.stage = "Thinking…";
+  const all = (C.attach || []).splice(0), att = all.filter(a => !a.doc), docs = all.filter(a => a.doc).map(({id, name, words}) => ({id, name, words})); $("#aiDropNote").hidden = true; if(typeof renderAttach === "function") renderAttach();
+  const papers = docs.length ? `\n\n(Document${docs.length > 1 ? "s" : ""} dropped: ${docs.map(d => `“${d.name}”`).join(", ")})` : "";
+  const said = att.length || docs.length ? `${text}\n\n(Attached: ${att.map(a => `“${a.name}”` + ((a.at || "").trim() ? ` → show it at the words “${a.at.trim()}”` : "")).join("; ")})`.replace("\n\n(Attached: )", "") + papers : text;
+  C.items.push({role: "user", text, images: att.map(a => ({id: a.id, name: a.name, preview: a.preview})), docs, said}); C.busy = true; C.stage = "Thinking…";
   const bot = {role: "assistant", text: "", streaming: true}; C.items.push(bot); render();
   aiProgress("reply", "The assistant is working on it. Wait for it to finish before editing your script.");
   const history = C.items.filter(i => !i.kind && !i.error && i !== bot && i.text).map(i => ({role: i.role, content: i.said || i.text}));
   try{
-    const {id} = await post("/api/write/chat", {messages: history, script: box.value, project_id: W.project, attachments: att.map(a => a.id), viewing: W.seen || null});
+    const {id} = await post("/api/write/chat", {messages: history, script: box.value, project_id: W.project, attachments: att.map(a => a.id), documents: C.items.flatMap(i => (i.docs || []).map(d => d.id)), viewing: W.seen || null});
     let j;
     for(;;){
       await new Promise(r => setTimeout(r, 350));

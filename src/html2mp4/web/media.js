@@ -202,17 +202,26 @@ $("#wImgMenu").addEventListener("click", e => {
 /* ---------- attaching images in the assistant ---------- */
 C.attach = [];
 function renderAttach(){
-  const a = $("#aiAtt"); a.hidden = !C.attach.length; a.classList.toggle("many", C.attach.length > 1);
-  a.innerHTML = C.attach.map((it, k) => `<span class="ai-chip-img"><img src="${it.preview}" alt=""><b>${esc(it.name)}</b>`
+  const a = $("#aiAtt"), pics = C.attach.filter(x => !x.doc).length; a.hidden = !C.attach.length; a.classList.toggle("many", C.attach.length > 1);
+  a.innerHTML = C.attach.map((it, k) => it.doc
+    ? `<span class="ai-chip-img doc"><i aria-hidden="true">${esc(it.name.split(".").pop().slice(0, 4).toUpperCase())}</i><b>${esc(it.name)}</b><small>${it.words.toLocaleString()} words${it.cut ? ", first part only" : ""}</small><button type="button" data-k="${k}" aria-label="Remove">×</button></span>`
+    : `<span class="ai-chip-img"><img src="${it.preview}" alt=""><b>${esc(it.name)}</b>`
     + `<input type="text" data-w="${k}" value="${esc(it.at || "")}" placeholder="Show it at these words (optional)" aria-label="The words in the script where ${esc(it.name)} appears" maxlength="120">`
     + `<button type="button" data-k="${k}" aria-label="Remove">×</button></span>`).join("")
-    + (C.attach.length > 1 ? `<small class="ai-att-note">${C.attach.length} pictures: the assistant adds them all in one go.</small>` : "");
+    + (pics > 1 ? `<small class="ai-att-note">${pics} pictures: the assistant adds them all in one go.</small>` : "");
 }
+const isMedia = f => /^(image|video)\//.test(f.type) || /\.(svg|png|jpe?g|webp|gif|mp4|mov|webm|m4v)$/i.test(f.name);
 async function attachFiles(files){
-  const imgs = [...files].filter(f => /^image\//.test(f.type) || /\.svg$/i.test(f.name)); if(!imgs.length) return;
-  aiEl.state.textContent = "Adding the image to your library…";
-  try{ const items = await uploadImages(imgs); C.attach.push(...items); renderAttach(); aiEl.input.focus(); if(!aiEl.input.value) aiEl.input.placeholder = "Say what to do with it…"; }
-  catch(err){ toast(err.message); }
+  const all = [...files], pics = all.filter(isMedia), docs = all.filter(f => !isMedia(f)), wrong = []; if(!all.length) return;
+  const was = aiEl.state.textContent; aiEl.state.textContent = docs.length && !pics.length ? "Reading it…" : "Adding it to your library…";
+  if(pics.length) try{ C.attach.push(...await uploadImages(pics)); }catch(err){ wrong.push(err.message); }
+  if(docs.length) try{
+    const fd = new FormData(); docs.forEach(f => fd.append("files", f)); const r = await api("/api/write/documents", {method: "POST", body: fd});
+    C.attach.push(...r.items.map(d => ({...d, doc: true}))); wrong.push(...r.errors);
+  }catch(err){ wrong.push(err.message); }
+  renderAttach(); aiEl.state.textContent = was;
+  const box = $("#aiDropNote"); box.hidden = !wrong.length; box.textContent = wrong.join(" ");                      // stays until the next message: a toast is easy to miss
+  if(C.attach.length){ aiEl.input.focus(); if(!aiEl.input.value) aiEl.input.placeholder = "Say what to do with it…"; }
   render();
 }
 $("#aiFile").addEventListener("change", e => { attachFiles(e.target.files); e.target.value = ""; });

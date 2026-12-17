@@ -290,9 +290,26 @@ def thumb(item, size=320):
     return buf.getvalue(), MIME["webp"]
 
 
+def svg_picture(item):
+    """An SVG as a picture Claude can look at: drawn twice, on a light and on a dark background, so a white logo shows as well as a black one. Drawn as an
+    image in an offline page, where an SVG can't run or fetch anything. Kept, as drawing takes a second."""
+    f = path(item); keep = MEDIA / ".previews" / f"{item['id']}-{int(f.stat().st_mtime)}-claude.jpg"
+    if keep.exists(): return keep.read_bytes()
+    from playwright.sync_api import sync_playwright
+    src = "data:image/svg+xml;base64," + base64.b64encode(f.read_bytes()).decode()
+    html = ("<style>*{margin:0}body{display:flex;width:1040px;height:520px}div{width:520px;height:520px;display:flex;align-items:center;justify-content:center}"
+            f"img{{width:440px;height:440px;object-fit:contain}}</style><div style='background:#f4f4f6'><img src='{src}'></div><div style='background:#15172b'><img src='{src}'></div>")
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch(); pg = b.new_context(viewport={"width": 1040, "height": 520}, offline=True).new_page()
+            pg.set_content(html, wait_until="load"); data = pg.screenshot(type="jpeg", quality=85); b.close()
+    except Exception as e: raise MediaError(f"That SVG couldn't be drawn ({type(e).__name__}).")
+    keep.parent.mkdir(parents=True, exist_ok=True); keep.write_bytes(data); return data
+
+
 def jpeg_for_claude(item, size=1024):
     """A small JPEG of the image (on a checkerboard if it has transparency), for Claude to look at."""
-    if item["format"] == "svg": raise MediaError("Claude can't look at SVG images here.")
+    if item["format"] == "svg": return svg_picture(item)
     im = image(item); im.thumbnail((size, size), Image.LANCZOS)
     return _jpeg(im)
 
@@ -832,7 +849,7 @@ def describe(item_id, call=None):
     with _lock:
         items = listing(); cur = next(i for i in items if i["id"] == item_id)
         if not cur.get("description"): cur["description"] = a["description"].strip()[:400]
-        if len(a.get("subject") or []) == 4: cur["subject"] = [round(float(v), 4) for v in a["subject"]]
+        if len(a.get("subject") or []) == 4 and it["format"] != "svg": cur["subject"] = [round(float(v), 4) for v in a["subject"]]
         cur["suggested"] = {"name": a["name"].strip()[:60], "kind": a["kind"]}
         _save(items)
         return cur, cost
