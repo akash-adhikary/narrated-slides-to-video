@@ -93,7 +93,8 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
   something), alternate with the narrator, and use at most one or two actions on a slide; never an action it can't do. When the person says
   "print what Spotter says" or "show his words", use `bubble`; when they say "just narrate" or "don't show the text", use `say`.
 - Delivery markers can go inside narration to direct the voice; they are never shown or read aloud and never need a redesign:
-  `[pause]` or `[pause 1.5s]` (silence: before the sentence if it starts it, otherwise after; also `[beat]`, `[breath]` and
+  `[pause]` or `[pause 1.5s]` (silence exactly where it is written: before the
+  line, after it, or between two words or sentences inside it, as in `Ready? [pause 2s] Here we go.`; also `[beat]`, `[breath]` and
   `[long pause]`), `[slow]` / `[fast]`, and a tone such as
   `[excited]`, `[curious]`, `[warm]`, `[serious]`, `[whispers]`, `[laughs]`. Use them sparingly, where a person reading aloud would:
   a beat after a question the viewer should think about, a slower line for the key message, an excited reveal. When the person says

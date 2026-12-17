@@ -433,6 +433,7 @@ def test_the_studio_voice_preview_never_uses_a_paid_voice(monkeypatch):
 def test_the_studio_voice_uses_the_real_voice_only_when_it_is_already_saved(client, monkeypatch, tmp_path):
     """Listening while writing never spends a paid voice: voices on this computer stand in. Once a video has been made, its clips are
     there and cost nothing, so the real voices are heard. A page that started with one of them keeps it."""
+    import numpy as np, soundfile as sf
     from html2mp4 import cli
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache"); (tmp_path / "cache" / "tts").mkdir(parents=True)
     monkeypatch.setattr(studio.config, "narrator_voice", lambda: "gg:Puck")
@@ -441,7 +442,7 @@ def test_the_studio_voice_uses_the_real_voice_only_when_it_is_already_saved(clie
     monkeypatch.setattr(studio.projects, "get", lambda pid: {"current": 1}); monkeypatch.setattr(studio.projects, "version_html", lambda pid, v: page)
     plan = studio.narration_plan("x", None)
     assert plan[4] == "am_michael" and not studio.cloudvoice.online(plan[0][0]["voices"][1])                  # a man's voice stands in for a man's
-    for f in studio.narration_plan("x", None, real=True)[3][0]: f.write_bytes(b"x"); f.with_suffix(".json").write_text("[]")
+    for f in studio.narration_plan("x", None, real=True)[3][0]: sf.write(f, np.zeros(2400, np.float32), 24000); f.with_suffix(".json").write_text("[]")
     plan = studio.narration_plan("x", None)
     assert plan[4] == "gg:Puck" and plan[0][0]["voices"][1] == "gq:daniel|2|1"
     assert "real=1" in studio.narration_ready("x", None, plan)["urls"][0][0] and studio.narration_plan("x", None, real=False)[4] == "am_michael"

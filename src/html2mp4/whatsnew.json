@@ -7,7 +7,7 @@
       "title": "Voices and delivery",
       "items": [
         ["ElevenLabs, Google and Groq voices", "Expressive online voices beside the ones on this computer, including voices you clone in ElevenLabs. Groq is the default: it has the most generous free allowance."],
-        ["Pauses, pace and tone in the script", "Write [pause], [pause 2s], [slow], [excited], [warm]… and the narrator acts on them. It also pauses naturally after questions and before a turn in the story."],
+        ["Pauses, pace and tone in the script", "Write [pause], [pause 2s], [slow], [excited], [warm]… and the narrator acts on them. It also pauses naturally after questions and before a turn in the story. A pause in the middle of a line now waits right there."],
         ["Listening while you write is free", "Studio voice uses a voice on this computer until the video's own voices have been made."],
         ["Google reads several slides in one go", "It sounds like one person telling the story, and a short video takes one request instead of one per slide. Listen samples are saved for good."],
         ["A better fallback", "If a voice service runs out, Groq takes over with a voice of the same gender, instead of the robotic local voice. The video tells you."],

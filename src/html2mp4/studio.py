@@ -3,7 +3,7 @@
 usage: html2mp4-studio            # opens http://127.0.0.1:8765 in your browser
 Videos are saved to ~/Downloads/Narrated Videos (override with HTML2MP4_OUTPUT).
 """
-import dataclasses, json, os, pathlib, queue, re, shutil, socket, subprocess, sys, threading, time, uuid, webbrowser
+import copy, dataclasses, functools, json, os, pathlib, queue, re, shutil, socket, subprocess, sys, threading, time, uuid, webbrowser
 
 import uvicorn
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -113,7 +113,9 @@ def worker(lane):
             else:                                                   # each video in its own folder: its package
                 folder = unique_path(OUTPUT, job["title"], ""); folder.mkdir(parents=True)
                 out = folder / f"{folder.name}.mp4"
-            try: media.ensure_jaws(page=pathlib.Path(job["html_path"]).read_text(encoding="utf-8", errors="replace"))                                  # measure a character's talking frames once, so its mouth follows the voice
+            try:                                                      # look at a character's talking frames once, so its mouth follows the voice
+                page = pathlib.Path(job["html_path"]).read_text(encoding="utf-8", errors="replace")
+                media.ensure_jaws(page=page); media.page_jaws(page, measure=True)
             except Exception: pass                                    # noqa: BLE001
             res = cli.convert(job["html_path"], out, job["voice"], job["speed"], job["music_arg"],
                               music_volume=job.get("music_volume", "balanced"), quality=job.get("quality", "1440p"),
@@ -1216,12 +1218,15 @@ def download_module(pid: str, v: int | None = None):
     return HTMLResponse(compose.embed_fonts(compose.with_hold(compose.refresh_player(page), config.hold_seconds())), headers={"Content-Disposition": attachment(f"{name}.html"), "Cache-Control": "no-store"})
 
 
+MAX_MODULE_FILE = 1024 ** 3             # an export with its history carries every version's pictures: nine versions can be 200 MB
+
+
 @app.post("/api/projects/import")
 def import_module(file: UploadFile = File(...)):
     """Open a module file made by the Studio (here or on another computer) as an editable project.
     (A plain `def`, so it runs in a worker thread: the checker drives a browser.)"""
     raw = file.file.read()
-    if len(raw) > 60 * 1024 * 1024: raise HTTPException(413, "That file is too large.")
+    if len(raw) > MAX_MODULE_FILE: raise HTTPException(413, f"That file is too large (the limit is {MAX_MODULE_FILE // 1024 ** 3} GB).")
     try: page = raw.decode("utf-8")
     except UnicodeDecodeError: raise HTTPException(422, "That doesn't look like a module file.")
     return import_text(page)
@@ -1516,6 +1521,15 @@ def preview_scenes(scenes):
     return scenes
 
 
+@functools.lru_cache(maxsize=2)
+def _player_scenes(page): return cli.load_scenes(compose.refresh_media(page))
+
+
+def player_scenes(page):
+    """A page's sentences as the player has them (an older page gets its pauses where the script has them). Remembered, as every sentence asks."""
+    return copy.deepcopy(_player_scenes(page))
+
+
 def narration_plan(pid, v, real=None):
     """(scenes, pronunciations, cache, files, voice): the sentences of a module version and where their voiced clips live. The addresses
     depend only on the module and the settings, never on a running job, so they stay valid when the Studio is restarted.
@@ -1529,12 +1543,25 @@ def narration_plan(pid, v, real=None):
     def plan(scenes, voice):
         return scenes, pron, cache, [[cli.clip_path(c, cli.chunk_voice(sc, ci, voice), NARRATION_SPEED, cache, pron) for ci, c in enumerate(sc["chunks"])] for sc in scenes], voice
     if real is not False:
-        own = plan(cli.load_scenes(page), config.narrator_voice())
+        own = plan(player_scenes(page), config.narrator_voice())
         if real or narration_saved(own[3]): return own
-    return plan(preview_scenes(cli.load_scenes(page)), narration_voice())
+    return plan(preview_scenes(player_scenes(page)), narration_voice())
 
 
 def narration_saved(files): return all(f.exists() and f.with_suffix(".json").exists() for row in files for f in row)
+
+
+def narration_cuts(scenes, files, times, pron):
+    """Where the player holds a sentence for a pause written inside it: [[ [[seconds into the clip, pause], ...] per sentence ] per slide]."""
+    audio = [[cli.sf.read(f, dtype="float32")[0] if cli.delivery_of(sc, ci).get("at") else None for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
+    cuts = cli.sentence_cuts(scenes, audio, times, pron)
+    return [[[[at, secs] for at, secs, _ in cuts.get((si, ci), ())] for ci in range(len(row))] for si, row in enumerate(files)]
+
+
+def narration_mouths(scenes, files):
+    """How open a character's mouth is while it speaks, ten times a second (None for the narrator's sentences)."""
+    def one(f): lv = cli.mouth_levels(cli.sf.read(f, dtype="float32")[0]); return [max(lv[k:k + cli.MOUTH_HOLD]) for k in range(0, len(lv), cli.MOUTH_HOLD)]
+    return [[one(f) if (sc.get("who") or {}).get(ci) else None for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
 
 
 def narration_ready(pid, v, plan):
@@ -1544,7 +1571,8 @@ def narration_ready(pid, v, plan):
     q = f"?real={int(real)}" + (f"&v={v}" if v else "")
     return {"status": "done", "progress": 1.0, "label": "Ready", "error": "",
             "urls": [[f"/api/projects/{pid}/narration/audio/{si}/{ci}{q}" for ci in range(len(row))] for si, row in enumerate(files)],
-            "times": cli.word_times(scenes, voice, NARRATION_SPEED, cache, pron)}
+            "times": (times := cli.word_times(scenes, voice, NARRATION_SPEED, cache, pron)), "cuts": narration_cuts(scenes, files, times, pron),
+            "mouth": narration_mouths(scenes, files)}
 
 
 @app.post("/api/projects/{pid}/narration")

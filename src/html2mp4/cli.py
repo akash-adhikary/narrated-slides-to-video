@@ -142,7 +142,9 @@ PAGE_JS = """
     // how open the jaw is in each frame of a talking picture, by image id (pages made before it was measured don't carry it)
     setJaws: jaws => document.querySelectorAll('.h2m-sprite.h2m-char, .h2m-sprite.h2m-talk').forEach(e => {
       const id = e.getAttribute('data-asset') || (e.closest('[data-asset]') || e).getAttribute('data-asset');
-      if (id && jaws[id]) { e.dataset.jaw = jaws[id].jaw.join(','); if (jaws[id].free) e.setAttribute('data-jawfree', ''); }
+      if (!id || !jaws[id]) return;
+      e.removeAttribute('data-jaw'); e.removeAttribute('data-jawfree');
+      if (jaws[id].jaw.length) { e.dataset.jaw = jaws[id].jaw.join(','); if (jaws[id].free) e.setAttribute('data-jawfree', ''); }
     }),
     size: () => [stage.offsetWidth, stage.offsetHeight],
     spans: () => items.map(list => { const m = {}; list.forEach(e => { const c = +e.dataset.c; m[c] = Math.max(m[c] || 0, span(e)); }); return m; }),
@@ -637,10 +639,51 @@ TURN = re.compile(r"(so|now|but|here's|here is|next|then|and now|okay|ok|alright
                   r"the catch|the twist|which means|that's why|guess what)\b[,!?.…—\s]", re.I)       # (the page's player uses the same list)
 
 
-def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None):
+def pause_cuts(text, at, a, words, pronounce=None):
+    """Where a sentence is cut for the pauses written inside it: [(seconds into its clip, pause, words said before it)]. The word after the
+    pause is found in the clip's word times (by letters, as a voice may be given "A I" for "AI"), then the cut goes in the middle of the
+    silence nearest to it, so no word is clipped."""
+    letters = lambda t: len("".join(_norm_word(w) for w in spoken(t, pronounce).split()))
+    total, dur, out, shown = letters(text), len(a) / TTS_SR, [], text.split()
+    said = sum(len(w) for w, _ in words); start = 0.0; hop = int(TTS_SR * 0.01)
+    level = np.array([float(np.sqrt(np.mean(np.square(a[i:i + hop * 2])))) for i in range(0, max(1, len(a) - hop), hop)])
+    quiet = level < max(0.004, 0.06 * float(np.percentile(level, 95)))
+    runs, i = [], 0
+    while i < len(quiet):
+        j = i
+        while j < len(quiet) and quiet[j]: j += 1
+        if j > i: runs.append((i * 0.01, j * 0.01))
+        i = j + 1
+    for k, secs in at:
+        if not 0 < k < len(shown) or not secs: continue
+        want = letters(" ".join(shown[:k])) / max(1, total)
+        n, guess = 0, want * dur
+        for w, t in words:
+            if n >= want * said - 0.5: guess = t; break
+            n += len(w); start = t                                     # when the word before the pause starts
+        low = max(start, out[-1][0] if out else 0) + 0.05
+        near = [(min(e - s, 0.5) - 1.5 * max(0, s - guess, guess - e), (s + e) / 2) for s, e in runs
+                if max(0, s - guess, guess - e) < 0.6 and e - s >= 0.03 and (s + e) / 2 > low and e < dur - 0.05]
+        if near: cut = max(near)[1]
+        else:                                                          # no silence there: the quietest moment just before the word
+            lo, hi = int(max(low, guess - 0.15) * 100), int(min(dur - 0.05, guess + 0.05) * 100)
+            if hi <= lo: continue
+            cut = (lo + int(np.argmin(level[lo:hi]))) * 0.01 if hi <= len(level) else guess
+        if low < cut < dur - 0.02: out.append((round(cut, 3), secs, k))
+    return out
+
+
+def sentence_cuts(scenes, audio, times, pronounce=None):
+    """pause_cuts for every sentence that has a pause inside it: {(scene, sentence): [...]}"""
+    return {(si, ci): pause_cuts(text, delivery_of(sc, ci)["at"], audio[si][ci], ((times or [[]] * len(scenes))[si] or [[]] * len(sc["chunks"]))[ci], pronounce)
+            for si, sc in enumerate(scenes) for ci, text in enumerate(sc["chunks"]) if delivery_of(sc, ci).get("at")}
+
+
+def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, cuts=None):
     """`hold`: extra seconds each finished slide stays up (a slide's own `hold` wins), so the last graphic can be taken in.
     A character's action is a beat of its own between two sentences. `present` ({scene index: {names on that slide}}) lets actions of a
-    character that isn't on its slide be skipped; `acts_out`, when given, receives (start, end, name, action, kind) for each action played."""
+    character that isn't on its slide be skipped; `acts_out`, when given, receives (start, end, name, action, kind) for each action played.
+    `cuts` (sentence_cuts): a sentence with a pause inside it becomes several clips, so the mouth, the captions and the music wait with it."""
     t, events, clips, gap = PRE_ROLL, [], [], CHUNK_GAP
     for si, sc in enumerate(scenes):
         if si: t += SCENE_GAP
@@ -656,7 +699,11 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None):
             t += before
             ev = max(0.0, t - VISUAL_LEAD)
             events.append((ev, si, ci))
-            clips.append((t, a, text, (sc.get("who") or {}).get(ci, "")))     # who says it ("" = the narrator)
+            who, cut, shown, done, said = (sc.get("who") or {}).get(ci, ""), (cuts or {}).get((si, ci)) or [], text.split(), 0, 0     # who says it ("" = the narrator)
+            for at, secs, k in cut:
+                n = int(at * TTS_SR); clips.append((t, a[done:n], " ".join(shown[said:k]), who))
+                t += (n - done) / TTS_SR + secs; done, said = n, k
+            a = a[done:]; clips.append((t, a, " ".join(shown[said:]) if cut else text, who))
             visual_end = max(visual_end, ev + spans[si].get(str(ci), 0) + SETTLE_HOLD)
             gap = gap_after(sc, ci)
             t += len(a) / TTS_SR + gap
@@ -679,10 +726,10 @@ def x264(crf, fast=False, threads=0):
 PAGE_JS = PAGE_JS.replace("/*h2m:motion-here*/", _compose.MOTION_JS.strip())
 
 
-def _jaws():
+def _jaws(page):
     try:
         from html2mp4 import media
-        return media.jaws_by_asset()
+        return media.page_jaws(page)
     except Exception: return {}                                                   # noqa: BLE001 — without it the mouth keeps its fixed loop
 
 
@@ -1074,10 +1121,13 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
                 for sc in scenes:                   # a character with that voice too (its pitch, pace and tone stay)
                     for ci, v in list((sc.get("voices") or {}).items()):
                         if split_voice(v)[0] == failed: sc["voices"][ci] = new + v[len(failed):]
-        times = word_times(subset, voice, speed, tts_cache, pron) if cued else None
+        said = word_times(subset, voice, speed, tts_cache, pron)
+        cuts = sentence_cuts(subset, audio, said, pron)
+        times = [[[(w, round(x + sum(s for at, s, _ in cuts.get((si, ci), ()) if x >= at - 0.02), 3)) for w, x in ws] for ci, ws in enumerate(row)]
+                 for si, row in enumerate(said)] if cued else None      # a word after a pause is said that much later
         spans, actors = measure_page(html, [s["id"] for s in subset], times)
         acts_tl.clear()
-        return build_timeline(subset, audio, spans, hold, present={i: set(a) for i, a in enumerate(actors)}, acts_out=acts_tl)
+        return build_timeline(subset, audio, spans, hold, present={i: set(a) for i, a in enumerate(actors)}, acts_out=acts_tl, cuts=cuts)
 
     if preview_seconds:      # narrate only as many scenes as the preview needs
         if cloudvoice.engine(split_voice(voice)[0]) == "google":          # one request covers the first slides, and the video reuses it
@@ -1096,7 +1146,7 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
     video = render_video(html, ids, events, total, work, workers, step("frames"), cancel=cancel, nice=nice, pausable=pausable,
                          size=QUALITIES[quality], fast=bool(preview_seconds), times=times,
                          speech=[(t, t + len(a) / TTS_SR, who) for t, a, _, who in clips],
-                         mouth=[(t, mouth_levels(a)) for t, a, _, who in clips], jaws=_jaws(), acts=[x for x in acts_tl if x[0] < total])
+                         mouth=[(t, mouth_levels(a)) for t, a, _, who in clips], jaws=_jaws(text), acts=[x for x in acts_tl if x[0] < total])
     step("audio")
     wav = master_audio(clips, total, music_path, music_level, work)
     step("finish")

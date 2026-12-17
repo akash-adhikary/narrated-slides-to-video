@@ -344,7 +344,7 @@ PACES = {"slow": 0.86, "slowly": 0.86, "slower": 0.78, "fast": 1.1, "quick": 1.1
 TONES = ("excited", "curious", "warm", "cheerful", "happy", "playful", "serious", "calm", "confident", "thoughtful", "surprised",
          "whispers", "whispering", "laughs", "laughing", "chuckles", "sighs", "sarcastic", "mischievously", "enthusiastic", "energetic",
          "friendly", "dramatic", "emphatic", "reassuring", "amazed", "impressed", "proud", "sincere", "gentle", "upbeat", "smiling")
-TAG = re.compile(r"\[\s*([^\[\]]{1,40}?)\s*\]")
+TAG = re.compile(r"\[+\s*([^\[\]]{1,40}?)\s*\]+")                         # (a bracket typed twice, "[pause]]", is still that marker)
 PAUSE_TAG = re.compile(r"^(pause|beat|short pause|long pause|breath)(?:\s+(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?)?)?$", re.I)
 MAX_PAUSE = 10.0
 
@@ -361,36 +361,43 @@ def _marker(word):
 
 def delivery(text):
     """(the sentence without its delivery markers, its delivery as a string or "").
-    [pause] / [pause 2s] / [beat] / [long pause] at the start of a sentence wait before it, anywhere else after it; [slow] / [fast] change
+    [pause] / [pause 2s] / [beat] / [long pause] wait exactly where they are written: before the line, after it, or inside it ("Ready?
+    [pause 2s] Here we go." -> "at=1:2": two seconds after its first word); [slow] / [fast] change
     its pace; a tone such as [excited] or [whispers] tells the voice how to say it (voices that can act on it do). Other bracketed text
     is left as it is."""
-    before = after = 0.0; pace = 1.0; tones = []; out = text
+    before = after = 0.0; pace = 1.0; tones = []; inside = {}
+    known = lambda m: " " if _marker(m.group(1)) else m.group(0)
+    tidy = lambda t: re.sub(r"\s+([,.!?;:…])", r"\1", " ".join(TAG.sub(known, t).split()))
+    out = tidy(text); words = len(out.split())
 
     def take(m):
         nonlocal before, after, pace
         kind = _marker(m.group(1))
         if kind is None: return m.group(0)
         if kind[0] == "pause":
-            if not text[:m.start()].strip(): before += kind[1]
-            else: after += kind[1]
+            k = len(tidy(text[:m.start()]).split())                  # how many words are said before it
+            if not k: before += kind[1]
+            elif k >= words: after += kind[1]
+            else: inside[k] = min(MAX_PAUSE, inside.get(k, 0) + kind[1])
         elif kind[0] == "pace": pace *= kind[1]
         else: tones.append(kind[1])
         return " "
-    out = TAG.sub(take, text)
-    out = re.sub(r"\s+([,.!?;:…])", r"\1", " ".join(out.split()))
+    TAG.sub(take, text)
     parts = ([f"before={before:g}"] if before else []) + ([f"pause={after:g}"] if after else []) + \
+            ([f"at={','.join(f'{k}:{s:g}' for k, s in sorted(inside.items()))}"] if inside else []) + \
             ([f"pace={pace:g}"] if abs(pace - 1) > 1e-9 else []) + ([f"tone={','.join(dict.fromkeys(tones))}"] if tones else [])
     return out, ";".join(parts)
 
 
 def parse_delivery(spec):
-    """A delivery string -> {"before": s, "pause": s, "pace": x, "tone": [words]} (only what it sets)."""
+    """A delivery string -> {"before": s, "pause": s, "at": [(words said before it, s)], "pace": x, "tone": [words]} (only what it sets)."""
     out = {}
     for part in (spec or "").split(";"):
         k, _, v = part.partition("=")
         k = k.strip()
         try:
             if k in ("before", "pause"): out[k] = max(0.0, min(MAX_PAUSE, float(v)))
+            elif k == "at": out[k] = [(int(w), max(0.0, min(MAX_PAUSE, float(s)))) for w, _, s in (x.partition(":") for x in v.split(","))]
             elif k == "pace": out[k] = max(0.6, min(1.5, float(v)))
             elif k == "tone": out[k] = [t for t in v.split(",") if t in TONES]
         except ValueError: pass

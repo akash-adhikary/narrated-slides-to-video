@@ -211,7 +211,7 @@ brackets inside the narration. Markers are never shown on the slides or read alo
 
 | Marker | What it does |
 | --- | --- |
-| `[pause]`, `[pause 2s]` | A moment of silence: at the start of a sentence, before it; anywhere else, after it. Also `[beat]` (short) and `[long pause]`. |
+| `[pause]`, `[pause 2s]` | A moment of silence exactly where you write it: before a line, after it, or inside it (`Ready? [pause 2s] Here we go.`). Also `[beat]` (short) and `[long pause]`. |
 | `[slow]`, `[slower]`, `[fast]` | Say this sentence more slowly or quickly. |
 | `[excited]`, `[curious]`, `[warm]`, `[serious]`, `[whispers]`, `[laughs]`… | The tone of this sentence. ElevenLabs voices act on it (fully with the Expressive model); the voice on this computer ignores it. |
 

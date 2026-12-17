@@ -9,7 +9,7 @@ Edits never overwrite: each makes a new item, so the original stays. Slides use 
 by the image itself when the page is put together, so a module carries its images wherever it goes and each version keeps the exact
 image it was made with.
 """
-import base64, html as _html, io, json, os, pathlib, re, threading, time
+import base64, hashlib, html as _html, io, json, os, pathlib, re, threading, time
 
 from PIL import Image, ImageOps
 
@@ -539,10 +539,14 @@ def speaker_css(names):
     return "\n".join(out)
 
 
+DRAWN_FRAMES = 32                       # a character drawn from one picture (character_frames) always has this many; its jaw movement is known
+
+
 def jaw_table(mode, n, jaws=None):
     """How open the jaw is in each frame of a talking sprite (0 shut .. 1 open), so a renderer can pick the frame that matches the voice."""
     import math
     if jaws is not None and len(jaws) == n: return list(jaws)                                              # measured from the pictures themselves
+    if mode == "character" and n != DRAWN_FRAMES: return []                                                # made from a clip and not measured yet: unknown
     if mode == "character": return [0.5 - 0.5 * math.cos(2 * math.pi * 8 * k / n) for k in range(n)]      # character_frames: jaw about four times a loop
     if mode == "talk":                                                                                     # talk_frames: open and close
         up = [0, .4, .75, 1, .7, .35]; return (up + up[::-1][1:-1])[:n]
@@ -571,15 +575,10 @@ def steady_frames(row, tolerance=1.08):
     return keep if len(keep) >= 3 else set(range(len(row)))
 
 
-def measure_jaw(item_id, call=None):
-    """A character made from a video clip talks with real frames of it speaking, in whatever order the clip had them: a closed mouth, a wide
-    one, a smile, a wink. To make the mouth follow the narration, each talking frame needs to be judged once: how open the mouth is (0 shut,
-    1 wide open) and whether the frame is usable for talking (eyes open, no wink, head not turned away). Saved on the item as `animated.jaw`
-    (-1 for a frame not to use). Returns the new item and Claude's cost."""
+def measure_row(row, call=None):
+    """How open the mouth is in each talking frame (-1: a frame not to use), judged once by Claude from the pictures. Returns (jaw, cost)."""
     from PIL import ImageDraw
-    it = get(item_id)
-    if it is None or (it.get("animated") or {}).get("mode") != "character": raise MediaError("Only a talking character has a mouth to measure.")
-    row = frames(it, row=1); n = len(row); cols, tile = 6, 300
+    n = len(row); cols, tile = 6, 300
     sheet = Image.new("RGB", (cols * tile, ((n + cols - 1) // cols) * tile), (30, 30, 60)); d = ImageDraw.Draw(sheet)
     for k, f in enumerate(row):
         f = f.convert("RGBA"); box = f.getchannel("A").getbbox() or (0, 0, f.width, f.height)
@@ -598,10 +597,21 @@ def measure_jaw(item_id, call=None):
     steady = steady_frames(row)
     jaw = [round(min(1.0, max(0.0, float(by[k]["open"]))), 2) if k in by and by[k].get("usable") and k in steady else -1 for k in range(n)]
     if sum(1 for v in jaw if v >= 0) < 3: raise MediaError("Couldn't tell which talking frames to use.")
+    return jaw, ai.cost(usage)
+
+
+def measure_jaw(item_id, call=None):
+    """A character made from a video clip talks with real frames of it speaking, in whatever order the clip had them: a closed mouth, a wide
+    one, a smile, a wink. To make the mouth follow the narration, each talking frame needs to be judged once: how open the mouth is (0 shut,
+    1 wide open) and whether the frame is usable for talking (eyes open, no wink, head not turned away). Saved on the item as `animated.jaw`
+    (-1 for a frame not to use). Returns the new item and Claude's cost."""
+    it = get(item_id)
+    if it is None or (it.get("animated") or {}).get("mode") != "character": raise MediaError("Only a talking character has a mouth to measure.")
+    jaw, cost = measure_row(frames(it, row=1), call)
     with _lock:
         items = listing(); cur = next(i for i in items if i["id"] == item_id)
         cur["animated"] = {**cur["animated"], "jaw": jaw, "jaw_steady": True}; _save(items)
-    return cur, ai.cost(usage)
+    return cur, cost
 
 
 def ensure_jaws(call=None, page=None):
@@ -610,8 +620,8 @@ def ensure_jaws(call=None, page=None):
     from html2mp4 import ai
     done = 0
     for it in listing():
-        if page is not None and f'data-asset="{it["id"]}"' not in page: continue
         a = it.get("animated") or {}
+        if page is not None and (a.get("mode") != "character" or data_uri(it) not in page): continue      # (the same picture, not just the same name)
         if a.get("jaw") and not a.get("jaw_steady"):                            # measured before the head pose was checked: no new look needed
             try:
                 keep = steady_frames(frames(it, row=1))
@@ -632,15 +642,49 @@ def ensure_jaws(call=None, page=None):
     return done
 
 
-def jaws_by_asset():
-    """{image id: {jaw: how open the jaw is in each frame, free: whether any frame may be shown}} for every animated character, for a page
-    that was made before they were measured."""
-    out = {}
-    for i in listing():
-        a = i.get("animated") or {}
-        t = jaw_table(a.get("mode"), a.get("frames", 0), a.get("jaw")) if a else []
-        if t: out[i["id"]] = {"jaw": t, "free": bool(a.get("jaw"))}
+SPRITE_TAG = re.compile(r'<span\b[^>]*\bclass="h2m-sprite h2m-char\b[^>]*>|<span\b[^>]*\bclass="[^"]*\bh2m-sprite h2m-char\b[^>]*>')
+
+
+def page_jaws(page, measure=False, call=None):
+    """{image id: {jaw: how open the jaw is in each frame, free: whether any frame may be shown}} for the talking characters in a page, from
+    the pictures the page itself carries: a module made on another computer has its own Spotter, whose frames aren't this library's. Each
+    picture is measured once (with `measure`; needs an API key) and remembered. `jaw` is empty for one made from a clip that hasn't been
+    measured: guessing would open the mouth when the voice is quiet, so it keeps its plain loop."""
+    from html2mp4 import ai, cli
+    out, store = {}, cli.CACHE / "jaws"
+    for m in SPRITE_TAG.finditer(page):
+        tag = m.group(0); pic = re.search(r"h2m-pic-([\w-]+)", tag); n = re.search(r"steps\((\d+)", tag)
+        iid = pic.group(1) if pic else _attr(tag, "data-asset")
+        if not iid or iid in out or not n: continue
+        n, at = int(n.group(1)), page.find(f".h2m-pic-{iid}{{") if pic else m.start()
+        uri = re.compile(r"url\([\"']?(data:image/[\w+.-]+;base64,([A-Za-z0-9+/=]+))").search(page, max(0, at))
+        if not uri: continue
+        key = hashlib.sha256(f"{n}:{uri.group(1)}".encode()).hexdigest()[:24]; f = store / f"{key}.json"
+        it = get(iid); an = (it or {}).get("animated") or {}; jaw = None
+        if an.get("frames") == n and data_uri(it) == uri.group(1):
+            jaw = an.get("jaw")
+        if not jaw and n == DRAWN_FRAMES: out[iid] = {"jaw": jaw_table("character", n), "free": False}; continue
+        if not jaw and f.exists(): jaw = json.loads(f.read_text())
+        if jaw is None and measure:
+            try:
+                sheet = Image.open(io.BytesIO(base64.b64decode(uri.group(2)))).convert("RGBA"); w, h = sheet.width // n, sheet.height // 2
+                jaw = measure_row([sheet.crop((k * w, h, k * w + w, h * 2)) for k in range(n)], call)[0]
+            except ai.AIError: jaw = None                                        # no key, offline: the next video tries again
+            except Exception: jaw = []                                           # noqa: BLE001 — an odd picture: not looked at again
+            if jaw is not None: store.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(jaw))
+        out[iid] = {"jaw": jaw or [], "free": bool(jaw)}
     return out
+
+
+def refresh_jaws(page):
+    """The page's talking characters with what is known now about their mouths (pages made earlier carry none, or a guess)."""
+    known = page_jaws(page)
+    def one(m):
+        tag = m.group(0); pic = re.search(r"h2m-pic-([\w-]+)", tag); j = known.get(pic.group(1) if pic else _attr(tag, "data-asset"))
+        if j is None: return tag
+        tag = re.sub(r'\sdata-jaw="[^"]*"|\sdata-jawfree(?:="[^"]*")?', "", tag)
+        return tag if not j["jaw"] else tag[:-1] + f' data-jaw="{",".join(f"{x:.2f}" for x in j["jaw"])}"' + (" data-jawfree>" if j["free"] else ">")
+    return SPRITE_TAG.sub(one, page) if known else page
 
 
 def asset_ids(html): return [m.group(2) for m in ASSET_TAG.finditer(html or "")]

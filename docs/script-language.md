@@ -130,7 +130,7 @@ redesigns a slide.
 
 | Marker | Effect |
 | --- | --- |
-| `[pause]` | One second of silence. |
+| `[pause]` | One second of silence, exactly where it is written: before a line, after it, or inside it (`Ready? [pause] Here we go.`). |
 | `[pause 2s]`, `[pause 0.5s]` | A silence of that length (up to 10 seconds). |
 | `[beat]`, `[short pause]` | About 0.6 seconds. |
 | `[long pause]` | About 1.8 seconds. |

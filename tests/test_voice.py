@@ -22,7 +22,7 @@ def test_delivery_markers_are_taken_out_of_the_sentence():
     assert script.delivery("Where do we go next? [pause 1.5s]") == ("Where do we go next?", "pause=1.5")
     assert script.delivery("[pause] Next.") == ("Next.", "before=1")
     assert script.delivery("[excited] Here we go!") == ("Here we go!", "tone=excited")
-    assert script.delivery("[slow] Take a breath [beat] and look.") == ("Take a breath and look.", "pause=0.6;pace=0.86")
+    assert script.delivery("[slow] Take a breath [beat] and look.") == ("Take a breath and look.", "at=3:0.6;pace=0.86")
     assert script.delivery("[long pause] Ok.")[1] == "before=1.8"
     assert script.delivery("[pause 99s] Ok.")[1] == "before=10"                    # capped
     assert script.delivery("Data [sic] stays [Q3] as written.") == ("Data [sic] stays [Q3] as written.", "")   # unknown brackets are text
@@ -499,3 +499,35 @@ def test_a_voice_that_runs_out_falls_back_to_groq_of_the_same_gender_for_the_nar
     with pytest.raises(RuntimeError, match="stop here"):
         cli.convert(html, tmp_path / "o.mp4", voice="gg:Zephyr", music="none")
     assert calls[-1] == [config.KOKORO_DEFAULT, "am_michael|4|1.1"]                  # Groq out too: the voices on this computer
+
+
+# ---------------------------------------------------------------- a pause inside a line
+def test_a_pause_inside_a_line_stays_where_it_is_written():
+    assert script.delivery("[excited] Ready? [pause 2s] By the end, you will be.") == ("Ready? By the end, you will be.", "at=1:2;tone=excited")
+    assert script.delivery("[beat] Four values [pause]. Trust.") == ("Four values. Trust.", "before=0.6;at=2:1")
+    assert script.delivery("[excited] [pause] Hi.") == ("Hi.", "before=1;tone=excited")                  # nothing said before it
+    assert script.delivery("[pause]] One question.") == ("One question.", "before=1")                     # a bracket typed twice
+    assert script.delivery("See [figure 2] here.") == ("See [figure 2] here.", "")
+    assert script.parse_delivery("at=1:2,4:0.5") == {"at": [(1, 2.0), (4, 0.5)]}
+
+
+def test_the_video_waits_inside_the_sentence():
+    import numpy as np
+    sr = cli.TTS_SR; tone = lambda s: (0.3 * np.sin(np.arange(int(sr * s)) * 0.1)).astype(np.float32)
+    a = np.concatenate([tone(0.5), np.zeros(int(sr * 0.3), np.float32), tone(1.0)])                       # "Ready?" (gap) "By the end."
+    scenes = [{"id": "s1", "chunks": ["Ready? By the end."], "delivery": {0: script.parse_delivery("at=1:2")}}]
+    cuts = cli.sentence_cuts(scenes, [[a]], [[[("ready", 0.0), ("by", 0.8), ("the", 1.0), ("end", 1.2)]]])
+    assert len(cuts[(0, 0)]) == 1 and abs(cuts[(0, 0)][0][0] - 0.65) < 0.03                               # in the middle of the silence
+    _, plain, t0 = cli.build_timeline(scenes, [[a]], [{}]); _, clips, t1 = cli.build_timeline(scenes, [[a]], [{}], cuts=cuts)
+    assert [c[2] for c in clips] == ["Ready?", "By the end."] and abs((t1 - t0) - 2) < 0.01
+    assert abs(clips[1][0] - clips[0][0] - len(clips[0][1]) / sr - 2) < 0.01 and sum(len(c[1]) for c in clips) == len(a)
+
+
+def test_an_older_page_gets_its_pause_where_the_script_has_it(monkeypatch):
+    from html2mp4 import compose
+    m, page = page_for("Title: T\nSay: Hi.\n## A\nSay: Ready? [pause 2s] Here we go.\n")
+    old = page.replace('"at=1:2"', '"pause=2"'); assert old != page
+    data = {"script": "Title: T\nSay: Hi.\n## A\nSay: Ready? [pause 2s] Here we go.\n"}
+    monkeypatch.setattr(compose, "read_project", lambda p: data)
+    assert compose._refresh_delivery(old) == page
+    assert compose._refresh_delivery(old.replace("Here we go", "Off we go")) == old.replace("Here we go", "Off we go")      # edited by hand: left alone

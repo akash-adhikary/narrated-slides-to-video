@@ -47,3 +47,23 @@ def test_a_mouth_position_lasts_three_frames_so_the_tail_does_not_twitch():
     assert [g[0] for g in got] == [0.9] * 3 + [0.1] * 3 + [0.5] and [g[1] for g in got] == [1.0] * 3 + [1.1] * 3 + [1.2]
     assert cli.mouth_at(mouth, 0.9) == (None, None) and cli.mouth_at(mouth, 2.0) == (None, None)
 
+
+
+def test_a_mouth_that_was_not_measured_is_not_guessed():
+    """A clip's frames come in the clip's own order: a made-up jaw table opened the mouth when the voice was quiet."""
+    assert media.jaw_table("character", 18) == []
+
+
+def test_a_page_is_measured_from_its_own_pictures(tmp_path, monkeypatch):
+    """A module made on another computer carries its own Spotter: this library's frame numbers don't fit it."""
+    import base64, io
+    from PIL import Image
+    monkeypatch.setattr(cli, "CACHE", tmp_path); monkeypatch.setattr(media, "get", lambda i: None); seen = []
+    b = io.BytesIO(); Image.new("RGBA", (180, 20), (9, 9, 9, 255)).save(b, "PNG"); uri = "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+    page = (f'<style>.h2m-pic-spotter{{background-image:url({uri})}}</style><span class="h2m-sprite h2m-char h2m-pic-spotter" data-speaker="Spotter" '
+            'data-jaw="0.00,0.97" style="animation-timing-function:steps(18,jump-none);"></span>')
+    monkeypatch.setattr(media, "measure_row", lambda row, call=None: seen.append(len(row)) or ([0.0, 0.5, 1.0] * 6, 0.01))
+    assert media.page_jaws(page)["spotter"] == {"jaw": [], "free": False} and "data-jaw" not in media.refresh_jaws(page)     # the guess is dropped
+    assert media.page_jaws(page, measure=True)["spotter"]["free"] and seen == [18]
+    media.page_jaws(page, measure=True); assert seen == [18]                                                                  # once per picture
+    assert 'data-jaw="0.00,0.50,1.00' in media.refresh_jaws(page) and "data-jawfree>" in media.refresh_jaws(page)
