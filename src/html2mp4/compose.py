@@ -1066,7 +1066,7 @@ def assemble(module, brand, slides, css="", motion="lively", project=None):
     if host:
         acting = set(cast["clips"].get(lead[0], set())); stage_class = f' class="with-presenter-{lead[1]}" style="--pz:{script.presenter_zone(lead)}px"'
         pic = media.resolve(f'<img data-asset="{esc(host["id"])}" alt="{esc(lead[0])}">', clips={lead[0]: acting}, defs=defs)[0]
-        sections.append(f'<div class="slide active h2m-presenter {lead[1]}" data-away="{" ".join(away)}" style="--pw:{lead[2]}px">{pic}</div>')
+        sections.append(f'<div class="slide active h2m-presenter {lead[1]}" data-away="{" ".join(away)}" style="--pw:{lead[2]}px{f";--pb:-{lead[2] * .3:.0f}px" if lead[3] else ""}">{pic}</div>')
     scene_js = scenes_js(module)
     pictures_css = "\n".join(f".h2m-pic-{k}{{background-image:url({v})}}" for k, v in defs.items())
     source = json.dumps(module.to_dict(), ensure_ascii=False).replace("</", "<\\/")

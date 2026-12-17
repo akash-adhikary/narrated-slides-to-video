@@ -53,7 +53,7 @@ def rex(tmp_path, monkeypatch):
 
 
 def test_the_presenter_is_on_every_slide_reacts_and_talks(tmp_path, monkeypatch):
-    it = rex(tmp_path, monkeypatch); m = script.parse(T); assert script.presenter_of(m) == ("Rex", "left", 380)
+    it = rex(tmp_path, monkeypatch); m = script.parse(T); assert script.presenter_of(m) == ("Rex", "left", 320, False) and script.presenter_of(script.parse(T.replace("large", "close-up"))) == ("Rex", "left", 312, True)
     body = '<h2 class="t-heading" data-c="0">A</h2>'; page = compose.assemble(m, config.brand(), [("a", body), ("b", body + f'<img data-asset="{it["id"]}" alt="Rex" data-c="0">')])
     assert page.count("h2m-presenter left") == 1 and 'data-away="s2"' in page and '["Rex", "laugh", "along"]' in page and not [x for x in compose.check_detailed(page, m) if "Rex" in x[1]]
     def run(pg):
@@ -68,7 +68,7 @@ def test_the_presenter_is_on_every_slide_reacts_and_talks(tmp_path, monkeypatch)
 def test_the_designer_leaves_the_presenter_and_their_corner_alone(tmp_path, monkeypatch):
     rex(tmp_path, monkeypatch); fake = FakeClaude(); monkeypatch.setattr(ai, "structured", fake)
     r = design.design(script.parse(T), config.brand(), polish=False); t = fake.requests[0]["text"]
-    assert "Rex presents this whole video" in t and "close-up in the bottom-left corner" in t and "810x560" in t and "show it with" not in t and not [i for i in r["issues"] if i.kind == "character"]
+    assert "Rex presents this whole video" in t and "standing in the bottom-left corner" in t and "836x560" in t and "show it with" not in t and not [i for i in r["issues"] if i.kind == "character"]
 
 
 def test_the_background_lives_unless_it_is_asked_not_to():

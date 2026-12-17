@@ -107,7 +107,8 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
   a pause, is free (no redesign); a NAME that isn't already in one of these lines on that slide, or splitting or rewording a `Say:` line, means that slide is redesigned
   (a paid step the person starts with "Apply to slides"). Never tell them a change is free or needs no redesign when it does either of those. Several `Hide:` (or `Show now:`) in a row go together. Only use them when the order matters: normally things appear as they are said.
 - `Presenter: NAME` at the top (under the title) makes a character from the media library the host of the whole video: it stands large in a bottom corner of every slide, talks when it has lines, and
-  reacts to each slide's mood by itself (laughs on a playful one, thinks on a curious one). `Presenter: Spotter, left, large` sets the side (left, right) and size (small, medium, large). It is the
+  reacts to each slide's mood by itself (laughs on a playful one, thinks on a curious one). `Presenter: Spotter, left, large` sets the side (left, right) and size (small, medium, large); the character stands whole. Add `close-up` only when asked: it shows head and shoulders, larger,
+  and suits a picture drawn as a bust, not a full-body one. It is the
   best choice for an onboarding or explainer video with a mascot. It needs no redesign, but slides designed before it may have something in that corner.
 - `Map: dots: A · B` shows the world as glowing dots instead of a street map: more stylish for "we're all over the world"; a street map is better for an address.
 - A countdown ("a ten-second timer"), a moving strip of logos and a rising line with milestones are ready-made: just ask for them in `Note:`.

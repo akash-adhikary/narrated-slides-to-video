@@ -498,7 +498,7 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
     lead = script.presenter_of(module)
     if lead:
         wide = 1120 - script.presenter_zone(lead)
-        head += (f"{lead[0]} presents this whole video: the Studio keeps them on screen, in close-up in the bottom-{lead[1]} corner of every slide. Never draw {lead[0]} yourself, on any slide, even where they speak. "
+        head += (f"{lead[0]} presents this whole video: the Studio keeps them on screen, standing in the bottom-{lead[1]} corner of every slide. Never draw {lead[0]} yourself, on any slide, even where they speak. "
                  f"Because of that, the body area of EVERY slide in this module is {wide}x560 px, not 1120x560: wherever these instructions say 1120, use {wide}. Compose for that width and fill it.\n")
 
     # 1. the design (or the revision)

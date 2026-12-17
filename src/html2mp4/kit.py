@@ -71,7 +71,7 @@ CSS = """
 /* the presenter: one character that stays on screen for the whole video, over every slide */
 .h2m-presenter{pointer-events:none;z-index:6;transition:opacity .4s ease}
 .h2m-presenter.away{opacity:0!important}
-.h2m-presenter>*{position:absolute!important;bottom:calc(var(--pw) * -.3);width:var(--pw)!important;max-width:none!important}
+.h2m-presenter>*{position:absolute!important;bottom:var(--pb,2px);width:var(--pw)!important;max-width:none!important}
 .h2m-presenter.right>*{right:-8px}.h2m-presenter.left>*{left:-8px}
 .with-presenter-right .slide-body{right:calc(80px + var(--pz))}.with-presenter-left .slide-body{left:calc(80px + var(--pz))}
 .with-presenter-right .slide-foot{flex-direction:row-reverse}

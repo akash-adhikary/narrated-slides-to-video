@@ -104,20 +104,20 @@ def beat_parts(do):
     return op, float(what) if op == "wait" else what
 
 
-PRESENTER_SIZES = {"small": 240, "medium": 300, "large": 380}      # the width of the close-up (head and shoulders: the rest is below the frame)
+PRESENTER_SIZES = {"small": 190, "medium": 250, "large": 320}      # how wide the character stands, whole. "close-up" shows head and shoulders, larger
 
 
 def presenter_of(module):
-    """(name, side, width in px) of the character that presents the whole video, or None: "Spotter", "Spotter, left", "Spotter, right, large"."""
+    """(name, side, width in px, close-up?) of the character that presents the whole video, or None: "Spotter", "Spotter, left", "Spotter, right, large", "Spotter, close-up"."""
     parts = [x.strip() for x in (getattr(module, "presenter", "") or "").split(",") if x.strip()]
     if not parts: return None
-    rest = [x.lower() for x in parts[1:]]
-    return parts[0], "left" if "left" in rest else "right", next((w for k, w in PRESENTER_SIZES.items() if k in rest), 300)
+    rest = [x.lower() for x in parts[1:]]; close = any(x.replace(" ", "-") in ("close-up", "closeup") for x in rest)
+    return parts[0], "left" if "left" in rest else "right", round(next((w for k, w in PRESENTER_SIZES.items() if k in rest), 250) * (1.25 if close else 1)), close
 
 
 def presenter_zone(lead):
     """How much of the slide's width is the presenter's own: the slides' body area ends before it, so nothing can be under them."""
-    return lead[2] - 70 if lead else 0
+    return lead[2] - (70 if lead[3] else 36) if lead else 0
 
 
 def beat_names(slide):
