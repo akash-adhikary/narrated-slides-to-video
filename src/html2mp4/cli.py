@@ -79,6 +79,7 @@ PAGE_JS = """
   const items = scenes.map(s => [...s.querySelectorAll('[data-c]')]);
   items.flat().forEach(e => { const d = e.getAttribute('data-d'); if (d) e.style.setProperty('--d', d + 's'); });
   const stage = document.getElementById('stage');
+  const beats = ids.map(id => h2mBeats(id));
   const started = new Map();
   let slideStart = 0;
   document.querySelectorAll('video[data-h2m-video]').forEach(v => { v.muted = true; v.pause(); });
@@ -131,7 +132,7 @@ PAGE_JS = """
     // Only a sentence that names several things reveals each on its word; one graphic shows as its sentence starts (as in the page's player).
     setWordTimes: times => scenes.forEach((s, si) => items[si].forEach(e => {
       const cue = (e.getAttribute('data-cue') || '').split(/\\s+/).map(norm).filter(Boolean);
-      if (!cue.length) return;
+      if (!cue.length || h2mStarts(e, beats[si]) === 'show') return;          // its beat decides when it shows, not a word
       if (new Set(items[si].filter(x => x.hasAttribute('data-cue') && x.dataset.c === e.dataset.c).map(x => norm(x.getAttribute('data-cue')))).size < 2) return;
       const words = ((times[si] || [])[+e.dataset.c]) || [];
       let at = 0;
@@ -156,11 +157,11 @@ PAGE_JS = """
       });
       started.clear();
     },
-    show: (si, ci, t) => {                // same rule as the page's own render(); ci -1 opens a slide that starts with an action: its characters only
+    show: (si, ci, t, nb) => {                // same rule as the page's own render(); ci -1 opens a slide that starts with an action: its characters only
       if (!scenes[si].classList.contains('active')) slideStart = t;      // a slide's video clips play from when it appears
       seek(t);
       scenes.forEach((s, i) => s.classList.toggle('active', i === si));
-      items.forEach((list, i) => list.forEach(e => e.classList.toggle('on', i < si || (i === si && +e.dataset.c <= ci))));
+      items.forEach((list, i) => list.forEach(e => h2mPlace(e, beats[i], i < si ? 1e9 : i === si ? ci : -2, i < si ? 1e9 : i === si ? (nb || 0) : 0)));
       if (ci < 0) scenes[si].querySelectorAll('[data-speaker]').forEach(e => { for (let n = e; n && n !== stage; n = n.parentElement) if (n.hasAttribute('data-c')) n.classList.add('on'); });
       seek(t);
     },
@@ -321,6 +322,8 @@ def load_scenes(html_text):
         if row:
             known = lambda n, k: ((cast.get("actors") or {}).get(n) or {}).get("actions", {}).get(k, {})
             sc["acts"] = {int(at): [(n, k, known(n, k).get("kind", "motion"), float(known(n, k).get("seconds", 1.0))) for n, k in lst] for at, lst in row.items()}
+            for lst in sc["acts"].values():
+                lst[:] = [x if x[0] else (*x[:2], "beat", float(x[1][5:]) if x[1].startswith("wait:") else script.BEAT_SECONDS[x[1].split(":")[0]]) for x in lst]
     if not scenes or not any(s["chunks"] for s in scenes):
         raise ConversionError("The narration script in this file is empty.")
     def has(i): return f'id="{i}"' in html_text or bool(re.search(r"\bid\s*=\s*[\"']" + re.escape(i) + r"[\"']", html_text))     # (the plain look first: pages carry megabytes of pictures)
@@ -617,7 +620,7 @@ def _acts_before(sc, ci, present, si):
     """The actions due before sentence `ci` of scene `sc` (ci == number of sentences: after the last one). A character that isn't on that
     slide does nothing there."""
     row = (sc.get("acts") or {}).get(ci) or []
-    return [a for a in row if present is None or a[0] in (present.get(si) or ())]
+    return [a for a in row if not a[0] or present is None or a[0] in (present.get(si) or ())]
 
 
 def delivery_of(sc, ci): return (sc.get("delivery") or {}).get(ci) or {}
@@ -687,9 +690,16 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
     t, events, clips, gap = PRE_ROLL, [], [], CHUNK_GAP
     for si, sc in enumerate(scenes):
         if si: t += SCENE_GAP
-        visual_end, opened = 0, False
+        visual_end, opened, nb = 0, False, 0                                # nb: how many of the slide's show / hide / highlight beats have happened
+        def beat(ci, act, secs):
+            nonlocal t, nb, visual_end, opened
+            if ci == 0 and not opened: events.append((max(0.0, t - VISUAL_LEAD), si, 0)); opened = True             # the slide is up, with its heading
+            if not act.startswith("wait:"):
+                nb += 1; events.append((t, si, max(0, ci - 1), nb)); visual_end = max(visual_end, t + 1.2 + SETTLE_HOLD)
+            t += secs
         for ci, text in enumerate(sc["chunks"]):
             for name, act, kind, secs in _acts_before(sc, ci, present, si):
+                if not name: beat(ci, act, secs); continue
                 if ci == 0 and not opened: events.append((max(0.0, t - VISUAL_LEAD), si, -1)); opened = True       # the slide appears with its characters
                 if acts_out is not None: acts_out.append((t, t + secs, name, act, kind))
                 t += secs + ACT_GAP
@@ -698,7 +708,8 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
             if before and ci == 0 and not opened: events.append((max(0.0, t - VISUAL_LEAD), si, -1)); opened = True   # the slide is up while it waits
             t += before
             ev = max(0.0, t - VISUAL_LEAD)
-            events.append((ev, si, ci))
+            if events and ev < events[-1][0]: ev = events[-1][0]
+            events.append((ev, si, ci, nb) if nb else (ev, si, ci))
             who, cut, shown, done, said = (sc.get("who") or {}).get(ci, ""), (cuts or {}).get((si, ci)) or [], text.split(), 0, 0     # who says it ("" = the narrator)
             for at, secs, k in cut:
                 n = int(at * TTS_SR); clips.append((t, a[done:n], " ".join(shown[said:k]), who))
@@ -708,6 +719,7 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
             gap = gap_after(sc, ci)
             t += len(a) / TTS_SR + gap
         for name, act, kind, secs in _acts_before(sc, len(sc["chunks"]), present, si):
+            if not name: beat(len(sc["chunks"]), act, secs); continue
             if acts_out is not None: acts_out.append((t, t + secs, name, act, kind))
             t += secs + ACT_GAP
         t = max(t, visual_end) + float(sc.get("hold", hold))
@@ -793,8 +805,8 @@ def render_segment(job):
             while pause is not None and pause.is_set() and not stop.is_set(): time.sleep(0.2)
             t = f / FPS
             while ei < len(events) and events[ei][0] <= t:
-                et, si, ci = events[ei]
-                page.evaluate(f"__html2mp4.show({si},{ci},{et})"); ei += 1
+                et, si, ci, nb = (*events[ei], 0)[:4]
+                page.evaluate(f"__html2mp4.show({si},{ci},{et},{nb})"); ei += 1
             who = next((w for a, b, w in speech if a <= t < b), None)
             act = next(([n, k, kind, round(t - st, 4), round(en - st, 4)] for st, en, n, k, kind in acts if st <= t < en), None)
             level, at = mouth_at(mouth, t) if who is not None else (None, None)

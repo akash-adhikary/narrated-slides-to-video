@@ -109,6 +109,11 @@ only pictures you can use: `<img data-asset="ID" alt="what it shows" class="..."
 - A "video clip" plays silently from the moment its slide appears: put it in a rounded panel (a cut-out clip can stand on the
   background), sized with CSS width, and give it data-c="0" so it starts with the slide. Never more than one clip on a slide.
 
+- Things "timed by the script" are shown, hidden and highlighted by the studio at exact moments. Mark each with data-beat exactly as told; never
+  imitate the timing yourself. When one is hidden before another is shown, they take turns in the SAME place: put both in one grid cell
+  (a wrapper with display:grid, and grid-area:1/1 on each), the same size, so nothing jumps and no hole is left. Things that are on screen
+  together must not overlap. data-beat goes on one element per name, never inside another data-beat element.
+
 # Technical limits
 No scripts, event handlers, external links or fonts, `url()`, `@import`, your own animations or `@keyframes` (use the motion kit),
 no images except library ones as above, and no `position:fixed`. Every CSS selector must start with the slide's id (e.g. `#s2 .card{...}`).
@@ -283,8 +288,18 @@ def _scenes_text(module, ids):
             tag = "" if not who else (f"   ({who} says this and it is PRINTED: show it word for word in a speech bubble with data-c=\"{i}\")" if i in s.shown
                                        else f"   ({who} says this: voice only, never write these words on the slide)")
             lines.append(f"  {i}: {t}{tag}")
-        if s.acts:
-            lines.append("Characters act between the sentences (nothing to draw): " + "; ".join(f"before step {a['at']}: {a['who']} {a['do']}" if a["at"] < len(s.say) else f"after the last step: {a['who']} {a['do']}" for a in s.acts))
+        seq = script.beats(s)
+        if seq:
+            from html2mp4 import media
+            for k, x in {script.beat_key(x): x for _, _, x in seq}.items():
+                mine = [op for _, op, y in seq if script.beat_key(y) == k and op != "highlight"]; it = media.get(x)
+                what = f"the library image “{it['name']}” (ID `{it['id']}`)" if it else f"the on-screen text “{x}”" if x in s.show else f"“{x}”: draw what the script means by it"
+                lines.append(f"Timed by the script: {what}. Give its one outer element data-c=\"0\" data-beat=\"{k}\" and no data-cue: " +
+                             ("it stays hidden until the script shows it" if mine[:1] == ["show"] else "it is there from the start" if mine else "it is highlighted when the script says so") + (", and it is hidden again later." if "hide" in mine else "."))
+            lines.append("The sequence: " + "; ".join(f"{'before step ' + str(at) if at < len(s.say) else 'after the last step'}: {op} “{x}”" for at, op, x in seq))
+        acts = [a for a in s.acts if a["who"]]
+        if acts:
+            lines.append("Characters act between the sentences (nothing to draw): " + "; ".join(f"before step {a['at']}: {a['who']} {a['do']}" if a["at"] < len(s.say) else f"after the last step: {a['who']} {a['do']}" for a in acts))
         out.append("\n".join(lines))
     return "\n\n".join(out)
 

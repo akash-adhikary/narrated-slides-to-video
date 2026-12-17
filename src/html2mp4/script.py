@@ -55,7 +55,7 @@ class Slide:
 
     def cast(self):
         """The characters that speak or act on this slide, in order of first appearance."""
-        names = [w for w in self.speakers if w] + [a["who"] for a in self.acts]
+        names = [w for w in self.speakers if w] + [a["who"] for a in self.acts if a["who"]]
         return list(dict.fromkeys(names))
 
 
@@ -81,6 +81,54 @@ class Module:
 
 
 MARKER = re.compile(r"^(title|subtitle|say|show|note|hold|image|map)\s*:\s*(.*)$", re.I)
+# The sequence of a slide, written between its Say: lines: "Show now: old chart", "Hide: old chart", "Highlight: new chart" happen exactly there,
+# and a [pause 2s] on a line of its own is a silence there. They are kept with what characters do between sentences (`acts`), with no "who".
+BEAT = re.compile(r"^(show now|hide|highlight)\s*:\s*(.*)$", re.I)
+BEAT_SECONDS = {"show": 0.5, "hide": 0.5, "highlight": 0.3}
+
+
+def beat_key(name):
+    """What ties a name in the script to the thing on the slide (data-beat): "Old chart" -> "old-chart"."""
+    return re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")[:60]
+
+
+def beat_parts(do):
+    """('show' | 'hide' | 'highlight' | 'wait', name or seconds) of a beat kept in `acts`."""
+    op, _, what = do.partition(": ")
+    return op, float(what) if op == "wait" else what
+
+
+def beats(slide, waits=False):
+    """The beats of a slide in order: [(sentence index it comes before, op, name)]."""
+    return [(a["at"], *beat_parts(a["do"])) for a in slide.acts if not a["who"] and (waits or not a["do"].startswith("wait"))]
+
+
+def _beat_line(line, m, slide, n):
+    """True when a line is a beat (recorded on the slide, or on the title slide for a pause)."""
+    b = BEAT.match(line)
+    if b:
+        op, names = b.group(1).lower().split()[0], [x.strip().strip('"“”') for x in SPLIT_SHOW.split(b.group(2))]
+        names = [x for x in names if beat_key(x)]
+        if slide is None: raise ScriptError(f"Line {n}: '{b.group(1)}:' belongs under a '## Slide title'.")
+        if not names: raise ScriptError(f"Line {n}: '{b.group(1)}:' needs what to {op}, like “{b.group(1)}: old chart”.")
+        for x in names: slide.acts.append({"at": len(slide.say), "who": "", "do": f"{op}: {x}"})
+        return True
+    tags = TAG.findall(line)
+    if tags and not TAG.sub("", line).strip():
+        kinds = [_marker(t) for t in tags]
+        if all(k and k[0] == "pause" for k in kinds):
+            (slide.acts if slide else m.intro_acts).append({"at": len(slide.say if slide else m.intro), "who": "", "do": f"wait: {min(MAX_PAUSE, sum(k[1] for k in kinds)):g}"})
+            return True
+    return False
+
+
+def design_key(s):
+    """What a slide's design depends on. Moving a beat, or changing how long a silence lasts, only changes when things happen."""
+    return (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(sorted(s.image_cues.items())), tuple(s.maps), tuple(s.speakers),
+            tuple((a["at"], a["who"], a["do"]) for a in s.acts if a["who"]), tuple(sorted({(op, beat_key(x)) for _, op, x in beats(s)})), tuple(s.shown))
+
+
+def timing_key(s): return (s.hold, tuple(sorted(s.delivery.items())), tuple((a["at"], a["do"]) for a in s.acts if not a["who"]))
 MAX_HOLD = 30.0
 
 
@@ -271,6 +319,7 @@ def parse(text, title=None, subtitle=None):
             who, kind, value = sp
             _speaker_add(m, slide, who, kind, value, n)
             last = ("say", slide) if kind != "act" else None; continue
+        if not (last and last[0] == "say" and TAG.match(line)) and _beat_line(line, m, slide, n): last = None; continue      # (a [pause] right under a Say: line is that line's own)
         if line.startswith("## "):
             slide = Slide(title=line[3:].strip()); m.slides.append(slide); last = None
             if not slide.title: raise ScriptError(f"Line {n}: a slide heading needs a title after '##'.")
@@ -432,6 +481,7 @@ def _parse_scenes(text, title, subtitle):
         os_ = ON_SCREEN.match(line)
         if os_:
             slide.screen = os_.group(1).strip(); in_screen = True; continue
+        if not quoted and _beat_line(line, m, slide, n): in_screen = False; continue
         mk = MARKER.match(line)
         if mk and mk.group(1).lower() == "note":
             slide.note = (slide.note + " " + mk.group(2)).strip(); in_screen = False; continue

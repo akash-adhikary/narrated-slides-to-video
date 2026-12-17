@@ -1161,6 +1161,10 @@ def cast_for(module):
     out = {"actors": {}, "acts": {}, "clips": {}, "by_slide": {}, "unknown": []}
     for sid, (acts, _sp) in zip(ids, rows):
         for a in acts:
+            if not a["who"]:                                                                        # a beat of the slide itself: show, hide, highlight, or a silence
+                from html2mp4 import script
+                op, x = script.beat_parts(a["do"])
+                out["acts"].setdefault(sid, {}).setdefault(str(a["at"]), []).append(["", f"{op}:{x:g}" if op == "wait" else f"{op}:{script.beat_key(x)}"]); continue
             it = actor(a["who"])
             have = actions_of(it) if it else dict(MOTIONS)
             found = match_actions(a["do"], list(have))

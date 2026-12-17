@@ -138,7 +138,7 @@ def stem(word):
 
 def vocabulary(module, extra=()):
     texts = [module.title, module.subtitle, *module.intro, *extra]
-    for s in module.slides: texts += [s.title, s.screen, s.note, *s.say, *s.show, *getattr(s, "maps", [])]   # a map's places are the author's words
+    for s in module.slides: texts += [s.title, s.screen, s.note, *s.say, *s.show, *getattr(s, "maps", []), *(a["do"] for a in s.acts if not a["who"])]   # a map's places are the author's words
     return {stem(w) for w in words_of(" ".join(texts))}
 
 
@@ -170,6 +170,16 @@ def static_issues(slide_id, inner_html, css, banned=()):
     return problems
 
 
+def moments(slide, n):
+    """Every state a slide goes through: [(sentence, beats that have happened)], one per sentence and one after each Show now / Hide / Highlight."""
+    from html2mp4 import script
+    at, out, done = [a for a, _, _ in script.beats(slide)], [], 0
+    for ci in range(n + 1):
+        for _ in range(at.count(ci)): done += 1; out.append((min(n - 1, max(0, ci - 1)), done))
+        if ci < n: out.append((ci, done))
+    return out
+
+
 def inspect(page_html, module, banned=(), allowed_extra=(), shots=True, only=None):
     """Render every step of every slide (or just those in `only`) and measure it. Returns {"issues": [Issue], "shots": {(slide, step): jpeg bytes}, "sizes": {...}}."""
     from playwright.sync_api import sync_playwright
@@ -188,8 +198,9 @@ def inspect(page_html, module, banned=(), allowed_extra=(), shots=True, only=Non
             page.evaluate("__html2mp4.reset()")
             for si, sid in enumerate(ids):
                 if only is not None and sid not in only: continue            # a change to one slide doesn't re-measure the others
-                for ci in range(len(chunks[si])):
-                    page.evaluate(f"__html2mp4.show({si},{ci},0)")
+                steps = moments(module.slides[si - bool(module.intro)], len(chunks[si])) if si or not module.intro else [(c, 0) for c in range(len(chunks[si]))]
+                for k, (ci, nb) in enumerate(steps):
+                    page.evaluate(f"__html2mp4.show({si},{ci},0,{nb})")
                     page.evaluate("__html2mp4.frame(1000)")                  # let every transition finish
                     m = page.evaluate(MEASURE_JS, [sid, allowed])
                     errs = [i for i in m["issues"]]
@@ -197,7 +208,7 @@ def inspect(page_html, module, banned=(), allowed_extra=(), shots=True, only=Non
                     for i in errs:
                         key = (sid, i["kind"], i["message"])
                         if key not in found: found[key] = Issue(sid, ci + 1, i["kind"], "error", i["message"]); order.append(key)
-                    last = ci == len(chunks[si]) - 1
+                    last = k == len(steps) - 1
                     if shots and (errs and (sid, "first") not in shot_map or last):
                         jpeg = page.screenshot(type="jpeg", quality=78, clip={"x": 0, "y": 0, "width": 1280, "height": 720})
                         if errs and (sid, "first") not in shot_map: shot_map[(sid, "first")] = (ci + 1, jpeg)

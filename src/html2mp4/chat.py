@@ -294,13 +294,13 @@ def diff(old_text, new_text):
         rows.append({"slide": "s0", "title": new.title, "kind": "added" if old is None else "changed"})
     elif old.intro_delivery != new.intro_delivery:
         rows.append({"slide": "s0", "title": new.title, "kind": "timing"})
-    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(sorted(s.image_cues.items())), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
+    key = script.design_key
     olds, news = [] if old is None else [key(s) for s in old.slides], [key(s) for s in new.slides]
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, olds, news, autojunk=False).get_opcodes():
         if op == "equal":
             for k in range(j2 - j1):                                   # same words and look, different time on screen
                 o, n = old.slides[i1 + k], new.slides[j1 + k]
-                if o.hold != n.hold or o.delivery != n.delivery:
+                if script.timing_key(o) != script.timing_key(n):
                     rows.append({"slide": f"s{j1 + k + 1}", "title": new.slides[j1 + k].title, "kind": "timing"})
             continue
         pair = min(i2 - i1, j2 - j1) if op == "replace" else 0

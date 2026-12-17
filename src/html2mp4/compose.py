@@ -157,6 +157,8 @@ MOTION_CSS = """
 [data-c][data-fx=wipe]{opacity:1;transform:none;clip-path:inset(-24px 100% -24px -24px)}
 [data-c][data-fx].on{opacity:1;transform:none;filter:none}
 [data-c][data-fx=wipe].on{clip-path:inset(-24px -24px -24px -24px)}
+/* a beat's highlight: what is being talked about comes forward until the next Highlight */
+[data-beat].on.h2m-hi{transform:scale(1.045);filter:drop-shadow(0 0 22px color-mix(in srgb,var(--accent) 62%,transparent))}
 /* drawing: add class draw and pathLength="1" to an SVG path/line/circle/rect; it traces itself in when its element appears */
 .draw{stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset var(--draw,1.1s) cubic-bezier(.4,0,.2,1) calc(var(--d,0s) + .12s)}
 .on .draw,.draw.on{stroke-dashoffset:0}
@@ -273,7 +275,9 @@ def title_slide(module, brand):
 
 def basic_slide(slide):
     """Title with the first sentence; on-screen points spread across the narration, in order."""
-    n, items = len(slide.say), slide.show
+    from html2mp4 import script
+    beats = script.beats(slide); keys = {script.beat_key(x): x for _, _, x in beats}
+    n, items = len(slide.say), slide.show + [x for k, x in keys.items() if k not in {script.beat_key(y) for y in slide.show}]
     if not items:
         return "basic statement", f'<h2 data-c="0">{esc(slide.title)}</h2>'
     # a point that is spoken in a sentence appears on those words; the others are spread across the narration
@@ -283,6 +287,10 @@ def basic_slide(slide):
                for i in range(len(items))]
     attrs = [f'data-c="{c}"' + (f' data-cue="{esc(x)}"' if sp is not None else "") + (f' data-d="{d:g}"' if d else "")
              for x, c, d, sp in zip(items, cue, stagger, spoken_in)]
+    first = {}
+    for _, op, x in beats: op != "highlight" and first.setdefault(script.beat_key(x), op)
+    attrs = [(f'data-c="0" data-beat="{script.beat_key(x)}"' if first.get(script.beat_key(x)) == "show" else f'{a} data-beat="{script.beat_key(x)}"') if script.beat_key(x) in keys else a
+             for x, a in zip(items, attrs)]
     if len(items) <= 6 and all(len(x) <= 60 for x in items):
         cards = "".join(f'<div class="card" {a}><b>{i + 1:02}</b><span>{esc(x)}</span></div>' for i, (x, a) in enumerate(zip(items, attrs)))
         body = f'<div class="cards n{len(items)}">{cards}</div>'
@@ -292,6 +300,30 @@ def basic_slide(slide):
 
 
 MOTION_JS = r"""
+// The sequence of a slide: "Show now", "Hide" and "Highlight" beats, in order, from the page's h2m-cast. An element with data-beat="name" that is
+// first shown by a beat waits for it; one that is hidden by a beat leaves then. (The page's player and the video renderer share this.)
+function h2mBeats(id){
+  var c = {}; try { c = JSON.parse(document.getElementById('h2m-cast').textContent) || {}; } catch (e) {}
+  var row = (c.acts || {})[id] || {}, out = [];
+  Object.keys(row).map(Number).sort(function(a, b){ return a - b; }).forEach(function(at){
+    row[at].forEach(function(a){ if (!a[0] && a[1].indexOf('wait:')) out.push({at: at, op: a[1].split(':')[0], key: a[1].slice(a[1].indexOf(':') + 1)}); });
+  });
+  return out;
+}
+function h2mStarts(e, beats){ var k = e.getAttribute('data-beat'); if (!k) return ''; for (var i = 0; i < beats.length; i++) if (beats[i].key === k && beats[i].op !== 'highlight') return beats[i].op; return ''; }
+function h2mPlace(e, beats, ci, done){          // is it on screen at sentence `ci`, once `done` of the slide's beats have happened?
+  var on = +e.getAttribute('data-c') <= ci, k = e.getAttribute('data-beat'), hi = false, last = '';
+  if (k) {
+    if (h2mStarts(e, beats) === 'show') on = false;
+    for (var i = 0; i < beats.length && i < done; i++) {
+      if (beats[i].op === 'highlight') { last = beats[i].key; continue; }
+      if (beats[i].key === k) on = beats[i].op === 'show';
+    }
+    hi = on && last === k;
+  }
+  e.classList.toggle('on', on); e.classList.toggle('h2m-hi', hi);
+  return on;
+}
 // Built-in motions of a character's picture (jump, nod...): u runs 0..1 over the motion; each gives [lift (of the picture's height), width, height,
 // tilt (degrees), sideways]. The page's player and the video renderer both use these, so they match frame for frame.
 var H2M_MOTION = (function(){
@@ -372,11 +404,13 @@ PLAYER_JS = r"""/*h2m:player-js*/
   // ---- characters that act. An action is a clip of the character or a built-in motion of its picture (jump, nod...); it happens between two
   // sentences, as a beat of its own: the narration waits for it. (The video follows the same rule, with the same durations.)
   var cast = {}; try { cast = JSON.parse(document.getElementById('h2m-cast').textContent) || {}; } catch (e) {}
-  var acting = null;
+  var acting = null, BEATS = scenes.map(function(s){ return h2mBeats(s.id); }), BEAT_SECONDS = {show: 0.5, hide: 0.5, highlight: 0.3};
+  function beatsBefore(si, ci){ return BEATS[si].filter(function(b){ return b.at <= ci; }).length; }        // how many have happened once sentence `ci` starts
+  function place(si, ci, done){ [].forEach.call(document.getElementById(scenes[si].id).querySelectorAll('[data-c]'), function(e){ h2mPlace(e, BEATS[si], ci, done); }); }
   function actorEl(si, name){ var root = document.getElementById(scenes[si].id); return root && root.querySelector('[data-speaker="' + name + '"]'); }
   function actsAt(si, ci){                         // what happens before sentence `ci` of slide `si`; an action of a character that isn't on the slide is skipped
     var row = ((cast.acts || {})[scenes[si].id] || {})[ci] || [];
-    return row.filter(function(a){ return actorEl(si, a[0]); });
+    return row.filter(function(a){ return !a[0] || actorEl(si, a[0]); });
   }
   function spriteOf(el){ return el.classList.contains('h2m-sprite') ? el : (el.querySelector('.h2m-sprite') || el); }
   function openSlide(si){                          // a slide that opens with an action shows up with its characters, before the first sentence
@@ -395,10 +429,15 @@ PLAYER_JS = r"""/*h2m:player-js*/
     [].forEach.call(stage.querySelectorAll('.h2m-sprite'), function(e){ e.style.transform = ''; e.style.transition = ''; });
   }
   function runActs(my, si, list, then){
-    var i = 0;
+    var i = 0, ci = flat[pos][1], tail = list === tailOf, done = tail ? beatsBefore(si, ci) : BEATS[si].filter(function(b){ return b.at < ci; }).length;
     (function next(){
       if (token !== my) return;
       if (i >= list.length) { then(); return; }
+      if (!list[i][0]) {                             // a beat of the slide: something shows, leaves or is highlighted, or a silence
+        var op = list[i][1].split(':')[0], secs = op === 'wait' ? parseFloat(list[i][1].slice(5)) || 0 : BEAT_SECONDS[op] || 0; i++;
+        if (op !== 'wait') place(si, tail ? ci : Math.max(0, ci - 1), ++done);
+        timers.push(setTimeout(next, secs * 1000 / rate)); return;
+      }
       var a = list[i++], el = actorEl(si, a[0]), info = (((cast.actors || {})[a[0]] || {}).actions || {})[a[1]] || {}, dur = info.seconds || 1, t0 = performance.now();
       var sprite = spriteOf(el), vid = info.kind === 'clip' ? el.querySelector('video[data-act="' + a[1] + '"]') : null;
       if (vid) {                                     // cut to the clip once it is really playing (never a blank frame, never both at once)
@@ -431,11 +470,12 @@ PLAYER_JS = r"""/*h2m:player-js*/
       if (i === si && !was) clipsStart(el); if (i !== si && was) clipsStop(el);
       el.querySelectorAll('[data-c]').forEach(function(e){
         var c = +e.dataset.c, d = parseFloat(e.getAttribute('data-d') || 0), now = i < si || (i === si && c <= ci);
-        var isCued = i === si && c === ci && e.hasAttribute('data-cue') && many;
+        var isCued = i === si && c === ci && e.hasAttribute('data-cue') && many && h2mStarts(e, BEATS[i]) !== 'show';
         if (live && isCued) { cued.push(e); e.classList.remove('on'); if (d) e.style.setProperty('--d', d + 's'); else e.style.removeProperty('--d'); return; }
         if (!live && isCued) { var k = cueIndex(e, text); if (k > 0) d += Math.max(0, k * 0.4 - LEAD); }
         if (d) e.style.setProperty('--d', d + 's'); else e.style.removeProperty('--d');
-        e.classList.toggle('on', now);
+        if (e.hasAttribute('data-beat')) h2mPlace(e, BEATS[i], i < si ? 1e9 : i === si ? ci : -2, i < si ? 1e9 : i === si ? beatsBefore(si, ci) : 0);
+        else e.classList.toggle('on', now);
       });
     });
     ui();
@@ -455,9 +495,14 @@ PLAYER_JS = r"""/*h2m:player-js*/
   }
 
   // ---- narrating
+  var tailOf = null;                               // what happens after a slide's last sentence
   function after(my){
     var si = flat[pos][0], last = !flat[pos + 1] || flat[pos + 1][0] !== si, tail = last ? actsAt(si, scenes[si].chunks.length) : [];
-    if (tail.length) return runActs(my, si, tail, function(){ settle(my); });
+    if (tail.length) {
+      tailOf = tail; var go = function(){ if (token === my) runActs(my, si, tail, function(){ settle(my); }); };
+      if (tail[0][0]) go(); else timers.push(setTimeout(go, gapAfter(si, flat[pos][1]) * 1000 / rate));       // (the sentence gets its breath first, as in the video)
+      return;
+    }
     settle(my);
   }
   // pauses that follow the writing (the video uses the same rule): longer after a question, an exclamation or a trailing thought;
@@ -576,7 +621,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
     token++; var my = token; clearTimers(); stopAudio();
     var si = flat[pos][0], ci = flat[pos][1], list = actsAt(si, ci);
     if (!list.length) return begin(my);
-    if (ci === 0) openSlide(si);
+    if (ci === 0) { if (list[0][0]) openSlide(si); else { showStep(false); place(si, 0, 0); } }       // opening on a beat: the heading is up while it waits
     runActs(my, si, list, function(){ begin(my); });
   }
   function begin(my, waited){
@@ -998,12 +1043,18 @@ def check_detailed(html_text, module):
         for c, cue in reveals:
             if cue and str(c).isdigit() and int(c) < len(chunks) and _cue_words(cue) and not _contains(chunks[int(c)], cue):
                 problems.append((sid, f"Slide {sid}: the cue “{cue}” isn't in narration step {c}; copy the words exactly from that sentence."))
+    from html2mp4 import script
+    for sid, s in zip(scene_ids(module)[1 if module.intro else 0:], module.slides):
+        here = re.search(rf'<section class="slide[^"]*" id="{sid}">(.*?)</section>', html_text, re.S)
+        for k, x in {script.beat_key(x): x for _, _, x in script.beats(s)}.items():
+            if here and f'data-beat="{k}"' not in here.group(1):
+                problems.append((sid, f"The script shows, hides or highlights “{x}” on slide {sid}, but nothing on the slide is marked for it: give that element data-beat=\"{k}\" (and a data-c)."))
     # a character that speaks or acts on a slide must be on it: otherwise it is heard over a slide without it, and its actions are skipped
     from html2mp4 import media
     sections = dict(re.findall(r'<section class="slide[^"]*" id="(s\d+)">(.*?)</section>', html_text, re.S))
     rows = ([(module.intro_speakers, module.intro_acts)] if module.intro else []) + [(s.speakers, s.acts) for s in module.slides]
     for sid, (speakers, acts) in zip(scene_ids(module), rows):
-        for who in dict.fromkeys([n for n in (speakers or []) if n] + [a["who"] for a in (acts or [])]):
+        for who in dict.fromkeys([n for n in (speakers or []) if n] + [a["who"] for a in (acts or []) if a["who"]]):
             it = media.actor(who)
             if it and sid in sections and f'data-speaker="{who}"' not in sections[sid] and f'data-asset="{it["id"]}"' not in sections[sid]:
                 problems.append((sid, f"{who} speaks or acts on slide {sid} but isn't on it: show their picture (image ID `{it['id']}`) on this slide."))

@@ -12,13 +12,15 @@
 
   /* what each line is */
   const NAME = "[A-Z][A-Za-z0-9'’-]{1,19}";
-  const NOT_NAMES = new Set(["narrator", "narration", "scene", "note", "show", "say", "title", "subtitle", "hold", "image", "visual", "voice", "on", "the", "we", "you", "it", "he", "she", "they", "this", "that", "here", "map", "screen"]);
+  const NOT_NAMES = new Set(["narrator", "narration", "scene", "note", "show", "say", "title", "subtitle", "hold", "image", "hide", "highlight", "visual", "voice", "on", "the", "we", "you", "it", "he", "she", "they", "this", "that", "here", "map", "screen"]);
   const ACT = new RegExp(`^(${NAME})(\\s+(?:say|speak|bubble|caption|animate|act|says|speaks|bubbles|captions|animates|acts|print|prints|write|writes|type|types|perform|performs)\\s*:|\\s*:\\s*(?:animate|animates|act|acts)\\b|\\s+(?:say|speak|bubble|caption|animate|act)\\b)`, "i");
   const RULES = [
     [/^\s*(title|subtitle)\s*:/i, "title"],
     [/^\s*(say|narration|narrator|voice[- ]?over|vo|script|says?)\s*:/i, "heard"],
     [/^\s*(show|on[- ]screen(?: text)?|screen|bullets?)\s*:/i, "seen"],
     [/^\s*(image|map)\s*:/i, "seen media"],
+    [/^\s*(show now|hide|highlight)\s*:/i, "seen beat"],
+    [/^\s*(\[\s*(pause|beat|short pause|long pause|breath)[^\[\]]*\]\s*)+$/i, "beat"],
     [/^\s*(note|visual|design)\s*:/i, "direction"],
     [/^\s*(hold|voice)\s*:/i, "direction"],
     [/^\s*\/\//, "direction comment"],
@@ -75,7 +77,8 @@
   async function lib(){ if(!library){ try{ const r = await api("/api/media"); const items = Array.isArray(r) ? r : (r.items || []);
     library = {images: items.filter(i => !i.action_of).map(i => i.name), chars: [...new Set(items.filter(i => i.speaker).map(i => i.speaker))]}; }catch(e){ library = {images: [], chars: []}; } }
     setTimeout(() => library = null, 60000); return library; }
-  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Image: ", "a picture from the media library; add @ \"words\" to show it as they are said"],
+  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Show now: ", "make something appear right here"], ["Hide: ", "make it leave right here"], ["Highlight: ", "bring it forward right here"],
+    ["[pause 2s]", "a silence right here"], ["Image: ", "a picture from the media library; add @ \"words\" to show it as they are said"],
     ["Map: ", "places on a real map (→ for a route)"], ["Note: ", "a hint for the designer"], ["Hold: ", "seconds the slide stays up"], ["## ", "a new slide"],
     ["// ", "a comment"], ["Voice: ", "a character's voice: Name = voice"]];
   const MARKS = ["pause", "pause 2s", "beat", "long pause", "breath", "slow", "slower", "fast", "excited", "curious", "warm", "cheerful", "playful", "serious",
@@ -86,6 +89,13 @@
     if(tag) return {from: cx.pos - tag[1].length, options: MARKS.map(m => ({label: m, apply: m + "]", type: "keyword", detail: "delivery"}))};
     const img = before.match(/^\s*image\s*:\s*(.*)$/i);
     if(img){ const l = await lib(); return {from: cx.pos - img[1].length, options: l.images.map(n => ({label: n, type: "variable", detail: "media library"}))}; }
+    const beat = before.match(/^\s*(?:show now|hide|highlight)\s*:\s*(.*)$/i);
+    if(beat){                                                           // what this slide already names, then the library's pictures
+      const names = new Set(); let a = line.number, z = line.number;
+      while(a > 1 && !HEAD.test(cx.state.doc.line(a).text)) a--; while(z < cx.state.doc.lines && !HEAD.test(cx.state.doc.line(z + 1).text)) z++;
+      for(let n = a; n <= z; n++){ const m = n !== line.number && cx.state.doc.line(n).text.match(/^\s*(?:show|show now|hide|highlight|image)\s*:\s*(.*)$/i); if(m) m[1].split(/\s*[·•|;]\s*/).forEach(x => names.add(x.replace(/\s+@.*$/, "").trim())); }
+      names.delete(""); const l = await lib();
+      return {from: cx.pos - beat[1].length, options: [...[...names].map(n => ({label: n, type: "variable", detail: "on this slide", boost: 2})), ...l.images.filter(n => !names.has(n)).map(n => ({label: n, type: "variable", detail: "media library"}))]}; }
     const word = before.match(/^\s*([\w#/ ]*)$/);
     if(!word || (!cx.explicit && !word[1])) return null;
     const l = await lib();

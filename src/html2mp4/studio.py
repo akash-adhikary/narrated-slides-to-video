@@ -994,7 +994,7 @@ def moment_note(m):
     t, rows = 0.6, []
     for i, sl in enumerate(m.slides):
         rows.append(f"s{i + 1} ({sl.title}) starts at about {int(t // 60)}:{int(t % 60):02d}")
-        t += sum(len(x.split()) / 2.2 + 0.45 for x in sl.say) + 0.9 + 1.6 * len(sl.acts)       # (an action takes a second or two)
+        t += sum(len(x.split()) / 2.2 + 0.45 for x in sl.say) + 0.9 + sum(1.6 if a['who'] else 0.5 if not a['do'].startswith('wait') else float(a['do'][6:]) for a in sl.acts)       # (an action takes a second or two)
     return "Times in the feedback (like 2:51) refer to the finished video. Approximate slide start times: " + "; ".join(rows) + "."
 
 
@@ -1678,7 +1678,7 @@ def align_slides(old_text, new_text):
     ids that need designing. Adding or removing a slide in the middle therefore doesn't redesign the slides after it."""
     import difflib
     old, new = script.parse(old_text), script.parse(new_text)
-    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(sorted(s.image_cues.items())), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
+    key = script.design_key
     remap, changed = {}, []
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [key(x) for x in old.slides], [key(x) for x in new.slides], autojunk=False).get_opcodes():
         if op == "equal":
