@@ -56,6 +56,27 @@ def duration(text):
 GROQ_PER_LETTER = 22 / 1e6                    # Orpheus on a paid Groq account: US$ per character
 
 
+# Gemini voices with billing on: US$ per million tokens (text in, sound out). Google doubles the 3.8 prices on 1 January 2027.
+GEMINI_PRICES = {"gemini-3.8-flash-tts": (0.5, 9.0), "gemini-3.8-flash-lite-tts": (0.5, 6.0), "gemini-2.5-flash-preview-tts": (0.5, 10.0), "gemini-2.5-pro-preview-tts": (1.0, 20.0)}
+
+
+def gemini_cost(model, tokens_in, tokens_out):
+    a, b = GEMINI_PRICES.get(model, (1.0, 20.0)); k = 2 if model.startswith("gemini-3.8") and dt.date.today() >= dt.date(2027, 1, 1) else 1
+    return (tokens_in * a + tokens_out * b) * k / 1e6
+
+
+def google_fallback_spent():
+    b = _load().get("google_fallback", {}); return b.get("spent", 0.0) if b.get("month") == dt.date.today().strftime("%Y-%m") else 0.0
+
+
+def count_google_fallback(dollars):
+    """Narration voiced with a fallback Google key."""
+    with LOCK:
+        d = _load(); b = d.setdefault("google_fallback", {}); month = dt.date.today().strftime("%Y-%m")
+        if b.get("month") != month: b.update(month=month, spent=0.0, requests=0)
+        b["spent"] = round(b.get("spent", 0) + dollars, 6); b["requests"] = b.get("requests", 0) + 1; b["at"] = time.time(); _save(d)
+
+
 def backup_spent():
     """What the backup Groq key has cost this month, as the Studio reckons it."""
     b = _load().get("groq_backup", {}); return b.get("spent", 0.0) if b.get("month") == dt.date.today().strftime("%Y-%m") else 0.0
@@ -154,6 +175,13 @@ def summary():
                detail=f"{used} request{'s' if used != 1 else ''} made by the Studio today. Resets {_when(row['resets_at'])} (midnight Pacific time).",
                note="Google doesn't report what's left, so this is the Studio's own count (one request reads about a minute and a half of narration). Its free limit can differ by model.")
     out.append(row)
+
+    f = config.google_fallback()
+    if any(k["set"] for k in f["keys"]):
+        u = d.get("google_fallback", {}); fresh = u.get("month") == dt.date.today().strftime("%Y-%m")
+        out.append({"service": "Google (fallback keys)", "set": True, "left": None, "limit": None, "resets_at": None, "headline": f"About ${google_fallback_spent():.2f} of ${f['limit']:.2f} used this month",
+                    "detail": f"{u.get('requests', 0) if fresh else 0} requests, only when the first key had nothing left." + (f" Last used {_ago(now - u['at'])}." if fresh and u.get("at") else ""),
+                    "note": "The Studio's own reckoning, at Google's paid prices. The real bill is in each project's Google Cloud billing."})
 
     c = d.get("claude", {}); t = dt.date.today()
     spent_today = c.get("today", 0) if c.get("day") == t.isoformat() else 0

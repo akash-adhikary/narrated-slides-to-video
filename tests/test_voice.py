@@ -577,3 +577,52 @@ def test_a_key_whose_terms_are_not_accepted_is_saved_and_says_so(monkeypatch):
     monkeypatch.setattr(groqvoice, "_request", no)
     r = TestClient(studio.app).put("/api/settings/groq-backup", json={"key": "gsk_" + "c" * 40, "limit": 3}).json()
     assert r["terms"] is False and "orpheus" in r["terms_url"] and r["groq_backup"]["set"] and r["groq_backup"]["limit"] == 3.0
+
+
+# ---------------------------------------------------------------- the two fallback Google keys
+@pytest.fixture
+def google_keys(monkeypatch):
+    from html2mp4 import googlevoice as g
+    K = {"AIza" + c * 35: n for c, n in (("a", "first"), ("b", "one"), ("c", "two"))}; a, b, c = K; config.set_google_key(a); config.set_google_fallback(0, b); config.set_google_fallback(1, c, 1.0)
+    monkeypatch.setattr(g, "_RESTING", {}); used, wrong = [], {}
+    def request(path, body=None, api_key=None, timeout=90):
+        used.append(K[api_key or a])
+        if used[-1] in wrong: raise wrong[used[-1]]
+        return {"usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 5000}}
+    monkeypatch.setattr(g, "_request", request); return g, used, wrong
+
+
+def test_google_fallbacks_take_over_in_order_and_only_when_needed(google_keys):
+    from html2mp4 import usage
+    g, used, wrong = google_keys; M = "gemini-3.8-flash-tts"; done = g.GoogleVoiceError("Google's free allowance for today is used up.", fatal=True)
+    g._generate(M, {}); assert used == ["first"] and usage.google_fallback_spent() == 0
+    wrong["first"] = g.GoogleVoiceError("slow down", fatal=False)
+    with pytest.raises(g.GoogleVoiceError): g._generate(M, {})                                        # a moment's wait is waited for, not paid for
+    used.clear(); wrong["first"] = done; g._generate(M, {}); g._generate(M, {}); assert used == ["first", "one", "one"]
+    used.clear(); wrong["one"] = g.GoogleVoiceError("didn't accept the key", fatal=True); g._generate(M, {}); assert used == ["one", "two"]
+    assert usage.google_fallback_spent() == pytest.approx(3 * usage.gemini_cost(M, 1000, 5000)) and any(r["service"] == "Google (fallback keys)" and "3 requests" in r["detail"] for r in usage.summary())
+    usage.count_google_fallback(2.0); used.clear()
+    with pytest.raises(g.GoogleVoiceError, match="limit"): g._generate(M, {})
+    assert used == []
+
+
+def test_a_fallback_on_the_free_plan_is_refused_and_keys_stay_private(google_keys, monkeypatch):
+    from fastapi.testclient import TestClient
+    from html2mp4 import report, studio
+    g, used, wrong = google_keys; c = TestClient(studio.app); monkeypatch.setattr(g, "account", lambda k=None: {"ok": True, "models": ["gemini-3.8-flash-tts"]}); new = "AIza" + "d" * 35
+    put = lambda **b: c.put("/api/settings/google-fallback", json=b)
+    monkeypatch.setattr(g, "billed", lambda k: False); r = put(slot=1, key=new); assert r.status_code == 400 and "free plan" in r.json()["detail"] and config.google_fallback_keys()[1] != new
+    monkeypatch.setattr(g, "billed", lambda k: True); assert put(slot=1, key=new).json()["google_fallback"]["keys"][1]["set"] and config.google_fallback_keys()[1] == new
+    assert put(slot=0, key=new).status_code == 400 and put(slot=0, key="AIza" + "a" * 35).status_code == 400 and put(slot=5, key="AIza" + "e" * 35).status_code == 400 and put(limit=0).status_code == 400
+    assert "d" * 10 not in c.get("/api/settings").text and "d" * 12 not in report.clean(f"x {new} y") and c.delete("/api/settings/google-fallback/1").json()["google_fallback"]["keys"][1]["set"] is False
+
+
+def test_a_free_google_key_is_told_from_a_paid_one(monkeypatch):
+    import io, urllib.error
+    from html2mp4 import googlevoice as g
+    def answer(details, msg="You exceeded your current quota"):
+        def f(*a, **k): raise urllib.error.HTTPError("u", 429, "x", {}, io.BytesIO(json.dumps({"error": {"message": msg, "details": details}}).encode()))
+        return f
+    monkeypatch.setattr(g, "fetch", answer([{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}])); assert g.billed("k") is False
+    monkeypatch.setattr(g, "fetch", answer([{"violations": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-PaidTier1"}]}])); assert g.billed("k") is None
+    monkeypatch.setattr(g, "fetch", lambda *a, **k: {"candidates": []}); assert g.billed("k") is True

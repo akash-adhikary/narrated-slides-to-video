@@ -611,7 +611,7 @@ def voice_settings():
     return {"elevenlabs_key": config.elevenlabs_key_status(), "narrator": config.narrator_voice(), "chosen": config.chosen_voice(),
             "model": config.elevenlabs_model(), "models": [{"id": k, "name": n, "desc": d} for k, (n, d) in elevenlabs.MODELS.items()],
             "voices": voice_options(),
-            "google_key": config.google_key_status(), "google_model": config.google_model(), "groq_key": config.groq_key_status(), "groq_backup": config.groq_backup() | {"spent": round(usage.backup_spent(), 2)},
+            "google_key": config.google_key_status(), "google_model": config.google_model(), "google_fallback": config.google_fallback() | {"spent": round(usage.google_fallback_spent(), 2)}, "groq_key": config.groq_key_status(), "groq_backup": config.groq_backup() | {"spent": round(usage.backup_spent(), 2)},
             "google_models": [{"id": m, "name": googlevoice.MODELS.get(m, (m.replace("-preview-tts", "").replace("gemini-", "Gemini "),))[0],
                                "desc": googlevoice.MODELS.get(m, ("", "A Gemini voice model"))[1]} for m in config.google_models()]}
 
@@ -624,6 +624,7 @@ def put_google_key(body: KeyIn):
     except googlevoice.GoogleVoiceError as e: raise HTTPException(400, str(e))
     if not acct["models"]: raise HTTPException(400, "That key works, but it can't use any of Google's voice models.")
     config.set_google_key(key, acct["models"])
+    googlevoice._RESTING.clear()
     return voice_settings() | {"account": acct}
 
 
@@ -684,6 +685,48 @@ def delete_groq_backup():
 @app.delete("/api/settings/groq-key")
 def delete_groq_key():
     config.clear_groq_key()
+    return voice_settings()
+
+
+class FallbackIn(BaseModel):
+    slot: int | None = None
+    key: str | None = None
+    limit: float | None = None
+
+
+@app.put("/api/settings/google-fallback")
+def put_google_fallback(body: FallbackIn):
+    """One of the two fallback Google keys (from a project with billing on), or what they may cost a month."""
+    if body.limit is not None and not 0.1 <= body.limit <= 1000: raise HTTPException(400, "Choose a limit between $0.10 and $1,000 a month.")
+    if body.key is not None:
+        key, others = body.key.strip(), config.google_fallback_keys()
+        if body.slot not in range(config.GOOGLE_FALLBACKS): raise HTTPException(400, "There are two fallback keys.")
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]{30,200}", key): raise HTTPException(400, "That doesn't look like a Gemini API key (it starts with AIza or AQ.).")
+        if key == googlevoice.first_key() or key in [k for i, k in enumerate(others) if i != body.slot]: raise HTTPException(400, "That key is already used here. A fallback has to come from another project.")
+        try: googlevoice.account(key)
+        except googlevoice.GoogleVoiceError as e: raise HTTPException(400, str(e))
+        paid = googlevoice.billed(key)
+        if paid is False: raise HTTPException(400, "That key works, but its project is on Google's free plan. A fallback needs billing turned on: in aistudio.google.com open API keys, choose “Set up billing” beside the project, then save the key here again.")
+        if paid is None: raise HTTPException(400, "Couldn't check that key's plan just now. Try again in a minute.")
+        config.set_google_fallback(body.slot, key); googlevoice._RESTING.pop(key, None)
+    config.set_google_fallback(limit=body.limit)
+    return voice_settings()
+
+
+@app.post("/api/settings/google-fallback/{slot}/test")
+def test_google_fallback(slot: int):
+    key = config.google_fallback_keys()[slot] if slot in range(config.GOOGLE_FALLBACKS) else None
+    if not key: raise HTTPException(400, "No key is saved there.")
+    try: googlevoice.account(key)
+    except googlevoice.GoogleVoiceError as e: raise HTTPException(400, str(e))
+    paid = googlevoice.billed(key)
+    if paid is False: raise HTTPException(400, "The key works, but its project is on the free plan now: turn billing on, or remove it.")
+    return {"ok": True, "billed": paid}
+
+
+@app.delete("/api/settings/google-fallback/{slot}")
+def delete_google_fallback(slot: int):
+    if slot in range(config.GOOGLE_FALLBACKS): config.set_google_fallback(slot, None)
     return voice_settings()
 
 

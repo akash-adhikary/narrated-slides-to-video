@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Two fallback Google keys** (Settings > Voice), from projects with billing on. They take over in order when the first key has nothing left today, with the same voice, under one monthly limit. A key on the free plan is recognised when it is saved, and Usage shows what they have cost.
 - **Picture packs** ([docs](docs/packs.md)): a shared folder of pictures, such as customer logos, that the Studio adds to the media library by itself. The assistant lists them compactly, so a big pack doesn't crowd out your own pictures.
 - **Drop documents and clips into the assistant:** PDF, Word, PowerPoint and text files are read, so it can write a script from them, and video clips go to the media library. A file it can't use is named, with the reason.
 - **The assistant sees SVG logos**, on a light and a dark background.
