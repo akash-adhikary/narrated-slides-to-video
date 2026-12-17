@@ -539,6 +539,106 @@ def speaker_css(names):
     return "\n".join(out)
 
 
+def jaw_table(mode, n, jaws=None):
+    """How open the jaw is in each frame of a talking sprite (0 shut .. 1 open), so a renderer can pick the frame that matches the voice."""
+    import math
+    if jaws is not None and len(jaws) == n: return list(jaws)                                              # measured from the pictures themselves
+    if mode == "character": return [0.5 - 0.5 * math.cos(2 * math.pi * 8 * k / n) for k in range(n)]      # character_frames: jaw about four times a loop
+    if mode == "talk":                                                                                     # talk_frames: open and close
+        up = [0, .4, .75, 1, .7, .35]; return (up + up[::-1][1:-1])[:n]
+    return []
+
+
+# ---------------------------------------------------------------- a character made from a clip: how open its mouth is in each talking frame
+JAW_SCHEMA = {"type": "object", "properties": {"frames": {"type": "array", "items": {"type": "object", "properties": {
+    "n": {"type": "integer"}, "open": {"type": "number"}, "usable": {"type": "boolean"}},
+    "required": ["n", "open", "usable"], "additionalProperties": False}}}, "required": ["frames"], "additionalProperties": False}
+
+
+def steady_frames(row, tolerance=1.08):
+    """Which talking frames keep the head in one pose. A clip of a character talking usually swings its head (turning a little away, back to the
+    viewer, and so on), and playing every frame while speaking makes the head sway back and forth. The head's width in the picture tells the
+    pose apart, so only the frames with the narrowest head (the one facing the viewer) are used."""
+    import numpy as np
+    widths = []
+    for f in row:
+        al = np.array(f.convert("RGBA").getchannel("A")) > 20; ys = np.where(al.any(1))[0]
+        if not len(ys): widths.append(0); continue
+        top = al[: ys[0] + int((ys[-1] - ys[0]) * 0.4)]; xs = np.where(top.any(0))[0]; widths.append(int(xs[-1] - xs[0]) if len(xs) else 0)
+    ok = [w for w in widths if w > 0]
+    if not ok: return set(range(len(row)))
+    keep = {k for k, w in enumerate(widths) if 0 < w <= min(ok) * tolerance}
+    return keep if len(keep) >= 3 else set(range(len(row)))
+
+
+def measure_jaw(item_id, call=None):
+    """A character made from a video clip talks with real frames of it speaking, in whatever order the clip had them: a closed mouth, a wide
+    one, a smile, a wink. To make the mouth follow the narration, each talking frame needs to be judged once: how open the mouth is (0 shut,
+    1 wide open) and whether the frame is usable for talking (eyes open, no wink, head not turned away). Saved on the item as `animated.jaw`
+    (-1 for a frame not to use). Returns the new item and Claude's cost."""
+    from PIL import ImageDraw
+    it = get(item_id)
+    if it is None or (it.get("animated") or {}).get("mode") != "character": raise MediaError("Only a talking character has a mouth to measure.")
+    row = frames(it, row=1); n = len(row); cols, tile = 6, 300
+    sheet = Image.new("RGB", (cols * tile, ((n + cols - 1) // cols) * tile), (30, 30, 60)); d = ImageDraw.Draw(sheet)
+    for k, f in enumerate(row):
+        f = f.convert("RGBA"); box = f.getchannel("A").getbbox() or (0, 0, f.width, f.height)
+        top = f.crop((box[0], box[1], box[2], box[1] + int((box[3] - box[1]) * 0.45)))            # the head is in the top of the character
+        top.thumbnail((tile - 6, tile - 30)); bg = Image.new("RGBA", top.size, (30, 30, 60, 255)); bg.alpha_composite(top)
+        x, y = (k % cols) * tile + 3, (k // cols) * tile + 24; sheet.paste(bg.convert("RGB"), (x, y)); d.text((x + 4, y - 20), str(k), fill=(255, 255, 0))
+    from html2mp4 import ai
+    call = call or ai.structured
+    block = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(_jpeg(sheet)).decode()}}
+    text = (f"These are {n} frames (numbered 0 to {n - 1}, in yellow) of a cartoon character's head while it talks. For each frame give `open`: how "
+            "far its mouth is open, from 0 (shut, or a closed smile) to 1 (as wide open as it gets in these frames), spread across the range. "
+            "Give `usable`: true when its eyes are open and looking forward and its head faces the viewer, false for a wink, a blink, closed eyes "
+            "or a head turned or tilted far away.")
+    answer, usage = call(LOOK_SYSTEM, [block, {"type": "text", "text": text}], JAW_SCHEMA, effort="low", max_tokens=4000)
+    by = {int(x["n"]): x for x in answer.get("frames", [])}
+    steady = steady_frames(row)
+    jaw = [round(min(1.0, max(0.0, float(by[k]["open"]))), 2) if k in by and by[k].get("usable") and k in steady else -1 for k in range(n)]
+    if sum(1 for v in jaw if v >= 0) < 3: raise MediaError("Couldn't tell which talking frames to use.")
+    with _lock:
+        items = listing(); cur = next(i for i in items if i["id"] == item_id)
+        cur["animated"] = {**cur["animated"], "jaw": jaw, "jaw_steady": True}; _save(items)
+    return cur, ai.cost(usage)
+
+
+def ensure_jaws(call=None):
+    """Measure the talking frames of every character that hasn't been (once each; needs an API key). Quiet when it can't."""
+    done = 0
+    for it in listing():
+        a = it.get("animated") or {}
+        if a.get("jaw") and not a.get("jaw_steady"):                            # measured before the head pose was checked: no new look needed
+            try:
+                keep = steady_frames(frames(it, row=1))
+                with _lock:
+                    items = listing(); cur = next((i for i in items if i["id"] == it["id"]), None)
+                    if cur:
+                        an = cur["animated"]; cur["animated"] = {**an, "jaw": [v if k in keep else -1 for k, v in enumerate(an["jaw"])], "jaw_steady": True}
+                        if sum(1 for v in cur["animated"]["jaw"] if v >= 0) < 3: cur["animated"]["jaw"] = an["jaw"]
+                        _save(items)
+            except Exception: pass                                              # noqa: BLE001
+        if a.get("mode") == "character" and a.get("rows", 1) > 1 and "jaw" not in a and not a.get("jaw_failed"):
+            try: measure_jaw(it["id"], call); done += 1
+            except Exception:                                                   # noqa: BLE001 — no key, offline, odd picture: it keeps its old loop
+                with _lock:
+                    items = listing(); cur = next((i for i in items if i["id"] == it["id"]), None)
+                    if cur: cur["animated"] = {**cur["animated"], "jaw_failed": True}; _save(items)
+    return done
+
+
+def jaws_by_asset():
+    """{image id: {jaw: how open the jaw is in each frame, free: whether any frame may be shown}} for every animated character, for a page
+    that was made before they were measured."""
+    out = {}
+    for i in listing():
+        a = i.get("animated") or {}
+        t = jaw_table(a.get("mode"), a.get("frames", 0), a.get("jaw")) if a else []
+        if t: out[i["id"]] = {"jaw": t, "free": bool(a.get("jaw"))}
+    return out
+
+
 def asset_ids(html): return [m.group(2) for m in ASSET_TAG.finditer(html or "")]
 
 
@@ -571,6 +671,7 @@ def resolve(html, lookup=None, clips=None, defs=None):
         cls, style = _attr(attrs, "class"), _attr(attrs, "style")          # either quote style (a second class="" would be ignored by the browser)
         rest = re.sub(r'\s(?:class|style)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', "", " " + attrs).strip()
         mode = {"talk": "h2m-talk", "character": "h2m-char"}.get(an.get("mode"), "h2m-loop")
+        jaw = ",".join(f"{x:.2f}" for x in jaw_table(an.get("mode"), n, an.get("jaw"))); jaw_attr = (f' data-jaw="{jaw}"' + (" data-jawfree" if an.get("jaw") else "")) if jaw else ""
         css = (f"aspect-ratio:{it['w']}/{it['h']};{picture()}background-size:{n * 100}% {an.get('rows', 1) * 100}%;"
                f"animation-duration:{n / an['fps']:.3f}s;animation-timing-function:steps({n},jump-none);" + (style or ""))
         who = it.get("speaker"); used = sorted((clips or {}).get(who, ())) if who else []
@@ -584,9 +685,9 @@ def resolve(html, lookup=None, clips=None, defs=None):
                            f'disablepictureinpicture></video>' for k in used)
             outer = f"aspect-ratio:{it['w']}/{it['h']};" + (style or "")
             return (f'<span role="img" aria-label="{alt}" data-asset="{iid}" class="h2m-actor{(" " + cls) if cls else ""}" style="{outer}"{(" " + rest) if rest else ""}>'
-                    f'<span class="h2m-sprite {mode}{(" " + pic_class) if pic_class else ""}" data-speaker="{_html.escape(who, quote=True)}" style="{inner_css}"></span>{vids}</span>')
+                    f'<span class="h2m-sprite {mode}{(" " + pic_class) if pic_class else ""}" data-speaker="{_html.escape(who, quote=True)}"{jaw_attr} style="{inner_css}"></span>{vids}</span>')
         klass = f"h2m-sprite {mode}" + (f" {pic_class}" if pic_class else "") + (f" {cls}" if cls else "")
-        return f'<span role="img" aria-label="{alt}" data-asset="{iid}" class="{klass}" style="{css}"{(" " + rest) if rest else ""}></span>'
+        return f'<span role="img" aria-label="{alt}" data-asset="{iid}" class="{klass}"{jaw_attr} style="{css}"{(" " + rest) if rest else ""}></span>'
 
     return ASSET_TAG.sub(one, html or ""), missing
 

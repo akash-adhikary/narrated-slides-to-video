@@ -113,6 +113,8 @@ def worker(lane):
             else:                                                   # each video in its own folder: its package
                 folder = unique_path(OUTPUT, job["title"], ""); folder.mkdir(parents=True)
                 out = folder / f"{folder.name}.mp4"
+            try: media.ensure_jaws()                                  # measure a character's talking frames once, so its mouth follows the voice
+            except Exception: pass                                    # noqa: BLE001
             res = cli.convert(job["html_path"], out, job["voice"], job["speed"], job["music_arg"],
                               music_volume=job.get("music_volume", "balanced"), quality=job.get("quality", "1440p"),
                               preview_seconds=PREVIEW_SECONDS if preview else None, progress=progress,

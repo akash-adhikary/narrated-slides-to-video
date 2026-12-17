@@ -50,7 +50,7 @@ class Cancelled(Exception):
 
 class ConversionError(Exception):
     """A problem with the input or settings, with a message meant for the person converting."""
-RENDER_VERSION = 9                      # bump to invalidate cached video renders
+RENDER_VERSION = 10                     # bump to invalidate cached video renders
 
 FPS = 30
 # Output size; the stage is rendered natively at that scale (vector-sharp, never upscaled). 1440p keeps colour detail at
@@ -96,9 +96,29 @@ PAGE_JS = """
   // A transition or one-off animation starts the moment it is first seen. A looping (ambient) animation runs on absolute time,
   // so every render worker, and the page itself, agrees on where it is at any frame.
   const loops = a => { try { return a.effect.getComputedTiming().iterations === Infinity; } catch (e) { return false; } };
+  // A talking sprite's jaw follows the voice: `mouth` (0 shut .. 1 wide open) picks the frame of its sheet whose jaw is that open
+  // (data-jaw lists how open each frame is), near where its idle motion is, so the tail and ears carry on undisturbed.
+  let mouth = null;
+  const jawFrame = (a, ms) => {
+    const el = a.effect && a.effect.target, jaw = el && el.dataset && el.dataset.jaw;
+    if (mouth === null || !jaw || !stage.classList.contains('speaking')) return null;
+    if ((el.getAttribute('data-speaker') || null) !== (stage.getAttribute('data-speaker') || null)) return null;
+    const J = jaw.split(',').map(Number), n = J.length, dur = a.effect.getComputedTiming().duration, k0 = Math.min(n - 1, Math.floor(((ms % dur) / dur) * n));
+    // a picture made from a clip (measured) can show any of its usable frames; a drawn one keeps its idle motion, so it stays near where it is
+    const free = el.hasAttribute('data-jawfree');
+    let best = k0, bs = 1e9;
+    for (let k = 0; k < n; k++) {
+      if (J[k] < 0) continue;                                                // a frame not to use (a wink, a head turned away)
+      const dist = Math.min(Math.abs(k - k0), n - Math.abs(k - k0));
+      const sc = Math.abs(J[k] - mouth) * 10 + dist * (free ? 0.02 : 0.3);
+      if (sc < bs) { bs = sc; best = k; }
+    }
+    return (best + 0.5) / n * dur;
+  };
   const seek = t => document.getAnimations().forEach(a => {
     if (!started.has(a)) { started.set(a, loops(a) ? 0 : t); a.pause(); }
     a.currentTime = Math.max(0, (t - started.get(a)) * 1000);
+    const j = jawFrame(a, a.currentTime); if (j !== null) a.currentTime = j;
   });
   const talking = who => {
     stage.classList.toggle('speaking', who !== null && who !== undefined && who !== false);
@@ -119,6 +139,11 @@ PAGE_JS = """
         if (cue.every((c, k) => words[i + k][0] === c)) { at = Math.max(0, words[i][1] - CUE_LEAD); break; }
       e.style.setProperty('--d', (at + parseFloat(e.getAttribute('data-d') || 0)) + 's');
     })),
+    // how open the jaw is in each frame of a talking picture, by image id (pages made before it was measured don't carry it)
+    setJaws: jaws => document.querySelectorAll('.h2m-sprite.h2m-char, .h2m-sprite.h2m-talk').forEach(e => {
+      const id = e.getAttribute('data-asset') || (e.closest('[data-asset]') || e).getAttribute('data-asset');
+      if (id && jaws[id]) { e.dataset.jaw = jaws[id].jaw.join(','); if (jaws[id].free) e.setAttribute('data-jawfree', ''); }
+    }),
     size: () => [stage.offsetWidth, stage.offsetHeight],
     spans: () => items.map(list => { const m = {}; list.forEach(e => { const c = +e.dataset.c; m[c] = Math.max(m[c] || 0, span(e)); }); return m; }),
     reset: () => {
@@ -141,7 +166,8 @@ PAGE_JS = """
     // a talking character moves only while the voice does: `speaking` is null (silence), "" (the narrator) or a speaker's name.
     // Video clips on the active slide show the exact moment since the slide appeared (each frame waits for the clip to get there).
     // `act` is what a character is doing right now, [name, action, kind, seconds into it, seconds it lasts], or null
-    frame: (t, speaking, act) => {
+    frame: (t, speaking, act, level) => {
+      mouth = typeof level === 'number' ? level : null;
       talking(speaking);
       const active = scenes.find(s => s.classList.contains('active'));
       const waits = [];
@@ -605,14 +631,45 @@ def x264(crf, fast=False, threads=0):
 PAGE_JS = PAGE_JS.replace("/*h2m:motion-here*/", _compose.MOTION_JS.strip())
 
 
+def _jaws():
+    try:
+        from html2mp4 import media
+        return media.jaws_by_asset()
+    except Exception: return {}                                                   # noqa: BLE001 — without it the mouth keeps its fixed loop
+
+
+def mouth_levels(a, sr=TTS_SR, fps=None):
+    """How open the mouth should be at every video frame of a sentence, 0 to 1, from the voice itself: the loudness of each moment,
+    gated so the mouth shuts in pauses and between words, scaled to the sentence's own peaks, and eased so it opens fast and closes a
+    little slower (as a jaw does). The mouth then follows the syllables instead of running a fixed loop."""
+    fps = fps or FPS
+    a = np.abs(np.asarray(a, dtype=np.float32))
+    n = int(len(a) / sr * fps) + 1
+    if not len(a) or not a.max(): return [0.0] * n
+    hop, win = sr / fps, int(sr * 0.045)
+    def rms_at(i):
+        seg = a[max(0, int(i * hop - win / 2)):int(i * hop + win / 2) + 1]
+        return float(np.sqrt(np.mean(np.square(seg)))) if len(seg) else 0.0
+    rms = np.array([rms_at(i) for i in range(n)])
+    peak = float(np.percentile(rms, 95)) or 1.0
+    x = np.clip(rms / peak, 0, 1.2)
+    x = np.where(x < 0.12, 0.0, np.clip((x - 0.12) / 0.88, 0, 1) ** 0.7)       # shut below a breath, then a gentle curve
+    out, cur = [], 0.0
+    for v in x:                                                                 # attack fast, release slower
+        cur = v if v > cur else cur + (v - cur) * 0.55
+        out.append(round(float(min(1.0, cur)), 2))
+    return out
+
+
 def render_segment(job):
-    html, ids, events, f0, f1, total, out, q, (width, height), crf, fast, stop, threads, nice, pause, times, speech, acts = job
+    html, ids, events, f0, f1, total, out, q, (width, height), crf, fast, stop, threads, nice, pause, times, speech, acts, mouth, jaws = job
     if nice: os.nice(nice)              # background renders yield the CPU to interactive work (previews)
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         browser, page = open_page(p, pathlib.Path(html), width)
         page.evaluate(PAGE_JS, ids)
         if times: page.evaluate("t => __html2mp4.setWordTimes(t)", times)
+        if jaws: page.evaluate("j => __html2mp4.setJaws(j)", jaws)
         page.evaluate("__html2mp4.reset()")
         cdp = page.context.new_cdp_session(page)
         vw, vh = page.viewport_size["width"], page.viewport_size["height"]
@@ -632,7 +689,8 @@ def render_segment(job):
                 page.evaluate(f"__html2mp4.show({si},{ci},{et})"); ei += 1
             who = next((w for a, b, w in speech if a <= t < b), None)
             act = next(([n, k, kind, round(t - st, 4), round(en - st, 4)] for st, en, n, k, kind in acts if st <= t < en), None)
-            page.evaluate(f"__html2mp4.frame({t}, {json.dumps(who)}, {json.dumps(act)})")
+            level = next((lv[min(len(lv) - 1, int((t - m0) * FPS))] for m0, lv in mouth if m0 <= t < m0 + len(lv) / FPS), None) if who is not None else None
+            page.evaluate(f"__html2mp4.frame({t}, {json.dumps(who)}, {json.dumps(act)}, {json.dumps(level)})")
             # CDP ignores the emulated device scale unless the clip carries it explicitly
             shot = cdp.send("Page.captureScreenshot", {"format": "png", "optimizeForSpeed": True, "clip": clip})
             import base64; png = base64.b64decode(shot["data"])
@@ -646,12 +704,13 @@ def render_segment(job):
 
 
 def render_video(html, ids, events, total, work, workers, progress=lambda f: None, size=(1920, 1080), crf=CRF, fast=False,
-                 cancel=None, nice=0, pausable=False, times=None, speech=(), acts=()):
+                 cancel=None, nice=0, pausable=False, times=None, speech=(), acts=(), mouth=(), jaws=None):
     """`speech`: [(start, end, who)] seconds when someone is speaking ("" = the narrator, or the speaker's name): a talking
     character moves only then (a character that is a named speaker only while that speaker talks)."""
     nframes = int(round(total * FPS)); speech = [(round(x[0], 3), round(x[1], 3), x[2] if len(x) > 2 else "") for x in speech]
     acts = [(round(a, 3), round(b, 3), n, k, kind) for a, b, n, k, kind in acts]
-    key = hashlib.sha256(json.dumps([RENDER_VERSION, html.read_text(), ids, events, nframes, FPS, size, crf, fast, times, speech, acts]).encode()).hexdigest()
+    mouth = [(round(m0, 3), lv) for m0, lv in mouth]               # when each sentence starts, and how open the mouth is at each frame of it
+    key = hashlib.sha256(json.dumps([RENDER_VERSION, html.read_text(), ids, events, nframes, FPS, size, crf, fast, times, speech, acts, mouth, jaws]).encode()).hexdigest()
     # each timing (each narrator voice, pace…) keeps its own render, so switching back to an earlier voice reuses its picture
     video = work / f"video-{key[:16]}.mp4"
     if video.exists():
@@ -667,7 +726,7 @@ def render_video(html, ids, events, total, work, workers, progress=lambda f: Non
         q, stop, pause = mgr.Queue(), mgr.Event(), mgr.Event()
         futures = [ex.submit(render_segment, (str(html), ids, events, int(bounds[i]), int(bounds[i + 1]), total,
                                               str(segdir / f"{i:03}.mp4"), q, size, crf, fast, stop, threads, nice,
-                                              pause if pausable else None, times, speech, acts))
+                                              pause if pausable else None, times, speech, acts, mouth, jaws))
                    for i in range(workers)]
         done = 0
         while not all(f.done() for f in futures):
@@ -962,7 +1021,8 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
     step("layout")
     video = render_video(html, ids, events, total, work, workers, step("frames"), cancel=cancel, nice=nice, pausable=pausable,
                          size=QUALITIES[quality], fast=bool(preview_seconds), times=times,
-                         speech=[(t, t + len(a) / TTS_SR, who) for t, a, _, who in clips], acts=[x for x in acts_tl if x[0] < total])
+                         speech=[(t, t + len(a) / TTS_SR, who) for t, a, _, who in clips],
+                         mouth=[(t, mouth_levels(a)) for t, a, _, who in clips], jaws=_jaws(), acts=[x for x in acts_tl if x[0] < total])
     step("audio")
     wav = master_audio(clips, total, music_path, music_level, work)
     step("finish")
