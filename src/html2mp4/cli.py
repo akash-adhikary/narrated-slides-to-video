@@ -50,7 +50,7 @@ class Cancelled(Exception):
 
 class ConversionError(Exception):
     """A problem with the input or settings, with a message meant for the person converting."""
-RENDER_VERSION = 11                     # bump to invalidate cached video renders
+RENDER_VERSION = 12                     # bump to invalidate cached video renders
 
 FPS = 30
 # Output size; the stage is rendered natively at that scale (vector-sharp, never upscaled). 1440p keeps colour detail at
@@ -136,7 +136,7 @@ PAGE_JS = """
     setWordTimes: times => scenes.forEach((s, si) => items[si].forEach(e => {
       const cue = (e.getAttribute('data-cue') || '').split(/\\s+/).map(norm).filter(Boolean);
       if (!cue.length || h2mStarts(e, beats[si]) === 'show') return;          // its beat decides when it shows, not a word
-      if (new Set(items[si].filter(x => x.hasAttribute('data-cue') && x.dataset.c === e.dataset.c).map(x => norm(x.getAttribute('data-cue')))).size < 2) return;
+      if (!h2mByWord(s, e.dataset.c)) return;
       const words = ((times[si] || [])[+e.dataset.c]) || [];
       let at = 0;
       for (let i = 0; i + cue.length <= words.length; i++)

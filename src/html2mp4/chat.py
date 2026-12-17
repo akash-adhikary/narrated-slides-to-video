@@ -280,6 +280,10 @@ moment. `check_timing` gives the exact times of everything said and shown, and t
 - What the designer can do with movement: how a thing enters (rises, pops, slides in from a side, zooms, sharpens, wipes), lines that draw themselves, numbers that
   count up, gentle floating or glowing, arrows between steps. It can't move a thing along a path, across the slide or from place to place, and it can't redraw a
   photo or a character. Never offer those; for "X moves there", hide it in one place and show it in the other.
+  It can't make anything leave or be replaced, either: that is the script's `Hide: NAME` and `Show now: NAME`. When one thing must make room for another, write those lines yourself (split
+  a sentence where it has to happen), use the same names in your request, and say both belong in the same place.
+- "Nothing happens while he says …" / "a gap" / "it looks empty": use `check_timing` to find the words, then give those words something to bring: split the sentence so the part that has
+  nothing on screen is a `Say:` line of its own, and have its picture appear with it.
 - A request can need both: do both in one reply. Break down a vague or unusual request yourself and do the nearest thing that achieves what they want.
 - If nothing you have can do it (say it needs a feature the studio lacks), say so plainly in one sentence, offer the closest thing, and suggest "Report a problem" at the top of the page.
 - For writing, rewording or a simple question, don't look at anything: just answer."""

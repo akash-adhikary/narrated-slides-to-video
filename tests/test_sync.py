@@ -58,3 +58,17 @@ def test_a_narration_label_and_quotes_are_not_read_aloud():
     assert m.slides[0].say == ["It started with frustration.", "Everyone waited."]
     m = script.parse('A title\nScene 1: One\nShe said "yes" and then "no" to it. Then we left.\n')    # quotes inside a sentence stay
     assert m.slides[0].say == ['She said "yes" and then "no" to it.', "Then we left."]
+
+
+def test_a_later_part_of_a_sentence_waits_when_something_is_shown_meanwhile(tmp_path):
+    """ "Over a thousand customers, and a product line": the number comes first, the products on their words. With only a heading up, nothing waits."""
+    T = "Title: T\n## A\nSay: Today we have a thousand customers and a product line too.\n## B\nSay: Today we have a thousand customers and a product line too.\n"; m = script.parse(T)
+    pills = '<div class="card" data-c="0" data-cue="product line"><span class="t-body">One</span></div><div class="card" data-c="0" data-cue="product line" data-d="0.2"><span class="t-body">Two</span></div>'
+    num = '<h2 class="t-heading" data-c="0">A</h2><div data-c="0"><span class="count t-display" style="--to:1000"></span></div>' + pills
+    f = tmp_path / "m.html"; f.write_text(compose.assemble(m, config.brand(), [("a", num), ("b", '<h2 class="t-heading" data-c="0">B</h2>' + pills)], "", motion="calm"))
+    with sync_playwright() as p:
+        b = p.chromium.launch(); pg = b.new_page(); pg.goto(f.as_uri()); pg.evaluate(cli.PAGE_JS, ["s1", "s2"]); pg.evaluate("t => __html2mp4.setWordTimes(t)", [[words(s.say[0])] for s in m.slides])
+        d = pg.evaluate("[...document.querySelectorAll('[data-cue]')].map(e => parseFloat(e.style.getPropertyValue('--d') || 0))")
+        pg.reload(); pg.evaluate("() => { window.__on = 0; const t0 = performance.now(); document.querySelector('#play').click(); (function f(){ if (document.querySelector('#s1 .card.on')) __on = performance.now() - t0; else requestAnimationFrame(f); })(); }")
+        pg.wait_for_function("__on > 0", timeout=20000); on = pg.evaluate("__on"); b.close()
+    assert d[0] == pytest.approx(8 * 0.4 - 0.25) and d[1] == pytest.approx(8 * 0.4 - 0.05) and d[2] == 0 and on > 1500

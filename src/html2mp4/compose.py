@@ -310,6 +310,17 @@ function h2mBeats(id){
   });
   return out;
 }
+// Do the things a sentence brings wait for their words? Yes when it names several in turn, or when something else is already shown as it starts (a big
+// number, then "and a product line…"). A sentence whose only graphic has a word shows it at once: waiting would leave the screen empty.
+function h2mByWord(slide, c){
+  var norm = function(w){ return w.toLowerCase().replace(/[^a-z0-9]+/g, ''); }, seen = {}, n = 0, other = false;
+  [].forEach.call(slide.querySelectorAll('[data-c="' + c + '"]'), function(e){
+    var q = e.getAttribute('data-cue'); if (q) { q = norm(q); if (!seen[q]) { seen[q] = 1; n++; } return; }
+    if (e.hasAttribute('data-beat') || e.matches('h1,h2,.t-heading,.t-title,.t-eyebrow,.t-display:not(.count)') || e.closest('[data-cue]') || e.querySelector('[data-speaker]') || e.hasAttribute('data-speaker')) return;
+    other = true;                                  // (a heading or a character on its own isn't something to look at meanwhile)
+  });
+  return n > 1 || (n === 1 && other);
+}
 function h2mStarts(e, beats){ var k = e.getAttribute('data-beat'); if (!k) return ''; for (var i = 0; i < beats.length; i++) if (beats[i].key === k && beats[i].op !== 'highlight') return beats[i].op; return ''; }
 function h2mPlace(e, beats, ci, done){          // is it on screen at sentence `ci`, once `done` of the slide's beats have happened?
   var on = +e.getAttribute('data-c') <= ci, k = e.getAttribute('data-beat'), hi = false, last = '';
@@ -468,8 +479,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
   // A sentence that brings one graphic shows it as the sentence starts. Only a sentence that names several things in turn
   // ("easy, medium and hard") reveals each on its word. (The video follows the same rule.)
   function listed(si, ci){                        // several different cue phrases in one sentence (two parts of one graphic sharing a cue are one thing)
-    var seen = {}; [].forEach.call(document.getElementById(scenes[si].id).querySelectorAll('[data-cue]'), function(e){ if (+e.dataset.c === ci) seen[norm(e.getAttribute('data-cue'))] = 1; });
-    return Object.keys(seen).length > 1;
+    return h2mByWord(document.getElementById(scenes[si].id), ci);
   }
   function showStep(live){
     var si = flat[pos][0], ci = flat[pos][1], text = flat[pos][2], many = listed(si, ci); cued = [];
