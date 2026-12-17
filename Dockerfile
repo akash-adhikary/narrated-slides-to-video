@@ -21,10 +21,11 @@ RUN useradd --create-home --uid 1000 studio && mkdir -p /data /opt/models && cho
 WORKDIR /app
 
 # 1. Python dependencies. PyTorch from its CPU-only index (no GPU here, and far smaller).
-COPY pyproject.toml ./
-RUN pip install torch --index-url https://download.pytorch.org/whl/cpu \
+#    docker/constraints.txt fixes every version, so a new release of a library can't break a build.
+COPY pyproject.toml docker/constraints.txt ./
+RUN pip install torch -c constraints.txt --index-url https://download.pytorch.org/whl/cpu \
  && python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']))" > /tmp/requirements.txt \
- && pip install -r /tmp/requirements.txt \
+ && pip install -r /tmp/requirements.txt -c constraints.txt \
  && rm /tmp/requirements.txt
 
 # 2. Headless Chromium (all the Studio uses) and the system libraries it needs, for recording the slides
