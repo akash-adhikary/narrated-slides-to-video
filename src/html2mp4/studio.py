@@ -391,7 +391,7 @@ def create_job(req: JobRequest, kind: str = "video"):
     sig = video_signature(text, req, music_arg)
     if kind == "video":                                     # this exact video was made already (and is still there): show it, nothing to redo
         for other in sorted(jobs.values(), key=lambda o: -o["created"]):
-            if other.get("kind") != "preview" and other.get("sig") == sig and other["status"] == "done" and not other.get("voice_note") and all(pathlib.Path(f).exists() for f in (other.get("files") or {"x": "/nonexistent"}).values()):
+            if other.get("kind") != "preview" and other.get("sig") == sig and other["status"] == "done" and not other.get("voice_note") and not voice_replaced(other) and all(pathlib.Path(f).exists() for f in (other.get("files") or {"x": "/nonexistent"}).values()):
                 return {**public(other), "reused": True}
     words = sum(len(c.split()) for s in cli.load_scenes(text) for c in s["chunks"])
     jid = uuid.uuid4().hex[:10]
@@ -408,6 +408,17 @@ def create_job(req: JobRequest, kind: str = "video"):
             if other.get("kind") == "preview" and other["id"] != jid: cancel_job(other["id"])
     save_jobs(); queues[kind].put(jid)
     return public(jobs[jid])
+
+
+def voice_replaced(job):
+    """Was a finished video made with recordings that have been voiced again since, or that turned out to be damaged? Then the same request makes a
+    better video, so it isn't "already made". (A video keeps copies of its recordings in its package.)"""
+    d = pathlib.Path(job.get("folder") or "/nonexistent") / "narration"
+    for f in d.glob("*.wav") if d.exists() else []:
+        now = cli.CACHE / "tts" / f.name
+        if now.exists() and now.read_bytes() != f.read_bytes(): return True
+        if f.name.startswith("gq-") and cli._damaged(str(f), f.stat().st_mtime): return True
+    return False
 
 
 def video_signature(text, req, music_arg):

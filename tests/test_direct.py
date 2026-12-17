@@ -101,3 +101,13 @@ def test_a_damaged_recording_saved_earlier_is_voiced_again(tmp_path):
     for x in [*parts, j := cli.clip_path(t, "gq:hannah", 0.9, tmp_path)]: sf.write(x, np.random.default_rng(4).normal(0, 0.1, 48000), cli.TTS_SR); x.with_suffix(".json").write_text(json.dumps([]))
     a = np.random.default_rng(4).normal(0, 0.1, 96000); a[9000:15000] = 0; a[50000:56000] = 0; sf.write(j, a, cli.TTS_SR); assert not cli._needs(t, "gq:hannah", 0.9, tmp_path, None, False)      # our own pauses
     sf.write(parts[1], _broken(), cli.TTS_SR); assert cli._needs(t, "gq:hannah", 0.9, tmp_path, None, False)
+
+
+def test_a_video_made_with_recordings_replaced_since_is_not_already_made(tmp_path, monkeypatch):
+    import soundfile as sf
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "c"); (tmp_path / "c" / "tts").mkdir(parents=True); (tmp_path / "v" / "narration").mkdir(parents=True); job = {"folder": str(tmp_path / "v")}
+    good = np.random.default_rng(5).normal(0, 0.1, 48000); kept, now = tmp_path / "v" / "narration" / "gq-hannah_1.wav", tmp_path / "c" / "tts" / "gq-hannah_1.wav"
+    sf.write(kept, good, cli.TTS_SR); assert not studio.voice_replaced(job) and not studio.voice_replaced({})
+    sf.write(now, good, cli.TTS_SR); assert not studio.voice_replaced(job)
+    sf.write(now, good * 0.5, cli.TTS_SR); assert studio.voice_replaced(job)
+    now.unlink(); sf.write(kept.with_name("gq-hannah_2.wav"), _broken(), cli.TTS_SR); assert studio.voice_replaced(job)
