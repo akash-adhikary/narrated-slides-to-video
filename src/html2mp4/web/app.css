@@ -936,3 +936,10 @@ body[data-viewing] .script-editor{opacity:.8}
 .hear{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);font-size:13.5px}.hear[hidden]{display:none}
 .hear audio{flex:1;min-width:220px;height:36px}.hear .err{color:var(--err)}
 .script-editor .ss{font-weight:700;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
+
+/* Groq: the one-time terms, and the backup key */
+.gq-terms{margin:10px 0;padding:12px 14px;border-radius:12px;background:#fff3e0;color:#7a4600;font-size:13.5px;line-height:1.5}.gq-terms[hidden]{display:none}
+.gq-help{margin:8px 0;font-size:13.5px}.gq-help summary{cursor:pointer;color:var(--accent)}.gq-help ol{margin:8px 0 0 20px;line-height:1.6}
+.sub-h small{font-weight:500;color:var(--muted);font-size:12.5px;margin-left:6px}
+.gb-limit{display:inline-flex;align-items:center;gap:4px;font-size:13.5px;color:var(--ink-2)}.gb-limit input{width:76px;height:32px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--surface-2);font:13.5px var(--font);color:var(--ink)}
+.gq-terms a,.gq-help a{color:var(--accent);font-weight:600}

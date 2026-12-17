@@ -289,6 +289,30 @@ def clear_groq_key():
     data = load(); data.pop("groq_api_key", None); save(data)
 
 
+# A second Groq key, from a paid account: used only when the first has nothing left for now. It has its own monthly limit, as it costs someone money.
+BACKUP_LIMIT = 5.0
+
+
+def groq_backup_key(): return load().get("groq_backup_key") or None
+
+
+def groq_backup():
+    """What the Settings page shows about it (never the key)."""
+    d = load(); key = d.get("groq_backup_key")
+    return {"set": bool(key), "masked": f"{key[:4]}…{key[-4:]}" if key else None, "limit": float(d.get("groq_backup_limit", BACKUP_LIMIT))}
+
+
+def set_groq_backup(key=None, limit=None):
+    data = load()
+    if key is not None: data["groq_backup_key"] = key.strip()
+    if limit is not None: data["groq_backup_limit"] = round(float(limit), 2)
+    save(data)
+
+
+def clear_groq_backup():
+    data = load(); data.pop("groq_backup_key", None); save(data)
+
+
 def set_narrator_voice(voice):
     data = load(); data["narrator_voice"] = voice; save(data)
 

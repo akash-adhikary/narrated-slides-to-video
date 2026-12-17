@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **A backup Groq key** (Settings > Voice), for a paid account. It takes over only when the first key has nothing left, with the same voice, so a video isn't interrupted. It has its own monthly limit ($5 to start with), and Usage shows what it has cost.
+- **Groq's one-time voice terms are checked when a key is saved or tested.** If they still have to be accepted, the page says so and links to the right place.
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

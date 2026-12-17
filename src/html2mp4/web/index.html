@@ -363,7 +363,22 @@ Note: three cards, left to right</pre>
     <div class="key-actions"><button class="link" id="gqKeyTest" type="button">Test connection</button><button class="link" id="gqKeyRemove" type="button">Remove saved key</button>
       <a class="link" href="https://console.groq.com/keys" target="_blank" rel="noopener">Get a key</a></div>
     <p class="fine">Groq speaks with Canopy Labs' Orpheus: six expressive English voices that act on tone markers such as <code>[excited]</code>.
-      The first time, accept the Orpheus terms once in Groq's playground. Long sentences are voiced in parts and joined.</p>
+      Long sentences are voiced in parts and joined.</p>
+    <div class="gq-terms" id="gqTerms" role="status" hidden></div>
+    <details class="gq-help"><summary>First time with Groq? Accept the voice's terms (once per account)</summary>
+      <ol><li>Open <a href="https://console.groq.com/playground?model=canopylabs/orpheus-v1-english" target="_blank" rel="noopener">the Orpheus voice in Groq's playground</a>, signed in to the account the key belongs to.</li>
+        <li>Groq shows a notice that the model's terms need accepting. Read them and accept. In a team account, an admin has to do it.</li>
+        <li>Come back here and press <b>Test connection</b>.</li></ol></details>
+    <h3 class="sub-h">Groq backup key <small>optional</small></h3>
+    <div class="key-status" id="gbKeyStatus">Checking…</div>
+    <form class="key-form" id="gbKeyForm" autocomplete="off">
+      <input type="password" id="gbKeyInput" placeholder="Paste a key from a paid Groq account (gsk_…)" spellcheck="false" aria-label="Groq backup key">
+      <button class="btn sm" id="gbKeySave" type="submit">Save and verify</button>
+    </form>
+    <div class="key-actions" id="gbActions"><label class="gb-limit">At most $<input type="number" id="gbLimit" min="0.1" max="1000" step="0.5" inputmode="decimal" aria-label="Most the backup key may cost a month, in dollars"> a month</label>
+      <button class="link" id="gbKeyTest" type="button">Test connection</button><button class="link" id="gbKeyRemove" type="button">Remove backup key</button></div>
+    <p class="fine">Used only when the key above has nothing left, with the same voice, so a video isn't interrupted. It's for a <b>paid</b> account: yours, or one whose owner
+      agreed to you using it (they pay, about 7 cents for a three-minute video). Groq doesn't allow extra free accounts to get past its limits, and keys from one account share one allowance.</p>
     <p class="fine">The keys are stored on this computer only, like the Anthropic key. When a module is voiced with ElevenLabs or Google, its narration text is
       sent to that service; each sentence is voiced once and kept, so replaying or re-rendering costs nothing. If ElevenLabs can't be reached
       or credits run out, the voice on this computer (Kokoro) is used instead, so a video is never stuck.

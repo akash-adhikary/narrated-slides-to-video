@@ -27,9 +27,19 @@ class GroqVoiceError(VoiceServiceError):
     """Groq couldn't voice a sentence."""
 
 
-def key():
+TERMS_URL = "https://console.groq.com/playground?model=canopylabs/orpheus-v1-english"
+_RESTING = {}                                   # a key that has nothing left for now -> when to try it again
+
+
+def first_key():
     from html2mp4 import config
     return config.groq_key() or os.environ.get("GROQ_API_KEY") or None
+
+
+def key():
+    """A key to use, or None when Groq isn't set up: the first one, else the backup."""
+    from html2mp4 import config
+    return first_key() or config.groq_backup_key()
 
 
 def voices(): return [{"id": v, "name": v.title(), "desc": d} for v, d in VOICES.items()]
@@ -45,7 +55,8 @@ def _request(path, body=None, api_key=None, timeout=60, raw=False):
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=tls()) as r:
             data = r.read()
-            try: usage.note_groq(r.headers)                                # what's left, as Groq reports it with every answer
+            try:
+                if k == first_key(): usage.note_groq(r.headers)                                # what's left, as Groq reports it with every answer
             except Exception: pass                                         # noqa: BLE001
             return data if raw else json.loads(data)
     except urllib.error.HTTPError as e:
@@ -55,12 +66,12 @@ def _request(path, body=None, api_key=None, timeout=60, raw=False):
         if e.code == 401 or code == "invalid_api_key":
             raise GroqVoiceError("Groq didn't accept the API key. Check it in Settings → Voice (a key from console.groq.com).", fatal=True)
         if "terms" in msg.lower() or code == "model_terms_required":
-            raise GroqVoiceError("Groq needs the Orpheus voice's terms accepted once: open console.groq.com/playground?model=canopylabs/orpheus-v1-english "
+            raise GroqVoiceError("Groq needs the Orpheus voice's terms accepted once for this account: open console.groq.com/playground?model=canopylabs/orpheus-v1-english "
                                  "and accept them, then try again.", fatal=True)
         if e.code == 429:
             wait = float(e.headers.get("retry-after") or 0) or (float(m.group(1)) if (m := re.search(r"try again in ([\d.]+)s", msg)) else 15.0)
             daily = "per day" in msg.lower() or "(rpd)" in msg.lower() or "(tpd)" in msg.lower()
-            if daily: usage.used_up("groq")
+            if daily and k == first_key(): usage.used_up("groq")
             raise GroqVoiceError("Groq's free allowance for today is used up." if daily else "Groq asked to slow down (too many requests a minute).",
                                  fatal=daily) from _Wait(wait)
         raise GroqVoiceError(f"Groq returned an error ({e.code}{': ' + msg[:160] if msg else ''}).", fatal=e.code == 403)
@@ -103,11 +114,36 @@ def together(lines):
     return " ".join(out)
 
 
+def terms_accepted(api_key):
+    """Can this key's account use the voice? True, or False when its one-time terms still have to be accepted. None: it couldn't be told (the
+    allowance is used up, offline). It says one word, as Groq has no other way to ask."""
+    try: _request("/audio/speech", {"model": MODEL, "voice": DEFAULT_VOICE, "input": "Hi.", "response_format": "wav"}, api_key=api_key, timeout=40, raw=True); return True
+    except GroqVoiceError as e: return False if "terms" in str(e) else None
+
+
+def _speech(body):
+    """The sound of one request, with the first key; with the backup when the first has nothing left today, or can't be used. The voice is the same, so
+    nobody hears the change. The first key is tried again after a while, as its requests come back through the day."""
+    from html2mp4 import config
+    first, backup = first_key(), config.groq_backup_key(); problem = None
+    if first and not (backup and _RESTING.get(first, 0) > time.time()):
+        try: return _request("/audio/speech", body, timeout=90, raw=True, **({"api_key": first} if backup else {}))
+        except GroqVoiceError as e:
+            if not backup or not e.fatal: raise
+            problem = e; _RESTING[first] = time.time() + max(300.0, min(1800.0, getattr(e.__cause__, "seconds", 900.0)))
+            print(f"[html2mp4] Groq: {e} Carrying on with the backup key.", flush=True)
+    if not backup: return _request("/audio/speech", body, timeout=90, raw=True)                     # (says that no key is set)
+    limit = config.groq_backup()["limit"]
+    if usage.backup_spent() + len(body["input"]) * usage.GROQ_PER_LETTER > limit:
+        raise GroqVoiceError(f"Groq's free allowance is used up for now, and the backup key has reached its ${limit:.2f} limit for this month (Settings → Voice).", fatal=True) from problem
+    data = _request("/audio/speech", body, api_key=backup, timeout=90, raw=True); usage.count_backup(len(body["input"])); return data
+
+
 def _say(text, voice):
     body = {"model": MODEL, "voice": voice, "input": text, "response_format": "wav"}
     for attempt in range(5):
         try:
-            data = _request("/audio/speech", body, timeout=90, raw=True)
+            data = _speech(body)
             break
         except GroqVoiceError as e:
             if e.fatal or attempt == 4: raise

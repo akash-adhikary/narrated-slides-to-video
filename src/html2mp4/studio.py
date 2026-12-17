@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, usage, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -600,7 +600,7 @@ def voice_settings():
     return {"elevenlabs_key": config.elevenlabs_key_status(), "narrator": config.narrator_voice(), "chosen": config.chosen_voice(),
             "model": config.elevenlabs_model(), "models": [{"id": k, "name": n, "desc": d} for k, (n, d) in elevenlabs.MODELS.items()],
             "voices": voice_options(),
-            "google_key": config.google_key_status(), "google_model": config.google_model(), "groq_key": config.groq_key_status(),
+            "google_key": config.google_key_status(), "google_model": config.google_model(), "groq_key": config.groq_key_status(), "groq_backup": config.groq_backup() | {"spent": round(usage.backup_spent(), 2)},
             "google_models": [{"id": m, "name": googlevoice.MODELS.get(m, (m.replace("-preview-tts", "").replace("gemini-", "Gemini "),))[0],
                                "desc": googlevoice.MODELS.get(m, ("", "A Gemini voice model"))[1]} for m in config.google_models()]}
 
@@ -630,16 +630,44 @@ def put_groq_key(body: KeyIn):
     if not re.fullmatch(r"[A-Za-z0-9_.\-]{30,200}", key): raise HTTPException(400, "That doesn't look like a Groq API key (console.groq.com → API keys; it starts with gsk_).")
     try: acct = groqvoice.account(key)
     except groqvoice.GroqVoiceError as e: raise HTTPException(400, str(e))
-    config.set_groq_key(key)
-    return voice_settings() | {"account": acct}
+    config.set_groq_key(key); groqvoice._RESTING.clear()
+    return voice_settings() | {"account": acct, "terms": groqvoice.terms_accepted(key), "terms_url": groqvoice.TERMS_URL}
 
 
 @app.post("/api/settings/groq-key/test")
-def test_groq_key():
-    if not groqvoice.key(): raise HTTPException(400, "No Groq key is set yet. Paste one above.")
-    try: acct = groqvoice.account()
+def test_groq_key(backup: bool = False):
+    key = config.groq_backup_key() if backup else groqvoice.first_key()
+    if not key: raise HTTPException(400, "No Groq key is set yet. Paste one above.")
+    try: acct = groqvoice.account(key)
     except groqvoice.GroqVoiceError as e: raise HTTPException(400, str(e))
-    return {"ok": True, "account": acct}
+    return {"ok": True, "account": acct, "terms": groqvoice.terms_accepted(key), "terms_url": groqvoice.TERMS_URL}
+
+
+class BackupIn(BaseModel):
+    key: str | None = None
+    limit: float | None = None
+
+
+@app.put("/api/settings/groq-backup")
+def put_groq_backup(body: BackupIn):
+    """A second Groq key, from a paid account, for when the first has nothing left, and what it may cost a month."""
+    if body.limit is not None and not 0.1 <= body.limit <= 1000: raise HTTPException(400, "Choose a limit between $0.10 and $1,000 a month.")
+    out = {}
+    if body.key is not None:
+        key = body.key.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]{30,200}", key): raise HTTPException(400, "That doesn't look like a Groq API key (it starts with gsk_).")
+        if key == groqvoice.first_key(): raise HTTPException(400, "That's the same key as the one above. The backup has to come from another, paid account.")
+        try: acct = groqvoice.account(key)
+        except groqvoice.GroqVoiceError as e: raise HTTPException(400, str(e))
+        out = {"account": acct, "terms": groqvoice.terms_accepted(key), "terms_url": groqvoice.TERMS_URL}
+    config.set_groq_backup(body.key, body.limit)
+    return voice_settings() | out
+
+
+@app.delete("/api/settings/groq-backup")
+def delete_groq_backup():
+    config.clear_groq_backup()
+    return voice_settings()
 
 
 @app.delete("/api/settings/groq-key")

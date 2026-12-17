@@ -308,6 +308,9 @@ function showVoice(v){
     : `Using <code>GROQ_API_KEY</code> from this computer's environment (<code>${esc(q.masked)}</code>).`;
   $("#gqKeyRemove").hidden = !(q.set && q.source === "settings");
   $("#gqKeyTest").hidden = !q.set;
+  const gb = v.groq_backup; $("#gbKeyStatus").className = "key-status" + (gb.set ? " ok" : "");
+  $("#gbKeyStatus").innerHTML = gb.set ? `Saved key <code>${esc(gb.masked)}</code> · about $${gb.spent.toFixed(2)} of $${gb.limit.toFixed(2)} used this month` : "No backup key. When Groq's allowance runs out, another voice takes over.";
+  $("#gbActions").hidden = !gb.set; $("#gbLimit").value = gb.limit;
   if (v.narrator.startsWith("gq:")) $("#nvNote").textContent = "A Groq (Orpheus) voice: expressive, acts on tone markers. Each sentence is voiced once, then kept.";
   $("#voiceOrder").hidden = [k.set, g.set, q.set].filter(Boolean).length < 2;
 }
@@ -367,6 +370,30 @@ $("#ggKeyRemove").addEventListener("click", async () => {
   if(!confirm("Remove the saved Google key from this computer?")) return;
   showVoice(await api("/api/settings/google-key", {method: "DELETE"})); toast("Saved key removed");
 });
+// Groq voices nothing until its voice's terms are accepted, once for each account: say so, with the way there
+function groqTerms(r, which, saved){
+  const el = $("#gqTerms"); el.hidden = r.terms !== false;
+  if(r.terms === false){ el.innerHTML = `<b>One more step for ${which}.</b> Groq won't make any sound until the Orpheus terms are accepted for that account. <a href="${esc(r.terms_url)}" target="_blank" rel="noopener">Open Groq and accept them</a>, then press Test connection.`; el.scrollIntoView({block: "center", behavior: "smooth"}); return; }
+  toast(r.terms === null ? `${saved} Groq's voice couldn't be tried just now (its allowance may be used up).` : `${saved} Groq's voice works.`);
+}
+$("#gbKeyForm").addEventListener("submit", async e => {
+  e.preventDefault(); const key = $("#gbKeyInput").value.trim(); if(!key){ toast("Paste a key first"); return; }
+  $("#gbKeySave").disabled = true; $("#gbKeySave").textContent = "Verifying…";
+  try{ const r = await api("/api/settings/groq-backup", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key})}); showVoice(r); $("#gbKeyInput").value = ""; groqTerms(r, "the backup key", "Backup key saved."); }
+  catch(err){ toast(err.message); }
+  finally{ $("#gbKeySave").disabled = false; $("#gbKeySave").textContent = "Save and verify"; }
+});
+$("#gbLimit").addEventListener("change", async e => {
+  try{ showVoice(await api("/api/settings/groq-backup", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({limit: parseFloat(e.target.value) || 0})})); toast("Limit saved"); }catch(err){ toast(err.message); }
+});
+$("#gbKeyTest").addEventListener("click", async e => {
+  const b = e.currentTarget; b.textContent = "Testing…";
+  try{ groqTerms(await api("/api/settings/groq-key/test?backup=true", {method: "POST"}), "the backup key", "Connected."); }catch(err){ toast(err.message); }finally{ b.textContent = "Test connection"; }
+});
+$("#gbKeyRemove").addEventListener("click", async () => {
+  if(!confirm("Remove the backup Groq key from this computer?")) return;
+  showVoice(await api("/api/settings/groq-backup", {method: "DELETE"})); toast("Backup key removed");
+});
 $("#gqKeyForm").addEventListener("submit", async e => {
   e.preventDefault();
   const key = $("#gqKeyInput").value.trim();
@@ -375,13 +402,13 @@ $("#gqKeyForm").addEventListener("submit", async e => {
   try{
     const r = await api("/api/settings/groq-key", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key})});
     showVoice(r); $("#gqKeyInput").value = "";
-    toast(r.account && r.account.voice_model === false ? "Key saved. This key doesn't list the Orpheus voice yet; accept its terms in Groq's playground." : "Key saved and verified. Groq's voices are in the list above.");
+    groqTerms(r, "this key", "Key saved.");
   }catch(err){ toast(err.message); }
   finally{ $("#gqKeySave").disabled = false; $("#gqKeySave").textContent = "Save and verify"; }
 });
 $("#gqKeyTest").addEventListener("click", async () => {
   $("#gqKeyTest").textContent = "Testing…";
-  try{ await api("/api/settings/groq-key/test", {method: "POST"}); toast("Connected to Groq"); }
+  try{ groqTerms(await api("/api/settings/groq-key/test", {method: "POST"}), "this key", "Connected."); }
   catch(err){ toast(err.message); }
   finally{ $("#gqKeyTest").textContent = "Test connection"; }
 });

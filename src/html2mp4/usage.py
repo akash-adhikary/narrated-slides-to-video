@@ -53,6 +53,22 @@ def duration(text):
     return total if found else None
 
 
+GROQ_PER_LETTER = 22 / 1e6                    # Orpheus on a paid Groq account: US$ per character
+
+
+def backup_spent():
+    """What the backup Groq key has cost this month, as the Studio reckons it."""
+    b = _load().get("groq_backup", {}); return b.get("spent", 0.0) if b.get("month") == dt.date.today().strftime("%Y-%m") else 0.0
+
+
+def count_backup(letters):
+    """Narration voiced with the backup Groq key."""
+    with LOCK:
+        d = _load(); b = d.setdefault("groq_backup", {}); month = dt.date.today().strftime("%Y-%m")
+        if b.get("month") != month: b.update(month=month, spent=0.0, requests=0)
+        b["spent"] = round(b.get("spent", 0) + letters * GROQ_PER_LETTER, 6); b["requests"] = b.get("requests", 0) + 1; b["at"] = time.time(); _save(d)
+
+
 def note_groq(headers):
     """The limits Groq sent with an answer."""
     h = {k.lower(): v for k, v in dict(headers or {}).items()}
@@ -108,6 +124,13 @@ def summary():
         row.update(headline="Shown after the next use", detail="Groq reports what's left with every answer.", note="")
     if q.get("used_up_at") and now - q["used_up_at"] < 3600: row["note"] = "Groq said today's allowance was used up " + _ago(now - q["used_up_at"]) + ". " + row["note"]
     out.append(row)
+
+    b = config.groq_backup()
+    if b["set"]:
+        spent, u = backup_spent(), d.get("groq_backup", {}); fresh = u.get("month") == dt.date.today().strftime("%Y-%m")
+        out.append({"service": "Groq (backup key)", "set": True, "left": None, "limit": None, "resets_at": None, "headline": f"About ${spent:.2f} of ${b['limit']:.2f} used this month",
+                    "detail": f"{u.get('requests', 0) if fresh else 0} requests, only when the first key had nothing left." + (f" Last used {_ago(now - u['at'])}." if fresh and u.get("at") else ""),
+                    "note": "The Studio's own reckoning, at Groq's paid price ($22 per million characters). The account's owner sees the real bill at console.groq.com."})
 
     row = {"service": "ElevenLabs", "set": bool(elevenlabs.key()), "left": None, "limit": None, "resets_at": None}
     if row["set"]:
