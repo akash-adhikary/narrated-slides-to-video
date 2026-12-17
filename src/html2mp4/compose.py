@@ -454,6 +454,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
       if (i >= list.length) { then(); return; }
       if (!list[i][0]) {                             // a beat of the slide: something shows, leaves or is highlighted, or a silence
         var op = list[i][1].split(':')[0], secs = op === 'wait' ? parseFloat(list[i][1].slice(5)) || 0 : BEAT_SECONDS[op] || 0; i++;
+        if (/^(show|hide)$/.test(op) && i < list.length && !list[i][0] && list[i][1].split(':')[0] === op) secs = 0.12;     // several at once: almost together (as in the video)
         if (op !== 'wait') place(si, tail ? ci : Math.max(0, ci - 1), ++done);
         timers.push(setTimeout(next, secs * 1000 / rate)); return;
       }

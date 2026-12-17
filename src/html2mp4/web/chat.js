@@ -111,9 +111,11 @@ function card(i, idx){
   const busy = i.running, finished = i.done || i.failed;
   const status = i.undone ? "Undone. Your script is back as it was." : busy ? `<span class="spin"></span>${esc(i.state || "Starting…")}` : i.done ? `✓ ${esc(i.done)}` : i.failed ? esc(i.failed) : "";
   const go = designed() ? "Apply to slides" : "Design slides";
+  const n = i.redesigns, cost = !designed() || n === undefined || i.undone || busy || finished ? "" : n === null ? "Applying this redesigns all the slides."
+    : n.length ? `Applying this redesigns ${n.length === 1 ? "1 slide" : n.length + " slides"}: ${n.map(slideTitle).join(", ")}.` : "Applying this is free: no slide is redesigned.";
   const acts = i.undone || busy || i.done ? "" : `<div class="acts"><button type="button" class="go" data-act="apply">${i.failed ? "Try again" : go}</button>${i.before != null && !i.failed ? `<button type="button" data-act="undo">Undo</button>` : ""}</div>`;
   return `<div class="ai-card" data-i="${idx}"><h5>${SPARK.replace("<svg", '<svg stroke="none" fill="currentColor"')}${title}</h5><ul>${scriptRows}${lookRows}</ul>
-    ${status ? `<div class="quiet${i.failed ? " bad" : ""}">${status}</div>` : ""}${acts}</div>`;
+    ${status ? `<div class="quiet${i.failed ? " bad" : ""}">${status}</div>` : ""}${cost ? `<div class="quiet">${esc(cost)}</div>` : ""}${acts}</div>`;
 }
 function render(){
   const log = aiEl.log, atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80 || !log.children.length;
@@ -211,7 +213,7 @@ async function sendMessage(text){
     if(r.media && r.media.length){ C.items.push({kind: "media", media: r.media}); if(typeof loadMedia === "function") loadMedia(); }
     const auto = C.auto && designed() && here;
     if((r.script && here) || r.visual_requests.length){
-      const c = {kind: "update", changes: r.changes, summary: r.summary, requests: r.visual_requests, before};
+      const c = {kind: "update", changes: r.changes, summary: r.summary, requests: r.visual_requests, redesigns: r.redesigns, before};
       C.items.push(c);
       if(auto) setTimeout(() => applyCard(c), 0);
     }

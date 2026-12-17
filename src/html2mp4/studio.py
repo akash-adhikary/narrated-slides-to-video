@@ -1110,6 +1110,9 @@ def run_chat(job, body, designed, slides, module=None):
         if res.get("image_ops"):
             job.update(reply=res["reply"], stage="Editing images…")
             res["media"], c = run_image_ops(job, res["image_ops"]); res["cost"] = round(res["cost"] + c, 4)
+        if p and (res.get("script") or res.get("visual_requests")):           # what pressing Apply will really redesign, whatever the reply says
+            try: res["redesigns"] = redesigned_by(p["script"], res.get("script") or body.script, res.get("visual_requests") or [])
+            except script.ScriptError: pass
         turn.update({k: res.get(k) for k in ("reply", "summary", "visual_requests", "cost") if res.get(k)}, **({"new_script": res["script"]} if res.get("script") else {}))
         job.update(status="done", result=res, reply=res["reply"])
     except ai.AIError as e:
@@ -1882,6 +1885,12 @@ def align_slides(old_text, new_text):
 def changed_slides(old_text, new_text):
     """Slide ids whose script changed (or are new), so only those are redesigned after an edit."""
     return [i for i in align_slides(old_text, new_text)[1] if i != "s0"]
+
+
+def redesigned_by(old_text, new_text, requests):
+    """The slides a script edit and visual requests redesign when applied; None means all of them."""
+    if any(not r.get("slides") for r in requests): return None
+    return sorted({*changed_slides(old_text, new_text), *(i for r in requests for i in r["slides"] if i != "s0")}, key=lambda x: int(x[1:]))
 
 
 def edit_note(old_text, new_text, ids, remap=None):

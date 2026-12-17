@@ -119,3 +119,20 @@ def test_a_shared_module_brings_its_pictures(tmp_path, monkeypatch):
     page = f'<img class="x" src="{u}" alt="The founders" data-asset="co-founders-photo" draggable="false"><img src="{u}" data-asset="../evil">'
     got = media.adopt_from_page(page, ["Co-founders photo"])
     assert [(i["id"], i["name"], i["description"]) for i in got] == [("co-founders-photo", "Co-founders photo", "The founders")] and media.adopt_from_page(page) == []
+
+
+def test_things_hidden_in_a_row_leave_together(tmp_path):
+    from html2mp4 import cli, compose, config, script
+    import numpy as np
+    m = script.parse("Title: T\n## A\nSay: One.\nHide: photo a\nHide: photo b\nHide: photo c\nShow now: the map\nSay: Two.\n")
+    scenes = cli.load_scenes(compose.basic_module(m, config.brand()))
+    secs = [x[3] for s in scenes for lst in (s.get("acts") or {}).values() for x in lst]
+    assert secs == [0.12, 0.12, 0.5, 0.5]                              # the last one leaves before the map comes
+
+
+def test_what_applying_redesigns_is_worked_out_from_the_script():
+    from html2mp4 import studio
+    a = "Title: T\n## A\nSay: One.\nShow now: the map\nSay: Two.\n## B\nSay: Three.\n"
+    assert studio.redesigned_by(a, a.replace("Show now: the map\nSay: Two.", "Say: Two.\nShow now: the map"), []) == []      # moved: free
+    assert studio.redesigned_by(a, a.replace("Say: Three.", "Say: Three.\nShow now: a quote"), []) == ["s2"]                 # a new name isn't
+    assert studio.redesigned_by(a, a, [{"slides": ["s1"], "request": "x"}]) == ["s1"] and studio.redesigned_by(a, a, [{"slides": [], "request": "x"}]) is None

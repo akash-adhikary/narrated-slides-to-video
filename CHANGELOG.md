@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
 - **`Voice: Spotter = same, pitch +2, pace 1.1`** changes a character's own voice a little. The assistant uses it, instead of swapping the voice for another one.
 
 ### Fixed
+- **The assistant could say "no redesign needed" when there was one.** The card under its reply now says which slides Apply will redesign, worked out from the script itself.
+- **Several things shown or hidden in a row** now go almost together, instead of half a second apart each.
 - **Something tied to words later in a sentence could appear too early.** "Over a thousand customers, and a product line…" showed the products with the number, then nothing for seconds. When a sentence already shows something as it starts, the rest now waits for its words. A sentence with a single graphic still shows it at once.
 - **Some Groq sentences stuttered, as if the line was breaking up.** Groq sometimes sends a recording with up to half of its sound replaced by silence, in small pieces. Every recording is now checked and a damaged one is asked for again; damaged ones saved earlier are voiced again the next time they're needed.
 - **A sentence could come back from an online voice so soft that it was lost under the music.** Sentences are now at an even loudness, keeping the small differences a feeling makes.

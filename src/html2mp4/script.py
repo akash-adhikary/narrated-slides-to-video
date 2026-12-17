@@ -87,6 +87,7 @@ MARKER = re.compile(r"^(title|subtitle|say|show|note|hold|image|map|feel)\s*:\s*
 # and a [pause 2s] on a line of its own is a silence there. They are kept with what characters do between sentences (`acts`), with no "who".
 BEAT = re.compile(r"^(show now|hide|highlight)\s*:\s*(.*)$", re.I)
 BEAT_SECONDS = {"show": 0.5, "hide": 0.5, "highlight": 0.3}
+BEAT_TOGETHER = 0.12                    # several things shown (or hidden) one after another, with nothing in between, go almost together
 
 
 def beat_key(name):
