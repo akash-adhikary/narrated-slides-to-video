@@ -66,6 +66,14 @@ const mdDrop = $("#mdDrop");
 ["dragleave", "drop"].forEach(ev => mdDrop.addEventListener(ev, () => mdDrop.classList.remove("over")));
 mdDrop.addEventListener("drop", async e => { e.preventDefault(); if(e.dataTransfer.files.length){ try{ await uploadImages(e.dataTransfer.files); toast("Added"); }catch(err){ toast(err.message); } } });
 
+$("#mdDraw").addEventListener("click", async () => {
+  const what = prompt("What should Claude draw? For example: a shield with a tick, for trust"); if(!what || !what.trim()) return;
+  const b = $("#mdDraw"), t = b.textContent; b.disabled = true; b.textContent = "Drawing…";
+  try{ const r = await post("/api/media/draw", {what: what.trim()}); fold.set(groupOf(r.item), true); await loadMedia(); openMedia(r.item.id); toast(`Drawn for about $${r.cost.toFixed(2)}`); }
+  catch(err){ toast(err.message); }
+  finally{ b.disabled = false; b.textContent = t; }
+});
+
 /* ---------- one image: details, edits, downloads ---------- */
 $("#mdGrid").addEventListener("click", e => { const c = e.target.closest(".md-card"); if(c) openMedia(c.dataset.id); });
 function openMedia(id){

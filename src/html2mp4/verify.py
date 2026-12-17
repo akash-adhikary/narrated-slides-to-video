@@ -102,6 +102,16 @@ MEASURE_JS = r"""
     const o = over(a.r, b.r); if (o.w > 2 && o.h > 2)
       out.issues.push({kind: 'overlap', message: `“${label(a.t)}” overlaps “${label(b.t)}”.`});
   }
+  // text hidden behind something drawn later (a card, a picture): what is really on top where the text is?
+  for (const {el, t, r} of nodes) {
+    let hid = 0, by = null;
+    for (const x of [.1, .5, .9]) { const top = document.elementFromPoint(r.left + r.width * x, r.top + r.height / 2);
+      if (!top || !slide.contains(top) || el.contains(top) || top.contains(el)) continue;
+      for (let b = top; b && b !== slide && !b.contains(el); b = b.parentElement) {
+        if (b.hasAttribute('data-overlay') || eff(b) < .5) break;
+        if (b.tagName === 'IMG' || (b instanceof HTMLElement && rgba(getComputedStyle(b).backgroundColor)[3] > .5)) { hid++; by = b; break; } } }
+    if (hid) out.issues.push({kind: 'overlap', message: `“${label(t)}” is hidden behind “${label(by.textContent || by.getAttribute('alt') || 'a picture')}”. Move one of them.`});
+  }
   const boxes = [...slide.querySelectorAll('[data-c]')].filter(e => e instanceof HTMLElement && eff(e) > .05 && hasBox(e) && e.textContent.trim() && !e.hasAttribute('data-overlay'));
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
     const a = boxes[i], b = boxes[j]; if (a.contains(b) || b.contains(a)) continue;

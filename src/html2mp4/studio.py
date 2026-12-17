@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, documents, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, usage, verify, watch
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, documents, htmlimport, illustrate, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, usage, verify, watch
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -574,7 +574,7 @@ class KeyIn(BaseModel):
 @app.get("/api/settings")
 def get_settings():
     return {"api_key": config.api_key_status(), "brand": config.brand(), "fonts": config.available_fonts(),
-            "design_quality": config.design_quality(), "motion": config.motion(), "transition": config.transition(), "hold": config.hold(), "voice": voice_settings(),
+            "design_quality": config.design_quality(), "motion": config.motion(), "transition": config.transition(), "background": config.background(), "hold": config.hold(), "voice": voice_settings(),
             "tone": tone_settings()}
 
 
@@ -788,6 +788,14 @@ def put_hold(body: dict):
     return {"hold": config.hold()}
 
 
+@app.put("/api/settings/background")
+def put_background(body: dict):
+    """What is behind the slides: living (slow light and specks) or still."""
+    try: config.set_background(body.get("value", ""))
+    except ValueError as e: raise HTTPException(400, str(e))
+    return {"background": config.background()}
+
+
 @app.put("/api/settings/transition")
 def put_transition(body: dict):
     """How one slide gives way to the next (push, zoom or fade), for slides put together from now on."""
@@ -920,8 +928,15 @@ class ScriptIn(BaseModel):
     subtitle: str = ""
 
 
+class ParseIn(ScriptIn):
+    project_id: str = ""
+
+
 @app.post("/api/write/parse")
-def write_parse(body: ScriptIn): return outline(parse_or_422(body.script, body.title, body.subtitle))
+def write_parse(body: ParseIn):
+    out = outline(parse_or_422(body.script, body.title, body.subtitle)); p = projects.get(body.project_id) if body.project_id else None
+    if p and p["versions"]: out["redesigns"] = len(redesigned_by(p["script"], body.script, []))          # so the page can say what updating costs, before it is pressed
+    return out
 
 
 @app.get("/api/write/example")
@@ -1091,6 +1106,11 @@ def run_image_ops(job, ops):
     """Carry out the assistant's image edits in order ("previous" is the result of the one before). Each makes a new library item."""
     done, prev, cost = [], None, 0.0
     for k, op in enumerate(ops):
+        if op["op"] == "draw":
+            try:
+                job.update(stage=f"Drawing {str(op.get('name') or '')[:40]}"); it, c = illustrate.draw(op.get("name")); cost += c; done.append({"op": "draw", "item": media_view(it)}); prev = it["id"]
+            except (media.MediaError, ai.AIError) as e: done.append({"op": "draw", "error": str(e)}); prev = None
+            continue
         target = prev if op.get("asset") == "previous" else op.get("asset")
         if not target: done.append({"op": op["op"], "error": "There was no earlier result to work on."}); continue
         params = {k2: op[k2] for k2 in ("box", "format", "direction", "kind") if op.get(k2) is not None}
@@ -1219,7 +1239,7 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
                 return
             if mode == "improve":                         # watch the slides as they are, and let the designer improve what a viewer would notice
                 res = design.design(m, brand, reference=ref, previous=prev, progress=progress, tone=p.get("tone"), activity=activity, thought=thought, effort={"design": config.design_effort()},
-                                    motion=config.motion(), script_text=p["script"], polish="always", watching=True)
+                                    motion=config.motion(), script_text=p["script"], polish="always", watching=True, locked=locked_slides(prev))
                 projects.save_version(project_id, res["html"], res["slides"], note or "Improved after watching it", cost=res["cost"], issues=res["issues"])
                 job.update(status="done", progress=1.0, label="Done", cost=round(res["cost"], 2)); return
             if mode == "basic":
@@ -1229,7 +1249,7 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
                 projects.save_version(project_id, page, None, note or "Quick layout", issues=found, mode="basic")
                 job.update(status="done", progress=1.0, label="Done", cost=0)
                 return
-            res = design.design(m, brand, reference=ref, previous=prev, only=only, feedback=feedback, progress=progress, tone=p.get("tone"), watching=not feedback,
+            res = design.design(m, brand, reference=ref, previous=prev, only=only, feedback=feedback, progress=progress, tone=p.get("tone"), watching=not feedback, locked=locked_slides(prev),
                                 activity=activity, thought=thought, effort={"design": config.design_effort()},
                                 motion=config.motion(), script_text=p["script"],
                                 timing_note=(moment_note(m) + "\n" + history_note(p, only, feedback)).strip() if feedback else "")
@@ -1333,6 +1353,7 @@ def project_view(pid, version=None):
             "designed_script": p["script"] if p["versions"] else "",
             "versions": [{k: v[k] for k in ("n", "at", "note", "cost", "mode")} | {"label": v.get("label", ""), "kind": projects.kind_of(v.get("note"))} for v in p["versions"]],
             "issues": (cur or {}).get("issues", []), "outline": outl,
+            "locks": list(locked_slides(projects.slides(pid, n))),
             "slides": {k: {"layout": v["layout"], "summary": v["summary"]} for k, v in projects.slides(pid, n).items()}}
 
 
@@ -1574,6 +1595,20 @@ def _describe_later(ids):
             try: media.describe(iid)
             except Exception: pass                                     # a description is a nicety; the image is there either way
     if config.api_key_status()["set"]: threading.Thread(target=run, daemon=True).start()
+
+
+class DrawIn(BaseModel):
+    what: str
+
+
+@app.post("/api/media/draw")
+def draw_media(body: DrawIn):
+    """Have Claude draw an illustration in the brand's colours; it goes into the library."""
+    if not config.api_key_status()["set"]: raise HTTPException(400, "Add your Anthropic API key in Settings first.")
+    try: it, cost = illustrate.draw(body.what)
+    except media.MediaError as e: raise HTTPException(422, str(e))
+    except ai.AIError as e: raise HTTPException(502, str(e))
+    return {"item": media_view(it), "cost": round(cost, 3)}
 
 
 @app.post("/api/media")
@@ -1873,8 +1908,64 @@ def revise(pid: str, body: ReviseIn):
     if not p or not p["versions"]: raise HTTPException(404, "Design the slides first.")
     if not config.api_key_status()["set"]: raise HTTPException(400, "Add your Anthropic API key in Settings first.")
     if not body.feedback.strip(): raise HTTPException(400, "Write what you'd like changed.")
+    refuse_locked(pid, body.scope, parse_or_422(p["script"]))
     projects.add_feedback(pid, body.feedback.strip(), body.scope or "all")
     return {"job": start_design(pid, only=body.scope or None, feedback=body.feedback.strip(), note=f"Feedback: {body.feedback.strip()[:70]}", check=body.feedback.strip())}
+
+
+def locked_slides(slides): return tuple(k for k, v in (slides or {}).items() if v.get("locked"))
+
+
+def refuse_locked(pid, ids, m):
+    """A locked slide is never redesigned: say which, instead of quietly changing it or quietly leaving it out."""
+    held = [i for i in ids if i in locked_slides(projects.slides(pid))]
+    if held: raise HTTPException(409, f"“{m.slides[int(held[0][1:]) - 1].title}” is locked, and this would redesign it. Unlock it under Slides first, or leave that slide out of the change.")
+
+
+def edited_slides(pid, slides, note):
+    """Save slides changed by hand as a new version: put together and checked, no Claude."""
+    p = projects.get(pid); m = parse_or_422(p["script"])
+    page, issues, _ = design._check(m, config.brand(), slides, config.glossary()["banned"], config.motion(), p["script"], config.glossary())
+    wrong = [i.message for i in issues if i.severity == "error" and i.kind in ("rule", "narration", "missing")]
+    if not page or wrong: raise HTTPException(422, "That change doesn't work: " + "; ".join(wrong[:2] or [i.message for i in issues[:2]]))
+    projects.save_version(pid, page, slides, note, issues=issues); return projects.get(pid)["current"]
+
+
+@app.get("/api/projects/{pid}/slides/{sid}/timing")
+def slide_timing(pid: str, sid: str):
+    """What appears on a slide, and at which word, for the timing editor."""
+    p = projects.get(pid); sl = projects.slides(pid) if p else {}
+    if sid not in sl: raise HTTPException(404, "That slide has no design to time (the title slide and the quick layout are timed by the Studio).")
+    m = parse_or_422(json.loads((projects.folder(pid) / "versions" / f"v{p['current']}.json").read_text()).get("script") or p["script"]); s = m.slides[int(sid[1:]) - 1]
+    return {"say": s.say, "parts": compose.timed_parts(sl[sid]["html"], s.say), "locked": bool(sl[sid].get("locked"))}
+
+
+class TimingIn(BaseModel):
+    changes: dict[int, dict]
+
+
+@app.put("/api/projects/{pid}/slides/{sid}/timing")
+def put_slide_timing(pid: str, sid: str, body: TimingIn):
+    """Move things on a slide to another word. Free: the design stays as it is."""
+    p = projects.get(pid); sl = projects.slides(pid) if p else {}
+    if sid not in sl: raise HTTPException(404)
+    if script_changed(p): raise HTTPException(409, "The script has changes that aren't in the slides yet. Update the slides first.")
+    s = parse_or_422(p["script"]).slides[int(sid[1:]) - 1]
+    try: new = compose.retime(sl[sid]["html"], s.say, body.changes)
+    except (ValueError, KeyError) as e: raise HTTPException(422, str(e))
+    return {"version": edited_slides(pid, {**sl, sid: {**sl[sid], "html": new}}, f"Timing changed by hand: {s.title}")}
+
+
+@app.put("/api/projects/{pid}/slides/{sid}/lock")
+def lock_slide(pid: str, sid: str, body: dict):
+    """Keep a slide exactly as it is whatever else is redesigned (or let it go again). Kept with the current version's slides."""
+    p = projects.get(pid); sl = projects.slides(pid) if p else {}
+    if sid not in sl: raise HTTPException(404)
+    f = projects.folder(pid) / "versions" / f"v{p['current']}.json"; data = json.loads(f.read_text())
+    if body.get("locked"): data["slides"][sid]["locked"] = True
+    else: data["slides"][sid].pop("locked", None)
+    tmp = f.with_suffix(".tmp"); tmp.write_text(json.dumps(data)); tmp.replace(f)
+    return {"locked": bool(body.get("locked"))}
 
 
 @app.get("/api/projects/{pid}/watch")
@@ -1970,6 +2061,7 @@ def update_script(pid: str, body: ScriptIn):
     old = p["script"]
     remap, ids = align_slides(old, body.script) if p["versions"] else ({}, [])
     ids = [i for i in ids if i != "s0"]
+    refuse_locked(pid, [remap.get(i, "") for i in ids], script.parse(old))
     projects.set_script(pid, body.script)
     if not p["versions"]: return {"job": None, "changed": []}
     if ids and not config.api_key_status()["set"] and p["versions"][-1].get("mode") != "basic":
@@ -2080,6 +2172,7 @@ def apply_changes(pid: str, body: ApplyIn):
     old = p["script"]
     remap, ids = align_slides(old, text) if text != old else ({f"s{i + 1}": f"s{i + 1}" for i in range(len(m.slides))}, [])
     ids = [i for i in ids if i != "s0"]
+    refuse_locked(pid, [remap.get(i, "") for i in {*ids, *(x for r in reqs for x in r["slides"])}], script.parse(old))          # before anything is saved
     if text != old: projects.set_script(pid, text)
     if last_mode == "basic" and not reqs:
         return {"job": start_design(pid, mode="basic", note="Script edited"), "changed": ids} if text != old else {"job": None, "changed": []}

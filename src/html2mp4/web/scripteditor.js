@@ -12,7 +12,7 @@
 
   /* what each line is */
   const NAME = "[A-Z][A-Za-z0-9'’-]{1,19}";
-  const NOT_NAMES = new Set(["narrator", "narration", "scene", "note", "show", "say", "title", "subtitle", "hold", "feel", "image", "hide", "highlight", "focus", "companion", "visual", "voice", "on", "the", "we", "you", "it", "he", "she", "they", "this", "that", "here", "map", "screen"]);
+  const NOT_NAMES = new Set(["narrator", "narration", "scene", "note", "show", "say", "title", "subtitle", "hold", "feel", "image", "hide", "highlight", "focus", "companion", "presenter", "visual", "voice", "on", "the", "we", "you", "it", "he", "she", "they", "this", "that", "here", "map", "screen"]);
   const ACT = new RegExp(`^(${NAME})(\\s+(?:say|speak|bubble|caption|animate|act|says|speaks|bubbles|captions|animates|acts|print|prints|write|writes|type|types|perform|performs)\\s*:|\\s*:\\s*(?:animate|animates|act|acts)\\b|\\s+(?:say|speak|bubble|caption|animate|act)\\b)`, "i");
   const RULES = [
     [/^\s*(title|subtitle)\s*:/i, "title"],
@@ -22,7 +22,7 @@
     [/^\s*(show now|hide|highlight|focus)\s*:/i, "seen beat"],
     [/^\s*(\[\s*(pause|beat|short pause|long pause|breath)[^\[\]]*\]\s*)+$/i, "beat"],
     [/^\s*(note|visual|design)\s*:/i, "direction"],
-    [/^\s*(hold|voice|feel|companion)\s*:/i, "direction"],
+    [/^\s*(hold|voice|feel|companion|presenter)\s*:/i, "direction"],
     [/^\s*\/\//, "direction comment"],
   ];
   const HEAD = /^(##\s|scene\s+\d+)/i;
@@ -79,7 +79,7 @@
   async function lib(){ if(!library){ try{ const r = await api("/api/media"); const items = Array.isArray(r) ? r : (r.items || []);
     library = {images: items.filter(i => !i.action_of).map(i => i.name), chars: [...new Set(items.filter(i => i.speaker).map(i => i.speaker))]}; }catch(e){ library = {images: [], chars: []}; } }
     setTimeout(() => library = null, 60000); return library; }
-  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Show now: ", "make something appear right here"], ["Focus: ", "move the camera in on something; Focus: off goes back"], ["Companion: ", "keep a character in the corner of every slide"], ["Hide: ", "make it leave right here"], ["Highlight: ", "bring it forward right here"],
+  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Show now: ", "make something appear right here"], ["Focus: ", "move the camera in on something; Focus: off goes back"], ["Presenter: ", "a character that hosts the whole video, e.g. Spotter, left, large"], ["Companion: ", "keep a character in the corner of every slide"], ["Hide: ", "make it leave right here"], ["Highlight: ", "bring it forward right here"],
     ["[pause 2s]", "a silence right here"], ["Image: ", "a picture from the media library; add @ \"words\" to show it as they are said"],
     ["Map: ", "places on a real map (→ for a route)"], ["Note: ", "a hint for the designer"], ["Feel: ", "the feeling this slide is told with, e.g. proud"], ["Hold: ", "seconds the slide stays up"], ["## ", "a new slide"],
     ["// ", "a comment"], ["Voice: ", "a character's voice: Name = voice"]];

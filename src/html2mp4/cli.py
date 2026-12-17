@@ -50,7 +50,7 @@ class Cancelled(Exception):
 
 class ConversionError(Exception):
     """A problem with the input or settings, with a message meant for the person converting."""
-RENDER_VERSION = 14                     # bump to invalidate cached video renders
+RENDER_VERSION = 15                     # bump to invalidate cached video renders
 
 FPS = 30
 # Output size; the stage is rendered natively at that scale (vector-sharp, never upscaled). 1440p keeps colour detail at
@@ -138,7 +138,7 @@ PAGE_JS = """
     setWordTimes: times => scenes.forEach((s, si) => items[si].forEach(e => {
       const cue = (e.getAttribute('data-cue') || '').split(/\\s+/).map(norm).filter(Boolean);
       if (!cue.length || h2mStarts(e, beats[si]) === 'show') return;          // its beat decides when it shows, not a word
-      if (!h2mByWord(s, e.dataset.c)) return;
+      if (!h2mByWord(s, e.dataset.c) && !e.hasAttribute('data-exact')) return;      // (data-exact: a person put it on that word)
       const words = ((times[si] || [])[+e.dataset.c]) || [];
       let at = 0;
       for (let i = 0; i + cue.length <= words.length; i++)
@@ -168,6 +168,7 @@ PAGE_JS = """
       scenes.forEach((s, i) => { s.classList.toggle('active', i === si); s.classList.toggle('past', i < si); });
       items.forEach((list, i) => list.forEach(e => h2mPlace(e, beats[i], i < si ? 1e9 : i === si ? ci : -2, i < si ? 1e9 : i === si ? (nb || 0) : 0)));
       if (ci < 0) scenes[si].querySelectorAll('[data-speaker]').forEach(e => { for (let n = e; n && n !== stage; n = n.parentElement) if (n.hasAttribute('data-c')) n.classList.add('on'); });
+      h2mPresenter(ids[si]);
       h2mCamera(scenes[si], beats[si], ci, nb || 0);
       seek(t);
     },
@@ -177,7 +178,7 @@ PAGE_JS = """
       if (!c) { c = document.createElement('div'); c.id = 'h2m-burn'; stage.appendChild(c); stage.classList.add('h2m-burned'); }
       c.innerHTML = ''; if (text) { const s = document.createElement('span'); s.textContent = text; c.appendChild(s); }
     },
-    actors: () => scenes.map(s => [...new Set([...s.querySelectorAll('[data-speaker]')].map(e => e.getAttribute('data-speaker')))]),   // who is on each slide
+    actors: () => scenes.map(s => [...new Set([...s.querySelectorAll('[data-speaker]'), ...((p => p && !p.classList.contains('away') ? p.querySelectorAll('[data-speaker]') : [])(h2mPresenter(s.id)))].map(e => e.getAttribute('data-speaker')))]),   // who is on each slide
     // a talking character moves only while the voice does: `speaking` is null (silence), "" (the narrator) or a speaker's name.
     // Video clips on the active slide show the exact moment since the slide appeared (each frame waits for the clip to get there).
     // `act` is what a character is doing right now, [name, action, kind, seconds into it, seconds it lasts], or null
@@ -191,7 +192,7 @@ PAGE_JS = """
       document.querySelectorAll('video.h2m-act.on').forEach(v => v.classList.remove('on'));
       document.querySelectorAll('.h2m-sprite').forEach(e => { if (e.style.transform) { e.style.transform = ''; e.style.transition = ''; } });
       if (act && active) {
-        const el = active.querySelector('[data-speaker="' + act[0] + '"]');
+        const el0 = h2mActor(active, act[0]), el = el0 && (el0.closest('.h2m-actor') || el0);
         if (el) {
           const sprite = el.classList.contains('h2m-sprite') ? el : (el.querySelector('.h2m-sprite') || el);
           const v = act[2] === 'clip' ? el.querySelector('video[data-act="' + act[1] + '"]') : null;

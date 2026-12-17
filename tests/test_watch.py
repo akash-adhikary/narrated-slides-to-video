@@ -30,7 +30,7 @@ def test_a_heading_alone_and_a_still_screen_are_found():
 
 
 def test_something_arriving_on_its_words_is_not_still():
-    cues = "".join(f'<div class="card" data-c="0" data-cue="{w}"><span class="t-lead">{w}</span></div>' for w in ("all the answers", "whole company", "in time"))
+    cues = "".join(f'<div class="card" data-c="0" data-cue="{w}"><span class="t-lead">{w}</span></div>' for w in ("all the answers", "few people", "whole company", "in time"))
     m, page = module(f"Title: T\n## A\nSay: {LONG}\n", '<h2 class="t-heading" data-c="0">A</h2>' + BIG.replace("470px", "200px").replace("480px", "200px") + f'<div class="row" style="width:1120px;height:280px;margin-top:20px">{cues}</div>')
     assert kinds(m, page) == []
 

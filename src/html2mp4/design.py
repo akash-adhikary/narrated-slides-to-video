@@ -10,7 +10,7 @@ from the script.
 """
 import base64, concurrent.futures, dataclasses, html, re, threading, time
 
-from html2mp4 import ai, compose, config, script, verify, watch
+from html2mp4 import ai, compose, config, kit, script, verify, watch
 
 MAX_FIX_ROUNDS = 2
 MAX_PARALLEL = 4                 # simultaneous Claude calls when slides are designed or fixed side by side
@@ -226,7 +226,7 @@ Each heading carries data-c="0"; each item appears on the words that name it.
 
 def system_for(motion="lively"):
     """The designer's system prompt: the rules, the motion kit for the chosen motion style, the layout catalogue and worked examples."""
-    return SYSTEM_RULES + (MOTION_CALM if motion == "calm" else MOTION_LIVELY) + LAYOUTS + EXAMPLES
+    return SYSTEM_RULES + (MOTION_CALM if motion == "calm" else MOTION_LIVELY) + kit.RULES + LAYOUTS + EXAMPLES
 
 SYSTEM = system_for('lively')
 
@@ -297,7 +297,8 @@ def _scenes_text(module, ids):
         if s.cast():
             from html2mp4 import media
             for who in s.cast():
-                it = media.actor(who)
+                it = media.actor(who); lead = script.presenter_of(module)
+                if it and lead and who.casefold() == lead[0].casefold(): lines.append(f"{who} speaks or acts here as the presenter (already on screen: don't draw them)."); continue
                 lines.append(f"Character on this slide: {who}" + (f" (image ID `{it['id']}`: show it with <img data-asset=\"{it['id']}\" alt=\"{who}\" ...>)" if it else
                                                                  " (there is no library image for it yet: leave it out)"))
         lines.append("Narration steps:")
@@ -437,7 +438,7 @@ def _span(ids):
 
 
 def design(module, brand, *, glossary=None, reference=None, previous=None, only=None, feedback="", progress=None, polish=True,
-           timing_note="", activity=None, thought=None, effort=None, motion=None, script_text=None, tone=None, watching=False):
+           timing_note="", activity=None, thought=None, effort=None, motion=None, script_text=None, tone=None, watching=False, locked=()):
     """Design (or revise) slides. Returns {"html", "slides", "issues", "cost", "calls", "log"}. `tone`: the module's writing tone (None: the
     Studio's default), for the few words the designer adds itself (an eyebrow label, a heading). `watching`: also watch the finished slides as a viewer
     would (still screens, empty space, unreadable pictures, design notes not followed) and improve what is found, for up to two rounds."""
@@ -445,7 +446,7 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
     efforts = {**EFFORT, **(effort or {})}
     motion = motion or config.motion()
     ids = slide_ids(module)
-    only = [i for i in (only or ids) if i in ids]
+    only = [i for i in (only or ids) if i in ids and i not in locked]          # `locked`: slides the person is happy with, left exactly as they are
     targeted = set(only) != set(ids)                                   # a change to some slides: only those are checked, reviewed and sent in full
     slides = {k: dict(v) for k, v in (previous or {}).items() if k in ids}
     run = Run(progress, activity, thought)
@@ -454,6 +455,12 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
         if sid not in only: continue
         for line in getattr(s, "maps", []):
             run.say(0.02, f"Making the map: {line}")
+            if maps.wants_dots(line):
+                try: spots = [maps.geocode(x) for x in maps.places_in(line)]
+                except maps.MapError as e: raise script.ScriptError(f"Slide “{s.title}”: {e}")
+                s.map_notes = getattr(s, "map_notes", []) + ["Show the world map of dots, large (760px wide or more), with exactly these pins, each with the step and words that name its place: "
+                    + " ".join(f'<i data-pin="{x["lat"]:.2f},{x["lon"]:.2f}" data-label="{html.escape(x["name"], quote=True)}" data-c="STEP" data-cue="WORDS"></i>' for x in spots)]
+                continue
             try: it = maps.ensure(line)
             except maps.MapError as e: raise script.ScriptError(f"Slide “{s.title}”: {e}")
             if it["name"] not in s.images: s.images.append(it["name"])
@@ -484,6 +491,11 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
                + (f"\nA module previously designed for this brand. Match its visual language (colour use, type, shapes, spacing), not its content:\n<reference>\n{ref}\n</reference>\n" if ref else ""),
                "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
     head = f"Module: “{module.title}”" + (f" ({module.subtitle})" if module.subtitle else "") + "\n"
+    lead = script.presenter_of(module)
+    if lead:
+        wide = lead[2] + 10 - 80
+        head += (f"{lead[0]} presents this whole video: the Studio keeps them on screen, {lead[2]}px wide, standing in the bottom-{lead[1]} corner over every slide. Never draw {lead[0]} yourself, on any slide, "
+                 f"even where they speak. Keep that corner free: nothing but backdrop in the last {wide}px on the {lead[1]} of the body area below y={560 - int(lead[2] * 0.95) + 96}. Everything above it can use the full width.\n")
 
     # 1. the design (or the revision)
     missing = [i for i in only if i not in slides]
@@ -564,7 +576,7 @@ def design(module, brand, *, glossary=None, reference=None, previous=None, only=
         else:
             if rounds_left == 0: break
             rounds_left -= 1
-        bad = sorted({i.slide for i in errors if i.slide in slides})
+        bad = sorted({i.slide for i in errors if i.slide in slides and i.slide not in locked})
         if not bad: break
         run.say(0.6 + 0.04 * n, f"Fixing {_span(bad)}")
         run.event("fix", f"Fixing {_span(bad)}" + (" side by side." if len(bad) > 1 else "."))
@@ -669,8 +681,10 @@ def _character_issues(module, slides):
     for sid, sl in zip(ids, module.slides):
         if sid not in slides or not sl.cast(): continue
         inner = slides[sid]["html"]; words = _visible_words(inner)
+        lead = script.presenter_of(module)
         for who in sl.cast():
             it = media.actor(who)
+            if it and lead and who.casefold() == lead[0].casefold(): continue        # on every slide already
             if it is None: out.append(verify.Issue(sid, 0, "character", "warn", f"{sid}: there is no character in the media library that speaks as “{who}”, so it can't appear. Set “Speaks as” on its image in Settings > Media library.")); continue
             if f'data-asset="{it["id"]}"' not in inner and f"data-asset='{it['id']}'" not in inner:
                 out.append(verify.Issue(sid, 0, "character", "error", f"{sid}: {who} speaks or acts here but isn't on the slide. Show him with <img data-asset=\"{it['id']}\" alt=\"{who}\" data-c=\"0\"> (large, on his own side)."))
@@ -687,7 +701,7 @@ def _character_issues(module, slides):
     return out
 
 
-WATCHED = ("still", "empty", "small", "unreadable")
+WATCHED = ("still", "empty", "small", "unreadable", "presenter")
 
 
 def _critique(run, module, brand_text, shots, slides, moments=None):

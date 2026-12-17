@@ -8,12 +8,13 @@ import pathlib, re, tempfile
 
 from html2mp4 import cli, compose, config, script, verify
 
-STILL = 5.0              # seconds of talking with nothing new on screen before it is worth fixing
+STILL = 4.0              # seconds of talking with nothing new on screen before it is worth fixing
 STILL_TALKING = 13.0     # ... when a character is the one talking: there is a face to watch
-ALONE = 3.0              # seconds a heading may be up by itself
+ALONE = 2.5              # seconds a heading may be up by itself
 MIN_W, MIN_H = 0.74, 0.66     # how much of the body area a finished slide should reach across, and down
-FILLED = 0.55            # how much of the body area (in 40 px squares) has something in it
+FILLED = 0.6            # how much of the body area (in 40 px squares) has something in it
 WORDY = re.compile(r"\b(banner|graphic|announc\w+|screen ?shot of|labelled|slide|web ?page|awards?|quotes?|headline|chart|dashboard|diagram|table of|poster|certificate)\b", re.I)     # a picture with words to read
+SLIGHT = 0.012           # something smaller than this share of the body area is a detail, not something to watch
 READABLE_W = 460         # a picture with words in it has to be at least this wide (the slide is 1280)
 
 STATE_JS = r"""
@@ -23,7 +24,8 @@ STATE_JS = r"""
     if (c.display === 'none' || c.visibility === 'hidden') return 0; o *= parseFloat(c.opacity); } return o; };
   const heading = e => e.matches('h1,h2,.t-heading,.t-eyebrow') || (!!e.querySelector('h1,h2,.t-heading') && !e.querySelector('img,[data-asset],.card') && e.textContent.trim().length < 60);
   const items = [...s.querySelectorAll('[data-c]')].filter(e => !e.closest('.h2m-companion')).map(e => ({c: +e.dataset.c, d: parseFloat(e.style.getPropertyValue('--d')) || 0, beat: e.getAttribute('data-beat') || '',
-    heading: heading(e), focus: e.hasAttribute('data-focus'), what: (e.textContent.trim() || (e.querySelector('[aria-label],[alt]') || e).getAttribute('aria-label') || '').replace(/\s+/g, ' ').slice(0, 40)}));
+    heading: heading(e), focus: e.hasAttribute('data-focus'), slight: (() => { const r = e.getBoundingClientRect(); return r.width * r.height < 1120 * 560 * SLIGHT && !e.querySelector('img,[data-asset]'); })(),
+    secs: e.matches('.countdown') ? +e.style.getPropertyValue('--secs') || 0 : 0, what: (e.textContent.trim() || (e.querySelector('[aria-label],[alt]') || e).getAttribute('aria-label') || '').replace(/\s+/g, ' ').slice(0, 40)}));
   let box = null, ink = 0, big = 0, centred = false; const small = [], pictures = [];
   const cells = new Set();                                  // the body area in 40 px squares: which ones have something in them
   const add = r => { if (r.width >= 2 && r.height >= 2) for (let x = Math.max(0, Math.floor((r.left - B.left) / 40)); x < Math.min(28, (r.right - B.left) / 40); x++) for (let y = Math.max(0, Math.floor((r.top - B.top) / 40)); y < Math.min(14, (r.bottom - B.top) / 40); y++) cells.add(x * 14 + y); if (r.width < 2 || r.height < 2) return; box = box ? [Math.min(box[0], r.left), Math.min(box[1], r.top), Math.max(box[2], r.right), Math.max(box[3], r.bottom)] : [r.left, r.top, r.right, r.bottom]; };
@@ -38,7 +40,14 @@ STATE_JS = r"""
   body.querySelectorAll('img,svg,video,.card,.h2m-sprite').forEach(e => { if (eff(e) > .05) add(e.getBoundingClientRect()); });
   body.querySelectorAll('img[data-asset]').forEach(e => { if (eff(e) > .05) { const r = e.getBoundingClientRect();
     pictures.push({id: e.getAttribute('data-asset'), w: Math.round(r.width), h: Math.round(r.height), focus: !!e.closest('[data-focus]') || !!e.querySelector('[data-focus]'), beat: (e.closest('[data-beat]') || e).getAttribute('data-beat') || ''}); } });
-  return {fill: cells.size / 392, items, small, pictures, big, centred, speakers: [...body.querySelectorAll('[data-speaker]')].length, video: !!body.querySelector('video[data-h2m-video]'),
+  const P = document.querySelector('#stage > .h2m-presenter:not(.away) > *'), covered = [];
+  if (P) { const p = P.getBoundingClientRect(), q = {l: p.left + p.width * .12, r: p.right - p.width * .12, t: p.top + p.height * .08}; const w2 = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w2.nextNode());) { const t = n.textContent.trim(), el = n.parentElement; if (!t || !el || eff(el) < .05) continue; const g = document.createRange(); g.selectNodeContents(n); const r = g.getBoundingClientRect();
+      if (r.right > q.l && r.left < q.r && r.bottom > q.t && !el.closest('.countdown')) covered.push(t.slice(0, 40)); }
+    body.querySelectorAll('.ticker,.countdown,.growth,img[data-asset]').forEach(e => { if (eff(e) < .05 || e.closest('.ticker') && !e.matches('.ticker')) return; const r = e.getBoundingClientRect();
+      const w = Math.min(r.right, q.r) - Math.max(r.left, q.l), h = Math.min(r.bottom, p.bottom) - Math.max(r.top, q.t);
+      if (w > 0 && h > 0 && (w * h > r.width * r.height * .02)) covered.push(e.matches('.ticker') ? 'the moving strip of logos' : e.matches('.countdown') ? 'the countdown' : e.matches('.growth') ? 'the rising line' : e.getAttribute('alt') || 'a picture'); }); }
+  return {covered, fill: cells.size / 392, items, small, pictures, big, centred, speakers: [...body.querySelectorAll('[data-speaker]')].length, video: !!body.querySelector('video[data-h2m-video]'),
           w: box ? (Math.min(box[2], B.right) - Math.max(box[0], B.left)) / B.width : 0, h: box ? (Math.min(box[3], B.bottom) - Math.max(box[1], B.top)) / B.height : 0,
           below: box ? Math.round(B.bottom - box[3]) : 560, right: box ? Math.round(B.right - box[2]) : 1120};
 }
@@ -68,11 +77,12 @@ def _quote(text): return "“" + (text if len(text) < 90 else text[:87].rsplit("
 
 
 def arrivals(items, starts, beat_at):
-    """[(second, is it only a heading)] of everything that appears on a slide. `starts`: when each sentence starts; `beat_at`: {beat key: seconds it is shown}."""
+    """[(second, is it only a heading or a detail)] of everything that appears on a slide. `starts`: when each sentence starts; `beat_at`: {beat key: seconds it is shown}."""
     out = []
     for i in items:
         for t in beat_at.get(i["beat"]) or ([starts[i["c"]] + i["d"]] if i["c"] < len(starts) else []):
-            out.append((t, i["heading"]))
+            out.append((t, i["heading"] or i.get("slight", False)))
+            if i.get("secs"): out += [(t + k, False) for k in range(2, int(i["secs"]) + 2, 2)]        # a countdown ticks all the way
             if i["focus"]: out.append((t + 1.2, False))                         # the camera moves in: something to watch too
     return sorted(out)
 
@@ -117,7 +127,9 @@ def watch(page_html, module, only=None, shots=False):
                 if sid == "s0" or (only is not None and sid not in only): continue              # the title slide is built by the Studio, not designed
                 slide = module.slides[int(sid[1:]) - 1]; steps = verify.moments(slide, len(slide.say)); best = None
                 for ci, nb in steps:
-                    pg.evaluate(f"__html2mp4.show({si},{ci},0,{nb})"); pg.evaluate("__html2mp4.frame(1000)"); m = pg.evaluate(STATE_JS, sid)
+                    pg.evaluate(f"__html2mp4.show({si},{ci},0,{nb})"); pg.evaluate("__html2mp4.frame(1000)"); m = pg.evaluate(STATE_JS.replace("SLIGHT", str(SLIGHT)), sid)
+                    if m and m["covered"] and not any(i.slide == sid and i.kind == "presenter" for i in issues):
+                        issues.append(verify.Issue(sid, ci + 1, "presenter", "warn", "The presenter stands over this, so it can't be seen properly: " + ", ".join(_quote(x) for x in m["covered"][:3]) + ". Move it out of that corner."))
                     if m and (best is None or m["w"] * m["h"] >= best["w"] * best["h"] - 0.01): best = m
                     if shots: pics.setdefault(sid, []).append((ci, pg.screenshot(type="jpeg", quality=70, clip={"x": 0, "y": 0, "width": 1280, "height": 720})))
                 if not best: continue
@@ -125,7 +137,7 @@ def watch(page_html, module, only=None, shots=False):
                 seq, beat_at = script.beats(slide), {}
                 for n, (_, op, x) in enumerate(seq, 1):
                     if op in ("show", "highlight", "focus") and n in beat_t[si]: beat_at.setdefault(script.beat_key(x), []).append(beat_t[si][n])
-                talk = [(t, t + len(a) / cli.TTS_SR, who) for t, a, _, who in clips if start - 0.01 <= t < end]
+                lead = script.presenter_of(module); talk = [(t, t + len(a) / cli.TTS_SR, who) for t, a, _, who in clips if start - 0.01 <= t < end]
                 focused = {script.beat_key(x) for _, op, x in seq if op == "focus"}
                 def say(kind, step, text): issues.append(verify.Issue(sid, step, kind, "warn", text))
                 for a, z, why in stills(arrivals(best["items"], starts[si], beat_at), start, end, talk):
@@ -134,6 +146,7 @@ def watch(page_html, module, only=None, shots=False):
                     said = " ".join(_quote(t) for _, t in during[:3]); step = during[0][0] if during else 0
                     say("still", step + 1, (f"Only the heading is on screen for the first {z - a:.0f} seconds, while this is said: {said}. Bring in a picture, a drawing or key words with step {step}." if why == "alone" else
                                             f"Nothing new appears for {z - a:.0f} seconds while this is said: {said}. Bring something in during it (step{'s' if len(during) > 1 else ''} {', '.join(str(i) for i, _ in during)}), on the words that name it."))
+                if lead: best["fill"] = best["fill"] / max(0.5, 1 - (lead[2] - 70) * (lead[2] * 0.95 - 96) / (1120 * 560))           # (the presenter's corner is theirs)
                 if not (best["big"] >= 90 and best["centred"]) and (best["w"] < MIN_W or best["h"] < MIN_H or best["fill"] < FILLED):
                     say("empty", 0, f"The finished slide is mostly empty: only {best['fill']:.0%} of it has something in it ({best['right']} px empty on the right, {best['below']} px empty at the bottom of the 1120×560 area). "
                                     "Make the content larger and spread it over the whole area, or centre one large idea.")

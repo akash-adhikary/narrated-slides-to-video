@@ -20,17 +20,17 @@ const store = {
   },
 };
 const STARTERS_NEW = ["Help me plan a module from scratch", "Write a 5 minute script on a topic", "I'll paste my notes"];
-const STARTERS_HAVE = ["Make it shorter", "Make the opening more engaging", "Add a closing recap slide"];
+const STARTERS_HAVE = ["Make it shorter", "Make it more fun: a hook, a light joke and an ending that answers it", "Add a closing recap slide"];
 
 /* a small, safe renderer for what the assistant writes: paragraphs, headings, lists (numbered, and one inside another), quotes, **bold**,
    *italic*, `code`, and lines of a script in the editor's colours. Everything is escaped first; nothing else becomes markup. */
-const SCRIPT_LINE = /^\s*(say|show(?: now)?|hide|highlight|focus|image|map|subtitle|on[- ]screen)\s*:/i, SCRIPT_MORE = /^\s*(title|note|hold|voice|feel|companion)\s*:|^\s*\/\/|^##\s/i;
+const SCRIPT_LINE = /^\s*(say|show(?: now)?|hide|highlight|focus|image|map|subtitle|on[- ]screen)\s*:/i, SCRIPT_MORE = /^\s*(title|note|hold|voice|feel|companion|presenter)\s*:|^\s*\/\/|^##\s/i;
 function scriptLine(raw){
   const t = raw.trim(), m = t.match(/^(?:([A-Z][\w'’-]{1,19}) (?:say|bubble|animate)|[A-Za-z][A-Za-z -]{1,12}?)\s*:/);
   const tags = h => h.replace(/\[[^\[\]]{1,40}\]/g, x => `<span class="t">${x}</span>`);
   if(/^##\s/.test(t)) return `<div class="slide">${esc(t)}</div>`;
   if(/^\/\//.test(t) || !m) return `<div class="${/^\/\//.test(t) ? "dir" : ""}">${tags(esc(t)) || "&nbsp;"}</div>`;
-  const k = m[1] ? "char" : /^(show|hide|highlight|focus|on)/i.test(t) ? "seen" : /^(image|map)/i.test(t) ? "seen media" : /^(note|hold|voice|feel|companion)/i.test(t) ? "dir" : /^(title|subtitle)/i.test(t) ? "title" : "heard";
+  const k = m[1] ? "char" : /^(show|hide|highlight|focus|on)/i.test(t) ? "seen" : /^(image|map)/i.test(t) ? "seen media" : /^(note|hold|voice|feel|companion|presenter)/i.test(t) ? "dir" : /^(title|subtitle)/i.test(t) ? "title" : "heard";
   return `<div class="${k}"><b>${esc(m[0])}</b>${tags(esc(t.slice(m[0].length)))}</div>`;
 }
 const scriptBlock = lines => `<div class="ai-script">${lines.map(scriptLine).join("")}</div>`;
@@ -111,8 +111,8 @@ function card(i, idx){
   const busy = i.running, finished = i.done || i.failed;
   const status = i.undone ? "Undone. Your script is back as it was." : busy ? `<span class="spin"></span>${esc(i.state || "Starting…")}` : i.done ? `✓ ${esc(i.done)}` : i.failed ? esc(i.failed) : "";
   const go = designed() ? "Apply to slides" : "Design slides";
-  const n = i.redesigns, cost = !designed() || n === undefined || i.undone || busy || finished ? "" : n === null ? "Applying this redesigns all the slides."
-    : n.length ? `Applying this redesigns ${n.length === 1 ? "1 slide" : n.length + " slides"}: ${n.map(slideTitle).join(", ")}.` : "Applying this is free: no slide is redesigned.";
+  const n = i.redesigns, cost = !designed() || n === undefined || i.undone || busy || finished ? "" : n === null ? `Applying this redesigns all the slides. About ${costOf(((W.outline || {}).slides || []).length || 6)}.`
+    : n.length ? `Applying this redesigns ${n.length === 1 ? "1 slide" : n.length + " slides"}: ${n.map(slideTitle).join(", ")}. About ${costOf(n.length)}.` : "Applying this is free: no slide is redesigned.";
   const acts = i.undone || busy || i.done ? "" : `<div class="acts"><button type="button" class="go" data-act="apply">${i.failed ? "Try again" : go}</button>${i.before != null && !i.failed ? `<button type="button" data-act="undo">Undo</button>` : ""}</div>`;
   return `<div class="ai-card" data-i="${idx}"><h5>${SPARK.replace("<svg", '<svg stroke="none" fill="currentColor"')}${title}</h5><ul>${scriptRows}${lookRows}</ul>
     ${status ? `<div class="quiet${i.failed ? " bad" : ""}">${status}</div>` : ""}${cost ? `<div class="quiet">${esc(cost)}</div>` : ""}${acts}</div>`;

@@ -72,6 +72,7 @@ class Module:
     intro_shown: list = dataclasses.field(default_factory=list)
     intro_delivery: dict = dataclasses.field(default_factory=dict)
     feel: str = ""                                            # the feeling of the whole video, for every slide without its own
+    presenter: str = ""                                       # "Spotter, left, large": a character that stays on screen, large, for the whole video
     companion: str = ""                                       # a character that keeps the viewer company: small, in the corner of every slide it isn't already on
 
     @property
@@ -83,7 +84,7 @@ class Module:
     def to_dict(self): return dataclasses.asdict(self)
 
 
-MARKER = re.compile(r"^(title|subtitle|say|show|note|hold|image|map|feel|companion)\s*:\s*(.*)$", re.I)
+MARKER = re.compile(r"^(title|subtitle|say|show|note|hold|image|map|feel|companion|presenter)\s*:\s*(.*)$", re.I)
 # The sequence of a slide, written between its Say: lines: "Show now: old chart", "Hide: old chart", "Highlight: new chart" happen exactly there,
 # and a [pause 2s] on a line of its own is a silence there. They are kept with what characters do between sentences (`acts`), with no "who".
 BEAT = re.compile(r"^(show now|hide|highlight|focus)\s*:\s*(.*)$", re.I)
@@ -101,6 +102,17 @@ def beat_parts(do):
     """('show' | 'hide' | 'highlight' | 'wait', name or seconds) of a beat kept in `acts`."""
     op, _, what = do.partition(": ")
     return op, float(what) if op == "wait" else what
+
+
+PRESENTER_SIZES = {"small": 170, "medium": 240, "large": 320}
+
+
+def presenter_of(module):
+    """(name, side, width in px) of the character that presents the whole video, or None: "Spotter", "Spotter, left", "Spotter, right, large"."""
+    parts = [x.strip() for x in (getattr(module, "presenter", "") or "").split(",") if x.strip()]
+    if not parts: return None
+    rest = [x.lower() for x in parts[1:]]
+    return parts[0], "left" if "left" in rest else "right", next((w for k, w in PRESENTER_SIZES.items() if k in rest), 240)
 
 
 def beat_names(slide):
@@ -347,6 +359,10 @@ def parse(text, title=None, subtitle=None):
         mk = MARKER.match(line)
         if mk:
             kind, value = mk.group(1).lower(), mk.group(2).strip()
+            if kind == "presenter":
+                if slide is not None: raise ScriptError(f"Line {n}: 'Presenter:' goes at the top, before the first slide.")
+                if not value: raise ScriptError(f"Line {n}: 'Presenter:' needs a character from the media library, like “Presenter: Spotter”.")
+                m.presenter = value[:60]; last = None; continue
             if kind == "companion":
                 if slide is not None: raise ScriptError(f"Line {n}: 'Companion:' goes at the top, before the first slide.")
                 m.companion = value[:40]; last = None; continue

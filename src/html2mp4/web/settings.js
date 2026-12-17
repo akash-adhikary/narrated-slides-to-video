@@ -251,6 +251,12 @@ document.querySelectorAll("#trSeg button").forEach(b => b.addEventListener("clic
   try{ await api("/api/settings/transition", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({value: b.dataset.v})}); toast("Applies the next time a module's slides are updated"); }
   catch(err){ toast(err.message); }
 }));
+function showBackground(v){ document.querySelectorAll("#bgSeg button").forEach(b => b.setAttribute("aria-checked", b.dataset.v === v)); }
+document.querySelectorAll("#bgSeg button").forEach(b => b.addEventListener("click", async () => {
+  showBackground(b.dataset.v);
+  try{ await api("/api/settings/background", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({value: b.dataset.v})}); toast("Applies the next time a module's slides are updated"); }
+  catch(err){ toast(err.message); }
+}));
 /* ---------- pacing ---------- */
 const HD_NOTES = {standard: "About a second and a half after the last sentence of each slide, then the next slide appears.",
                   comfortable: "About 1.5 seconds longer on every slide, so the last graphic can be taken in before the slide changes.",
@@ -472,7 +478,7 @@ $("#houseStyle").addEventListener("change", async e => {
 });
 
 const loadWithGloss = pageHooks.settings;
-pageHooks.settings = async () => { await loadWithGloss(); const s = await api("/api/settings"); showQuality(s.design_quality); showMotion(s.motion || "lively"); showTransition(s.transition || "push"); showHold(s.hold || "standard"); showVoice(s.voice); showTone(s.tone); };
+pageHooks.settings = async () => { await loadWithGloss(); const s = await api("/api/settings"); showQuality(s.design_quality); showMotion(s.motion || "lively"); showTransition(s.transition || "push"); showBackground(s.background || "living"); showHold(s.hold || "standard"); showVoice(s.voice); showTone(s.tone); };
 
 // Usage: what each AI service has left (Groq and ElevenLabs say; Google and Claude are counted by the Studio)
 async function showUsage(){

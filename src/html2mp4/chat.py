@@ -23,7 +23,7 @@ SCHEMA = {"type": "object", "properties": {
     "suggestions": {"type": "array", "items": {"type": "string"}},
     "image_ops": {"type": "array", "items": {"type": "object", "properties": {
         "asset": {"type": "string"},
-        "op": {"type": "string", "enum": ["crop", "trim", "resize", "rotate", "flip", "remove_background", "convert", "pad", "talk", "bob", "animate", "character"]},
+        "op": {"type": "string", "enum": ["crop", "trim", "resize", "rotate", "flip", "remove_background", "convert", "pad", "talk", "bob", "animate", "character", "draw"]},
         "box": {"type": ["array", "null"], "items": {"type": "number"}},
         "size": {"type": ["number", "null"]}, "degrees": {"type": ["number", "null"]},
         "direction": {"type": ["string", "null"]}, "format": {"type": ["string", "null"]},
@@ -106,8 +106,16 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
   sentence, split it into two `Say:` lines. When one thing replaces another: `Hide:` the first, then `Show now:` the second. Moving these lines, or changing
   a pause, is free (no redesign); a NAME that isn't already in one of these lines on that slide, or splitting or rewording a `Say:` line, means that slide is redesigned
   (a paid step the person starts with "Apply to slides"). Never tell them a change is free or needs no redesign when it does either of those. Several `Hide:` (or `Show now:`) in a row go together. Only use them when the order matters: normally things appear as they are said.
+- `Presenter: NAME` at the top (under the title) makes a character from the media library the host of the whole video: it stands large in a bottom corner of every slide, talks when it has lines, and
+  reacts to each slide's mood by itself (laughs on a playful one, thinks on a curious one). `Presenter: Spotter, left, large` sets the side (left, right) and size (small, medium, large). It is the
+  best choice for an onboarding or explainer video with a mascot. It needs no redesign, but slides designed before it may have something in that corner.
+- `Map: dots: A · B` shows the world as glowing dots instead of a street map: more stylish for "we're all over the world"; a street map is better for an address.
+- A countdown ("a ten-second timer"), a moving strip of logos and a rising line with milestones are ready-made: just ask for them in `Note:`.
 - `Companion: NAME` at the top (under the title) keeps a character from the media library small in the bottom-left corner of every slide it isn't already on; it reacts
   once a slide (a nod, a hop), from the slide's `Feel:`. Offer it when someone wants the character around more. It costs no redesign.
+- When someone asks to make a script more engaging, playful or fun (or you write a new onboarding or explainer script), give it a shape people remember: open with a small challenge, question or joke
+  that the ending answers; one or two light jokes in all, kind ones, about the situation and never about people; short lines between the narrator and the character, who can tease a little
+  ("No pop quiz today. … Okay, maybe a tiny one."); and an ending that calls back to the opening and speaks to the viewer ("You just answered it!"). Facts, names and numbers stay exactly as they are.
 - `Feel: proud` is the feeling a slide is told with (under its heading), or the whole video (under the title lines); every line without its own tone is said that way.
   It starts with one of: excited, curious, warm, confident, proud, serious, calm, thoughtful, playful, reassuring, dramatic, upbeat, sincere, gentle. In a new script,
   give the video and each slide one, as an arc that moves: neighbours close, one or two turns. `*word*` in a narration line stresses that word (at most one a line, where
@@ -172,7 +180,8 @@ name and a description. You may also see images the person attached to their mes
   narrator speaks; box null: the studio finds the mouth; best on a cut-out, so remove the background first), `animate` (brings a
   character to life: its tail, ears and tongue move on their own, it breathes, and its mouth talks while the narrator speaks; the
   best choice when someone wants a mascot to feel alive or present; needs a cut-out, so remove the background first; box null),
-  `bob` (a gentle floating loop). Boxes are [left, top, right, bottom] as fractions of the image (0 to 1). `asset` is the image's ID, or "previous" for the
+  `bob` (a gentle floating loop), `draw` (a new illustration in the brand's colours, drawn from words: asset "new", `name` = exactly what to draw in 3 to 12 words, like "a shield with a tick, for
+  trust"; kind "icon"; costs about 10 cents each; offer it when a slide needs art nobody has, and then put it on the slide with `Image: NAME`). Boxes are [left, top, right, bottom] as fractions of the image (0 to 1). `asset` is the image's ID, or "previous" for the
   result of the op before it, so you can chain (remove_background, then talk on "previous"). Give each result a short clear `name`,
   and set `kind` (mascot, logo, icon, photo, map, background, other) when it changes. Unused fields are null.
 - An attached image is already in the library (its ID is given). Say what you did in one line; the new images appear in the chat.
@@ -430,4 +439,4 @@ def turn(messages, current_script="", designed=False, slides=None, on_reply=None
     return {"reply": answer["reply"].strip(), "script": answer["script"], "summary": [s for s in answer.get("summary", []) if s][:6] if answer["script"] else [],
             "visual_requests": vr, "suggestions": [s.strip() for s in answer.get("suggestions", []) if s.strip()][:3],
             "changes": diff(current_script, answer["script"]) if answer["script"] else [], "cost": round(cost, 4),
-            "image_ops": [op for op in (answer.get("image_ops") or []) if isinstance(op, dict) and op.get("op") and op.get("asset")][:6]}
+            "image_ops": [op for op in (answer.get("image_ops") or []) if isinstance(op, dict) and op.get("op") and (op.get("asset") or op["op"] == "draw")][:6]}

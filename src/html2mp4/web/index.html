@@ -144,9 +144,14 @@ Note: three cards, left to right</pre>
           <pre id="yvText" tabindex="0"></pre></dialog>
         <small class="rv-hint">Press Play to hear it with your browser's voice, or <b>Studio voice</b> for the voice the video will use. ⤢ goes full screen. The video follows exactly this.</small>
       </div>
-      <aside class="rv-side"><h4>Slides</h4><ol id="rvSlides"></ol></aside>
+      <aside class="rv-side"><h4>Slides</h4><ol id="rvSlides"></ol>
+        <div class="rv-tools" id="rvTools" hidden><button class="link" type="button" id="rvTiming">Timing…</button><button class="link" type="button" id="rvLock">Lock</button></div></aside>
     </div>
     <div id="rvIssues"></div>
+    <section class="tmg" id="tmg" hidden aria-label="Timing of this slide">
+      <div class="tmg-h"><b id="tmgTitle">Timing</b><small>Drag a label to the word where it should appear, or click the label, then the word. Free: nothing is redesigned.</small>
+        <button class="btn-2 sm" type="button" id="tmgClose">Cancel</button><button class="btn sm" type="button" id="tmgSave" disabled>Save timing</button></div>
+      <div id="tmgBody"></div></section>
     <div class="watch" id="rvWatch"><div><b>How does it watch?</b><small id="rvWatchNote">Looks for still screens, empty space, small text and pictures nobody can read. Free.</small></div>
       <button class="btn-2 sm" type="button" id="rvWatchGo">Check it</button><button class="btn sm" type="button" id="rvImprove" hidden>Improve with Claude</button><ul id="rvWatchList" hidden></ul></div>
     <div class="feedback">
@@ -442,6 +447,11 @@ Note: three cards, left to right</pre>
       <button type="button" role="radio" data-v="fade" aria-checked="false">Fade</button>
     </div>
     <p class="fine">How one slide gives way to the next. Applies to slides put together from now on.</p>
+    <div class="seg" id="bgSeg" role="radiogroup" aria-label="Background">
+      <button type="button" role="radio" data-v="living" aria-checked="true">Living background</button>
+      <button type="button" role="radio" data-v="still" aria-checked="false">Still background</button>
+    </div>
+    <p class="fine">Living: slow light and drifting specks behind every slide, so no moment looks frozen. Applies to slides put together from now on.</p>
   </section>
 
   <section class="card" aria-labelledby="hPace">
@@ -474,7 +484,7 @@ Note: three cards, left to right</pre>
     <div class="md-drop" id="mdDrop">
       <input type="file" id="mdFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg,video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm" multiple hidden>
       <label for="mdFile" class="btn-2">Upload images or clips</label>
-      <input type="file" id="mdImportFile" accept=".zip,application/zip" hidden><label for="mdImportFile" class="link" title="A character file someone exported with “Export this character as a file”">Import a character</label><button type="button" class="link" id="mdMap" title="A real map with your places pinned, from OpenStreetMap">Add a map</button><span>or drop them here: mascots, logos, icons, office photos (PNG, JPG, WebP, GIF, SVG) and short video clips (MP4, MOV, WebM; up to a minute).</span>
+      <input type="file" id="mdImportFile" accept=".zip,application/zip" hidden><label for="mdImportFile" class="link" title="A character file someone exported with “Export this character as a file”">Import a character</label><button type="button" class="link" id="mdDraw" title="Claude draws an illustration in your brand's colours, about 10 cents each">Draw an illustration</button><button type="button" class="link" id="mdMap" title="A real map with your places pinned, from OpenStreetMap">Add a map</button><span>or drop them here: mascots, logos, icons, office photos (PNG, JPG, WebP, GIF, SVG) and short video clips (MP4, MOV, WebM; up to a minute).</span>
     </div>
     <div class="md-find"><input type="search" id="mdSearch" placeholder="Search by name, company, type or description" aria-label="Search the media library" autocomplete="off"><button type="button" class="link" id="mdAll">Collapse all</button></div>
     <div id="mdGrid"></div>
