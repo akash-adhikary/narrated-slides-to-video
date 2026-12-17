@@ -230,13 +230,13 @@ def audio(*seconds): return [np.zeros(int(s * cli.TTS_SR), np.float32) for s in 
 
 def test_an_action_is_a_beat_of_its_own_between_two_sentences():
     sc = {"id": "s1", "chunks": ["a", "b"], "who": {1: "Spotter"},
-          "acts": {0: [("Spotter", "jump", "motion", 1.1)], 1: [("Spotter", "wave", "clip", 0.5)], 2: [("Spotter", "wink", "clip", 0.7)]}}
+          "acts": {0: [("Spotter", "jump", "motion", 1.1)], 1: [("Spotter", "think", "clip", 0.5)], 2: [("Spotter", "wink", "clip", 0.7)]}}
     acts = []; ev, clips, total = cli.build_timeline([sc], [audio(1.0, 0.5)], [{"0": 0, "1": 0}], acts_out=acts, present={0: {"Spotter"}})
     P, G, A = cli.PRE_ROLL, cli.CHUNK_GAP, cli.ACT_GAP
     assert ev[0] == (pytest.approx(P), 0, -1)                                                                  # the slide opens with the character, for its first action
     assert ev[1] == (pytest.approx(P + 1.1 + A), 0, 0)                                                         # then the first sentence, after the jump
     assert [(round(s, 2), round(e, 2), n, k) for s, e, n, k, kind in acts] == [
-        (round(P, 2), round(P + 1.1, 2), "Spotter", "jump"), (round(P + 1.1 + A + 1.0 + G, 2), round(P + 1.1 + A + 1.0 + G + 0.5, 2), "Spotter", "wave"),
+        (round(P, 2), round(P + 1.1, 2), "Spotter", "jump"), (round(P + 1.1 + A + 1.0 + G, 2), round(P + 1.1 + A + 1.0 + G + 0.5, 2), "Spotter", "think"),
         (round(acts[1][1] + A + 0.5 + G, 2), round(acts[1][1] + A + 0.5 + G + 0.7, 2), "Spotter", "wink")]
     assert [c[3] for c in clips] == ["", "Spotter"] and clips[0][0] == pytest.approx(P + 1.1 + A)
     plain = cli.build_timeline([{"id": "s1", "chunks": ["a", "b"]}], [audio(1.0, 0.5)], [{"0": 0, "1": 0}])

@@ -70,6 +70,8 @@ The rules are few:
 | `Subtitle: …` | title slide | A smaller line under the title. Optional. |
 | `## Heading` | slide | Starts a slide; the heading is shown on it. |
 | `Say: …` | heard | Narration, read aloud word for word. Each sentence is one step. |
+| `Feel: proud` | direction | The feeling the video, or a slide, is told with. |
+| `*word*` | heard | A word the voice leans on. The stars aren't shown or read. |
 | `[pause]` `[slow]` `[excited]` … | heard | How a sentence is said. Never shown, never read aloud. |
 | `Show: A · B · C` | seen | Exact on-screen text, word for word. `·` separates points. |
 | `- point` | seen | A bullet: one on-screen point (same as a `Show:` item). |
@@ -78,6 +80,10 @@ The rules are few:
 | `Map: place → place` | seen | The same, with a route that draws itself between them. |
 | `Spotter say: …` | character | The character says it, in its own voice. Not printed. |
 | `Spotter bubble: …` | character | Said aloud and printed in a speech bubble. |
+| `Show now: name` | sequence | It appears exactly here, between the lines above and below. |
+| `Hide: name` | sequence | It leaves exactly here. |
+| `Highlight: name` | sequence | It comes forward, until the next `Highlight:`. |
+| `[pause 2s]` on its own line | sequence | A silence exactly here. |
 | `Spotter animate: wave` | character | The character does something between two sentences. |
 | `Note: …` | direction | A hint for the slide designer. Never shown or spoken. |
 | `Hold: 3` | direction | The finished slide stays up 3 seconds longer. |
@@ -174,6 +180,52 @@ or, one point per line:
 - Without `Show:`, the designer picks the few words worth showing from your narration (and may add a short label of its own, in the
   module's tone).
 - Keep points short: two to five words. A slide reads best with one to four.
+
+## Feeling: telling it as one story
+
+`Feel:` says how something is told: under the title lines for the whole video, under a heading for that slide. Every line that has no tone of its own is said that way.
+
+```
+Title: Welcome to ThoughtSpot
+Feel: warm, a story told to one person
+Say: Hi, and welcome.
+
+## Origin
+Feel: thoughtful, then proud
+Say: It started with frustration.
+Say: [slow] What if *everyone* who needs data could just use it?
+```
+
+- Start it with a word the voices act on: excited, curious, warm, confident, proud, serious, calm, thoughtful, playful, reassuring, dramatic, upbeat, sincere, cheerful, surprised, amazed, gentle or friendly. What follows is for people reading the script.
+- `*word*` stresses a word: the voice leans on it. One a line is plenty.
+- **Direct the narration**, under the script, has Claude do all this: it reads the whole script as one story, gives the video and each slide a feeling, and marks pauses, pace, stress and the odd laugh where they help. It can't change a word, and you can undo it.
+- **Hear this slide** voices the slide your cursor is in with the video's own voices. The video reuses those recordings, so nothing is paid twice.
+- Voices differ. Groq, Google and ElevenLabs v3 act on feelings; the voices on this computer only follow pauses, pace and stress.
+- Changing how a line is said means voicing that line again. Nothing needs a redesign.
+
+## Sequence: what shows when
+
+Things normally appear as they are talked about. When the order matters, say it line by line:
+
+```
+## The old way and the new way
+Say: This is how it used to work.
+Show now: old chart
+Say: It took days.
+
+[pause 1s]
+Hide: old chart
+Show now: new chart
+Say: And this is how it works now.
+Highlight: new chart
+Say: That's the whole idea.
+Note: two simple charts that take turns in the same place
+```
+
+- The name is an item from `Show:`, an image from the media library, or a few words for something to draw (explain it in `Note:`). Use the same name each time.
+- Moving these lines, or changing a pause, needs no redesign. A new name does, for that slide.
+- For something in the middle of a sentence, split the sentence into two `Say:` lines.
+- A pause straight under a `Say:` line belongs to that line; after an empty line it stands on its own.
 
 ## Seen: images
 

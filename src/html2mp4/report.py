@@ -38,7 +38,7 @@ def errors(project=None, days=14):
 def clean(text):
     """Text with keys, embedded pictures and the person's user name taken out."""
     text = str(text)
-    for v in [*(v for k, v in config.load().items() if "key" in k), *(v for k, v in os.environ.items() if k.endswith(("_KEY", "_TOKEN")))]:
+    for v in [*(x for k, v in config.load().items() if "key" in k for x in (v if isinstance(v, list) else [v])), *(v for k, v in os.environ.items() if k.endswith(("_KEY", "_TOKEN")))]:
         if isinstance(v, str) and len(v) >= 12: text = text.replace(v, "[key removed]")
     text = KEY_SHAPES.sub("[key removed]", text)
     text = DATA_URI.sub(lambda m: f"[{m.group(1)}, {len(m.group(0)) * 3 // 4 // 1024} KB, left out]", text)

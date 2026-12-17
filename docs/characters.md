@@ -51,12 +51,32 @@ line up. If a tool will not hold the green steady, try again or use a white back
 The assistant knows what each character can do, so you can ask it: *"add Spotter waving at the start and a wink after the second slide's
 last line."*
 
+## Doing something while talking
+
+A gesture right before the same character's own line goes with it: after `Spotter animate: wave`, "Hi there!" is said as the paw goes up. That is so for wave,
+wink, nod, wag, hop, bounce, wiggle, shake and point. Any other action comes first, then the line. Say it otherwise with `Spotter animate: laugh while talking`
+or `Spotter animate: wave first`.
+
+## Small changes to how a character talks
+
+Ask the script assistant, or write it yourself. None of these needs a redesign:
+
+| What you want | In the script |
+|---|---|
+| A wink while he talks | `Spotter animate: wink` right before his line |
+| A spin first, then a wave with the line | `Spotter animate: spin`, then `Spotter animate: wave`, then his line |
+| Cheekier, softer, more excited | `[playful]`, `[warm]`, `[excited]` at the start of his line |
+| One word to land | `*tiny*` |
+| His voice a bit higher and quicker | `Voice: Spotter = same, pitch +2, pace 1.1` under the title lines |
+
+His mouth follows his voice by itself. It can't be made to open wider or to move without speaking; slow the line (`[slow]`) for calmer lips.
+
 ## Sharing a character
 
 Open the character in **Settings > Media library** and choose **Export this character as a file**. You get one small `.zip` (Spotter's is
 about 8 MB) holding the character, his action clips, the cut-out they were made from (so new actions can still be matched to him) and his
 voice setting. On another computer, **Settings > Media library > Import a character** brings it all in. Importing never overwrites. If you
-already have the same character, only the actions he is missing are added; otherwise, if the name is taken, the copy is called "Spotter (2)", and you are told when two characters speak as the same name. The original green-screen films
+already have the same character, only the actions he is missing are added (and smoother pictures of him, keeping the earlier ones beside); otherwise, if the name is taken, the copy is called "Spotter (2)", and you are told when two characters speak as the same name. The original green-screen films
 are not included.
 
 **Spotter is included.** The Spotter mascot is in the repository as a ready-made file, `examples/characters/Spotter.h2m-character.zip`

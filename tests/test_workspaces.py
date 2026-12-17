@@ -168,3 +168,59 @@ def test_a_script_being_formatted_is_private(two):
         assert alice.get("/api/write/format/fmt1").json() == {"id": "fmt1", "status": "done", "result": {"script": "secret"}}
         assert bob.get("/api/write/format/fmt1").status_code == 404
     finally: studio.format_jobs.pop("fmt1")
+
+
+def test_documents_for_the_assistant_are_private(two):
+    from html2mp4 import documents
+    (people, root) = two; alice, bob = people["alice"][0], people["bob"][0]
+    item = alice.post("/api/write/documents", files=[("files", ("plan.txt", b"The launch plan is a secret for now, thank you.", "text/plain"))], headers=H).json()["items"][0]
+    assert (root / "users" / str(people["alice"][1]["id"]) / "documents" / f"{item['id']}.json").exists()
+    with workspace.using(workspace.for_user(people["alice"][1])): assert documents.for_assistant([item["id"]])
+    with workspace.using(workspace.for_user(people["bob"][1])): assert documents.for_assistant([item["id"]]) == []      # not even with its id
+
+
+def test_hearing_a_slide_is_private(two, monkeypatch):
+    (people, root) = two; alice, bob = people["alice"][0], people["bob"][0]
+    monkeypatch.setattr(studio, "PREVIEWS", root); (root / "hear-h1.m4a").write_bytes(b"sound")
+    studio.hear_jobs["h1"] = {"id": "h1", "status": "done", "title": "Secret", "created": time.time(), "owner": people["alice"][1]["id"]}
+    try:
+        assert alice.get("/api/write/hear/h1").json()["title"] == "Secret" and "owner" not in alice.get("/api/write/hear/h1").json()
+        assert alice.get("/api/write/hear/h1/audio").content == b"sound"
+        assert bob.get("/api/write/hear/h1").status_code == 404 and bob.get("/api/write/hear/h1/audio").status_code == 404
+    finally: studio.hear_jobs.pop("h1")
+
+
+def test_only_an_admin_changes_the_paid_keys_and_limits_and_no_key_is_ever_sent(two):
+    (people, _) = two; member = people["alice"][0]; keys = ["gsk_" + "a1B2" * 12, "AIza" + "c3D4" * 9, "AIza" + "e5F6" * 9]
+    config.set_groq_backup(keys[0], 3); config.set_google_fallback(0, keys[1]); config.set_google_fallback(1, keys[2])
+    for method, path, body in (("PUT", "groq-backup", {"limit": 900}), ("DELETE", "groq-backup", None), ("PUT", "google-fallback", {"limit": 900}), ("PUT", "google-fallback", {"slot": 0, "key": "x" * 40}),
+                               ("DELETE", "google-fallback/0", None), ("POST", "google-fallback/0/test", None), ("POST", "groq-key/test?backup=true", None)):
+        assert member.request(method, f"/api/settings/{path}", json=body, headers=H).status_code == 403, path
+    assert config.groq_backup()["limit"] == 3 and config.google_fallback_keys() == keys[1:]
+    auth.update_user(people["bob"][1]["id"], people["alice"][1]["id"], is_admin=True)                      # an admin isn't shown them either
+    saved = people["bob"][0].put("/api/settings/groq-backup", json={"limit": 4}, headers=H)
+    assert saved.status_code == 200 and saved.json()["groq_backup"]["set"] and not any(k in saved.text for k in keys)
+    for c in (member, people["bob"][0]):
+        for path in ("/api/settings", "/api/settings/usage"):
+            r = c.get(path)
+            assert r.status_code == 200 and not any(k in r.text for k in keys), path
+    text = member.post("/api/report", json={"note": " ".join(keys), "preview": True}, headers=H).text
+    assert not any(k in text for k in keys)
+
+
+def test_a_library_change_lands_in_the_persons_own_library(two, monkeypatch):
+    """Nothing is written to the laptop's library: an SVG's preview for Claude, or the smoother pictures of a character that is there already."""
+    (people, root) = two; alice = people["alice"][0]; shared = root / "laptop-media"
+    monkeypatch.setattr(media, "MEDIA", shared)
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="red"/></svg>'
+    item = alice.post("/api/media", files=[("files", ("logo.svg", svg, "image/svg+xml"))], headers=H).json()["items"][0]
+    with workspace.using(workspace.for_user(people["alice"][1])): assert media.jpeg_for_claude(media.get(item["id"]))
+    z = (pathlib.Path(__file__).parents[1] / "examples" / "characters" / "Spotter.h2m-character.zip").read_bytes()
+    mine = root / "users" / str(people["alice"][1]["id"]) / "media"
+    with workspace.using(workspace.for_user(people["alice"][1])):
+        first, _ = media.import_bundle(z)
+        with media._lock:                                                                         # as it was before the smoother pictures
+            items = media.listing(); next(i for i in items if i["id"] == first["id"])["animated"].pop("swing"); media._save(items)
+        own, notes = media.import_bundle(z)
+        assert any("more smoothly" in n for n in notes) and media.path(own).parent == mine and media.path(own).exists()
+    assert not shared.exists()

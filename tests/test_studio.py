@@ -286,6 +286,8 @@ def test_apply_runs_one_design_for_a_script_edit_and_visual_requests_together(cl
     assert sorted(re.search(r"from: ([^.]*)\.", r["text"]).group(1) for r in sent) == ["s2", "s3"]      # side by side, one call per slide
     assert all("make it a flow" in r["text"] and "Visual changes" in r["text"] for r in sent)
     assert not fake.of("design")                                                   # nothing else was designed
+    shown = [b["text"] for b in fake.of("check")[0]["content"] if b["type"] == "text"]                        # and the slide the request named was looked at, before and after
+    assert len(fake.of("check")) == 1 and any("BEFORE, slide s3" in x for x in shown) and any("AFTER, slide s3" in x for x in shown) and not any("slide s2" in x for x in shown)
     after = projects.slides(pid)
     assert after["s1"] == before["s1"] and after["s4"]["html"] == before["s3"]["html"]      # the slide after the insert kept its design
     p = client.get(f"/api/projects/{pid}").json()

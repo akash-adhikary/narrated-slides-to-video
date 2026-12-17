@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import auth, workspace, chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, htmlimport, media, modulefile, music as music_beds, package, projects, report, review, script, tones, verify
+from html2mp4 import auth, workspace, chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, documents, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, usage, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -550,7 +550,7 @@ def create_job(req: JobRequest, kind: str = "video"):
     sig = video_signature(text, req, music_arg)
     if kind == "video":                                     # this exact video was made already (and is still there): show it, nothing to redo
         for other in sorted(jobs.values(), key=lambda o: -o["created"]):
-            if workspace.mine(other) and other.get("kind") != "preview" and other.get("sig") == sig and other["status"] == "done" and not other.get("voice_note") and all(pathlib.Path(f).exists() for f in (other.get("files") or {"x": "/nonexistent"}).values()):
+            if workspace.mine(other) and other.get("kind") != "preview" and other.get("sig") == sig and other["status"] == "done" and not other.get("voice_note") and not voice_replaced(other) and all(pathlib.Path(f).exists() for f in (other.get("files") or {"x": "/nonexistent"}).values()):
                 return {**public(other), "reused": True}
     words = sum(len(c.split()) for s in cli.load_scenes(text) for c in s["chunks"])
     jid = uuid.uuid4().hex[:10]
@@ -567,6 +567,17 @@ def create_job(req: JobRequest, kind: str = "video"):
             if other.get("kind") == "preview" and other["id"] != jid and workspace.mine(other): cancel_job(other["id"])
     save_jobs(); queues[kind].put(jid)
     return public(jobs[jid])
+
+
+def voice_replaced(job):
+    """Was a finished video made with recordings that have been voiced again since, or that turned out to be damaged? Then the same request makes a
+    better video, so it isn't "already made". (A video keeps copies of its recordings in its package.)"""
+    d = pathlib.Path(job.get("folder") or "/nonexistent") / "narration"
+    for f in d.glob("*.wav") if d.exists() else []:
+        now = cli.CACHE / "tts" / f.name
+        if now.exists() and now.read_bytes() != f.read_bytes(): return True
+        if f.name.startswith("gq-") and cli._damaged(str(f), f.stat().st_mtime): return True
+    return False
 
 
 def video_signature(text, req, music_arg):
@@ -760,7 +771,7 @@ def voice_settings():
     return {"elevenlabs_key": config.elevenlabs_key_status(), "narrator": config.narrator_voice(), "chosen": config.chosen_voice(),
             "model": config.elevenlabs_model(), "models": [{"id": k, "name": n, "desc": d} for k, (n, d) in elevenlabs.MODELS.items()],
             "voices": voice_options(),
-            "google_key": config.google_key_status(), "google_model": config.google_model(), "groq_key": config.groq_key_status(),
+            "google_key": config.google_key_status(), "google_model": config.google_model(), "google_fallback": config.google_fallback() | {"spent": round(usage.google_fallback_spent(), 2)}, "groq_key": config.groq_key_status(), "groq_backup": config.groq_backup() | {"spent": round(usage.backup_spent(), 2)},
             "google_models": [{"id": m, "name": googlevoice.MODELS.get(m, (m.replace("-preview-tts", "").replace("gemini-", "Gemini "),))[0],
                                "desc": googlevoice.MODELS.get(m, ("", "A Gemini voice model"))[1]} for m in config.google_models()]}
 
@@ -773,6 +784,7 @@ def put_google_key(body: KeyIn):
     except googlevoice.GoogleVoiceError as e: raise HTTPException(400, str(e))
     if not acct["models"]: raise HTTPException(400, "That key works, but it can't use any of Google's voice models.")
     config.set_google_key(key, acct["models"])
+    googlevoice._RESTING.clear()
     return voice_settings() | {"account": acct}
 
 
@@ -790,21 +802,91 @@ def put_groq_key(body: KeyIn):
     if not re.fullmatch(r"[A-Za-z0-9_.\-]{30,200}", key): raise HTTPException(400, "That doesn't look like a Groq API key (console.groq.com → API keys; it starts with gsk_).")
     try: acct = groqvoice.account(key)
     except groqvoice.GroqVoiceError as e: raise HTTPException(400, str(e))
-    config.set_groq_key(key)
-    return voice_settings() | {"account": acct}
+    config.set_groq_key(key); groqvoice._RESTING.clear()
+    return voice_settings() | {"account": acct, "terms": groqvoice.terms_accepted(key), "terms_url": groqvoice.TERMS_URL}
 
 
 @app.post("/api/settings/groq-key/test")
-def test_groq_key():
-    if not groqvoice.key(): raise HTTPException(400, "No Groq key is set yet. Paste one above.")
-    try: acct = groqvoice.account()
+def test_groq_key(backup: bool = False):
+    key = config.groq_backup_key() if backup else groqvoice.first_key()
+    if not key: raise HTTPException(400, "No Groq key is set yet. Paste one above.")
+    try: acct = groqvoice.account(key)
     except groqvoice.GroqVoiceError as e: raise HTTPException(400, str(e))
-    return {"ok": True, "account": acct}
+    return {"ok": True, "account": acct, "terms": groqvoice.terms_accepted(key), "terms_url": groqvoice.TERMS_URL}
+
+
+class BackupIn(BaseModel):
+    key: str | None = None
+    limit: float | None = None
+
+
+@app.put("/api/settings/groq-backup")
+def put_groq_backup(body: BackupIn):
+    """A second Groq key, from a paid account, for when the first has nothing left, and what it may cost a month."""
+    if body.limit is not None and not 0.1 <= body.limit <= 1000: raise HTTPException(400, "Choose a limit between $0.10 and $1,000 a month.")
+    out = {}
+    if body.key is not None:
+        key = body.key.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]{30,200}", key): raise HTTPException(400, "That doesn't look like a Groq API key (it starts with gsk_).")
+        if key == groqvoice.first_key(): raise HTTPException(400, "That's the same key as the one above. The backup has to come from another, paid account.")
+        try: acct = groqvoice.account(key)
+        except groqvoice.GroqVoiceError as e: raise HTTPException(400, str(e))
+        out = {"account": acct, "terms": groqvoice.terms_accepted(key), "terms_url": groqvoice.TERMS_URL}
+    config.set_groq_backup(body.key, body.limit)
+    return voice_settings() | out
+
+
+@app.delete("/api/settings/groq-backup")
+def delete_groq_backup():
+    config.clear_groq_backup()
+    return voice_settings()
 
 
 @app.delete("/api/settings/groq-key")
 def delete_groq_key():
     config.clear_groq_key()
+    return voice_settings()
+
+
+class FallbackIn(BaseModel):
+    slot: int | None = None
+    key: str | None = None
+    limit: float | None = None
+
+
+@app.put("/api/settings/google-fallback")
+def put_google_fallback(body: FallbackIn):
+    """One of the two fallback Google keys (from a project with billing on), or what they may cost a month."""
+    if body.limit is not None and not 0.1 <= body.limit <= 1000: raise HTTPException(400, "Choose a limit between $0.10 and $1,000 a month.")
+    if body.key is not None:
+        key, others = body.key.strip(), config.google_fallback_keys()
+        if body.slot not in range(config.GOOGLE_FALLBACKS): raise HTTPException(400, "There are two fallback keys.")
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]{30,200}", key): raise HTTPException(400, "That doesn't look like a Gemini API key (it starts with AIza or AQ.).")
+        if key == googlevoice.first_key() or key in [k for i, k in enumerate(others) if i != body.slot]: raise HTTPException(400, "That key is already used here. A fallback has to come from another project.")
+        try: googlevoice.account(key)
+        except googlevoice.GoogleVoiceError as e: raise HTTPException(400, str(e))
+        paid = googlevoice.billed(key)
+        if paid is False: raise HTTPException(400, "That key works, but its project is on Google's free plan. A fallback needs billing turned on: in aistudio.google.com open API keys, choose “Set up billing” beside the project, then save the key here again.")
+        if paid is None: raise HTTPException(400, "Couldn't check that key's plan just now. Try again in a minute.")
+        config.set_google_fallback(body.slot, key); googlevoice._RESTING.pop(key, None)
+    config.set_google_fallback(limit=body.limit)
+    return voice_settings()
+
+
+@app.post("/api/settings/google-fallback/{slot}/test")
+def test_google_fallback(slot: int):
+    key = config.google_fallback_keys()[slot] if slot in range(config.GOOGLE_FALLBACKS) else None
+    if not key: raise HTTPException(400, "No key is saved there.")
+    try: googlevoice.account(key)
+    except googlevoice.GoogleVoiceError as e: raise HTTPException(400, str(e))
+    paid = googlevoice.billed(key)
+    if paid is False: raise HTTPException(400, "The key works, but its project is on the free plan now: turn billing on, or remove it.")
+    return {"ok": True, "billed": paid}
+
+
+@app.delete("/api/settings/google-fallback/{slot}")
+def delete_google_fallback(slot: int):
+    if slot in range(config.GOOGLE_FALLBACKS): config.set_google_fallback(slot, None)
     return voice_settings()
 
 
@@ -1007,6 +1089,7 @@ def write_look(body: ScriptIn):
 class FormatIn(ScriptIn):
     mode: str = "format"                    # "format": the same words, in the Studio's lines; "write": a new script from notes
     project_id: str | None = None
+    wish: str = ""                        # direct: how it should feel, in the person's words
 
 
 format_jobs = {}
@@ -1017,13 +1100,18 @@ def write_format(body: FormatIn):
     """Turn text written elsewhere into a script, in the background; poll /api/write/format/{id}. Nothing is saved here: the page puts
     the result in the editor, where it can be undone."""
     from html2mp4 import importer
-    if body.mode not in ("format", "write"): raise HTTPException(400, "Unknown mode.")
+    if body.mode not in ("format", "write", "direct"): raise HTTPException(400, "Unknown mode.")
     if not config.api_key_status()["set"] and not (body.mode == "format" and importer.look(body.script)["free"]):
         raise HTTPException(400, "This needs an Anthropic API key. Add one in Settings.")
     p = projects.get(body.project_id) if body.project_id else None
     for k in [k for k, j in format_jobs.items() if time.time() - j["created"] > 3600]: format_jobs.pop(k, None)
     jid = uuid.uuid4().hex[:10]; job = format_jobs[jid] = {"id": jid, "status": "running", "letters": 0, "created": time.time(), "owner": workspace.owner()}
     def work():
+        try:
+            if body.mode == "direct": job.update(result=direct.direct(body.script, body.wish, p.get("tone") if p else None, progress=lambda n: job.update(letters=n)), status="done"); return
+        except ai.AIError as e: job.update(status="failed", error=str(e)); return
+        except script.ScriptError as e: job.update(status="failed", error=f"Fix this first: {e}"); return
+        except Exception as e: job.update(status="failed", error=f"Something went wrong ({type(e).__name__}). Your script hasn't been changed."); report.note_error("direct the narration", e, body.project_id, e); return  # noqa: BLE001
         try: job.update(result=importer.convert(body.script, body.mode, p.get("tone") if p else None, progress=lambda n: job.update(letters=n)), status="done")
         except ai.AIError as e: job.update(status="failed", error=str(e))
         except Exception as e: job.update(status="failed", error=f"Something went wrong ({type(e).__name__}). Your text hasn't been changed.")  # noqa: BLE001
@@ -1043,6 +1131,61 @@ def write_ai_guide(download: bool = False):
     from html2mp4 import importer
     return Response(importer.ai_guide(), media_type="text/markdown; charset=utf-8",
                     headers={"Content-Disposition": attachment("narrated-slides-script-guide.md")} if download else {})
+
+
+# ---------------------------------------------------------------- hear one slide in the real voices, before making the video
+
+hear_jobs: dict[str, dict] = {}
+
+
+class HearIn(BaseModel):
+    script: str
+    slide: str = "s0"
+
+
+def slide_scene(text, sid):
+    """The narration of one slide as it will be told (its feeling, marks and speakers), from the script as it is right now."""
+    m = parse_or_422(text); scenes = cli.load_scenes(compose.basic_module(m, config.brand()))
+    sc = next((s for s in scenes if s["id"] == sid), None)
+    if sc is None: raise HTTPException(404, "That slide has no narration.")
+    return sc, (m.title if sid == "s0" else m.slides[int(sid[1:]) - 1].title)
+
+
+def hear_view(job): return {k: v for k, v in job.items() if k != "owner"}
+
+
+@app.post("/api/write/hear")
+def hear_slide(body: HearIn):
+    """Voice one slide with the voices the video will use, pauses and all. The clips are kept, so the video uses them and nothing is paid twice."""
+    sc, title = slide_scene(body.script, body.slide); voice, pron, cache = config.narrator_voice(), config.glossary().get("pronunciations", {}), cli.CACHE / "tts"
+    todo = cli.pending([sc], voice, NARRATION_SPEED, cache, pron)
+    for k in [k for k, j in hear_jobs.items() if time.time() - j["created"] > 3600]: hear_jobs.pop(k, None)
+    jid = uuid.uuid4().hex[:10]; job = hear_jobs[jid] = {"id": jid, "status": "running", "title": title, "voice": package.voice_label(voice), "new": todo, "created": time.time(), "error": "", "owner": workspace.owner()}
+    def work():
+        try:
+            audio = cli.synthesize([sc], voice, NARRATION_SPEED, cache, pronounce=pron); times = cli.word_times([sc], voice, NARRATION_SPEED, cache, pron)
+            _, clips, total = cli.build_timeline([sc], audio, [{}], cuts=cli.sentence_cuts([sc], audio, times, pron))
+            out = cli.np.zeros(int((clips[-1][0] + 0.6) * cli.TTS_SR) + len(clips[-1][1]), "float32")
+            for t, a, *_ in clips: i = int(t * cli.TTS_SR); out[i:i + len(a)] += a
+            PREVIEWS.mkdir(parents=True, exist_ok=True); wav, dst = PREVIEWS / f"hear-{jid}.wav", PREVIEWS / f"hear-{jid}.m4a"
+            cli.sf.write(wav, out, cli.TTS_SR); to_m4a(wav, dst); wav.unlink(); job.update(status="done", seconds=round(len(out) / cli.TTS_SR, 1))
+        except cloudvoice.VoiceServiceError as e: job.update(status="failed", error=str(e))
+        except Exception as e: job.update(status="failed", error=f"It couldn't be voiced ({type(e).__name__})."); report.note_error("hear a slide", e, exc=e)  # noqa: BLE001
+    workspace.thread(work)
+    return hear_view(job)
+
+
+@app.get("/api/write/hear/{jid}")
+def hear_status(jid: str):
+    if not mine(hear_jobs, jid): raise HTTPException(404, "That preview is no longer available.")
+    return hear_view(hear_jobs[jid])
+
+
+@app.get("/api/write/hear/{jid}/audio")
+def hear_audio(jid: str):
+    f = PREVIEWS / f"hear-{jid}.m4a"
+    if not mine(hear_jobs, jid) or not f.exists(): raise HTTPException(404, "That preview is no longer available.")
+    return FileResponse(f, media_type="audio/mp4")
 
 
 @app.post("/api/write/review")
@@ -1065,6 +1208,18 @@ class ChatIn(BaseModel):
     script: str = ""
     project_id: str | None = None
     attachments: list[str] = []           # media-library ids of images attached to the last message
+    documents: list[str] = []             # documents dropped in this conversation (ids from /api/write/documents)
+    viewing: dict | None = None           # the slide in the player right now: {"slide": "s2", "step": 1}
+
+
+@app.post("/api/write/documents")
+def add_documents(files: list[UploadFile] = File(...)):
+    """Documents for the assistant to work from. Each one that can't be read is named, with why."""
+    out, errors = [], []
+    for f in files[:10]:
+        try: out.append(documents.add(f.file.read(documents.MAX_FILE + 1), f.filename or "document"))
+        except documents.DocumentError as e: errors.append(str(e))
+    return {"items": out, "errors": errors}
 
 
 MAX_ATTACHED = 12                       # pictures the assistant can look at in one message (they are small, scaled-down copies)
@@ -1076,12 +1231,12 @@ def chat_images(body):
     picks = [media.get(i) for i in body.attachments[:MAX_ATTACHED]]
     for it in media.listing():
         if len(picks) >= MAX_ATTACHED + 2: break
-        if it["id"] not in body.attachments and (it["name"].casefold() in last.casefold() or it["id"] in last) and it["format"] != "svg":
+        if it["id"] not in body.attachments and (it["name"].casefold() in last.casefold() or it["id"] in last):
             if sum(1 for p in picks if p and p["id"] not in body.attachments) < 2: picks.append(it)
     out = []
     for it in picks:
-        if it and it["format"] != "svg":
-            try: out.append((it["id"], it["name"], media.jpeg_for_claude(it)))
+        if it:
+            try: out.append((it["id"], it["name"] + (" (an SVG, shown on a light and a dark background)" if it["format"] == "svg" else " (a video clip: this is one moment of it)" if it["format"] in media.VIDEO_FORMATS else ""), media.jpeg_for_claude(it)))
             except Exception: pass
     return out
 
@@ -1108,8 +1263,12 @@ def run_image_ops(job, ops):
 
 def run_chat(job, body, designed, slides, module=None):
     turn = {"at": time.time(), "said": str(body.messages[-1].get("content", "")), "script": body.script, "pictures": body.attachments}
+    helper = None
     try:
-        res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module,
+        p = projects.get(body.project_id) if body.project_id and designed else None
+        helper = look.Helper(body.script, projects.version_html(p["id"], p["current"]) if p else None, p["script"] if p else None,
+                             on_stage=lambda st: job.update(stage=st)) if body.script.strip() else None
+        res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module, helper=helper, viewing=body.viewing, documents=documents.for_assistant(body.documents),
                         library=media.catalog_text(), images=chat_images(body), on_stage=lambda st: job.update(stage="Writing the changes into your script…", writing=True))
         if res.get("image_ops"):
             job.update(reply=res["reply"], stage="Editing images…")
@@ -1120,6 +1279,9 @@ def run_chat(job, body, designed, slides, module=None):
         job.update(status="failed", error=str(e)); report.note_error("assistant", e, body.project_id)
     except Exception as e:  # noqa: BLE001 — surface anything unexpected, keep the Studio running
         job.update(status="failed", error=f"Something went wrong ({type(e).__name__}: {e})."); report.note_error("assistant", e, body.project_id, e)
+    if helper:
+        helper.close()
+        if helper.used: turn["looked"] = helper.used
     if body.project_id:
         if job.get("error"): turn["error"] = job["error"]
         try: projects.chat_log(body.project_id, {**turn, "seconds": round(time.time() - turn["at"], 1)})
@@ -1154,7 +1316,7 @@ def moment_note(m):
     t, rows = 0.6, []
     for i, sl in enumerate(m.slides):
         rows.append(f"s{i + 1} ({sl.title}) starts at about {int(t // 60)}:{int(t % 60):02d}")
-        t += sum(len(x.split()) / 2.2 + 0.45 for x in sl.say) + 0.9 + 1.6 * len(sl.acts)       # (an action takes a second or two)
+        t += sum(len(x.split()) / 2.2 + 0.45 for x in sl.say) + 0.9 + sum(1.6 if a['who'] else 0.5 if not a['do'].startswith('wait') else float(a['do'][6:]) for a in sl.acts)       # (an action takes a second or two)
     return "Times in the feedback (like 2:51) refer to the finished video. Approximate slide start times: " + "; ".join(rows) + "."
 
 
@@ -1183,7 +1345,7 @@ def eta_for(job):
     return {"plan": None, "write": left * 12 + 90, "check": 75, "fix": 60, "review": 30}.get(phase)
 
 
-def run_design(job, project_id, only=None, feedback="", note="", mode="design", remap=None):
+def run_design(job, project_id, only=None, feedback="", note="", mode="design", remap=None, check=None):
     """Design, revise or just re-check slides in the background, then save the result as a new version."""
     def progress(f, label): job.update(progress=round(f, 3), label=label, phase=phase_of(label))
     def activity(kind, text): job["activity"].append({"t": round(time.time() - job["started"], 1), "kind": kind, "text": text})
@@ -1217,6 +1379,9 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
                                 activity=activity, thought=thought, effort={"design": config.design_effort()},
                                 motion=config.motion(), script_text=p["script"],
                                 timing_note=(moment_note(m) + "\n" + history_note(p, only, feedback)).strip() if feedback else "")
+            asked = [x for x in only or [] if check and (re.search(rf"\b{x}\b", check) or not re.search(r"\bs\d+\b", check))]               # the slides the request is about
+            if asked and prev and len(asked) <= look.MAX_CHECKED and p["versions"]:             # `check`: how it was asked to look, in the person's words
+                res = checked_design(job, p, m, brand, ref, res, asked, check, remap, progress, activity, thought)
             problems = [i for i in res["issues"] if i.kind != "invented"] + [i for i in res["issues"] if i.kind == "invented"]
             if only and p["versions"]: problems += kept_issues(p, only, remap, problems)
             projects.save_version(project_id, res["html"], res["slides"], note, cost=res["cost"], issues=problems)
@@ -1225,6 +1390,24 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
             job.update(status="failed", error=str(e)); report.note_error("design", e, project_id)
         except Exception as e:  # noqa: BLE001 — surface anything unexpected, keep the Studio running
             job.update(status="failed", error=f"Something went wrong while designing the slides ({type(e).__name__}: {e})."); report.note_error("design", e, project_id, e)
+
+
+def checked_design(job, p, m, brand, ref, res, only, feedback, remap, progress, activity, thought):
+    """Look at the changed slides and compare them with what was asked. If it isn't there, the designer gets one more go, told exactly what is missing.
+    The answer is kept on the job ("checked"), so the person is told what was seen instead of just "done"."""
+    request = feedback[:4000]
+    try:
+        old = (projects.version_html(p["id"], p["current"]), script.parse(json.loads((projects.folder(p["id"]) / "versions" / f"v{p['current']}.json").read_text()).get("script") or p["script"]))
+        for go in range(2):
+            job.update(progress=0.96, label="Checking the change against what you asked")
+            got, cost = look.check_change(request, m, old, res["html"], only, remap); res["cost"] += cost
+            activity("check", ("Done as asked: " if got["done"] else "Not there yet: ") + got["seen"]); job["checked"] = {"done": got["done"], "seen": got["seen"]}
+            if got["done"] or go or not got["fix"].strip(): break
+            again = design.design(m, brand, reference=ref, previous=res["slides"], only=only, feedback=f"{feedback}\n\nA first attempt was made, but this is still missing. Do exactly this: {got['fix']}", progress=lambda f, l: progress(0.9, l),
+                                  tone=p.get("tone"), activity=activity, thought=thought, effort={"design": config.design_effort()}, motion=config.motion(), script_text=p["script"], polish=False)
+            res = {**again, "cost": res["cost"] + again["cost"]}
+    except Exception as e: report.note_error("checking a change", e, p["id"], e)                          # noqa: BLE001 — the change itself stands
+    return res
 
 
 def kept_issues(p, only, remap, found):
@@ -1421,6 +1604,7 @@ def import_text(page, foreign=True):
     except script.ScriptError as e: raise HTTPException(422, f"The script inside this file couldn't be read: {e}")
     slides = data.get("slides") if isinstance(data.get("slides"), dict) else None
     p = projects.create(m.title, data["script"], name=m.title)
+    media.adopt_from_page(page, [x for sl in m.slides for x in sl.images])
     found = verify.inspect(page, m, config.glossary()["banned"], shots=False)["issues"]
     note = "Imported from a file" + (" (changed outside the Studio)" if data["edited"] else "")
     projects.save_version(p["id"], page, slides, note, issues=found, mode="design" if slides else "basic")
@@ -1453,6 +1637,8 @@ def import_module_file(text):
     except script.ScriptError as e:
         if versions: raise HTTPException(422, f"The script inside this file couldn't be read: {e}")
         m, title = None, str(doc.get("title") or doc.get("name") or "Module")             # a module that is only a name and a title so far
+    current = next((v["html"] for v in versions if v["n"] == doc.get("current")), "")
+    if current: media.adopt_from_page(current, [x for sl in (m.slides if m else []) for x in sl.images])           # its pictures come along
     p = projects.create(title, doc["script"], name=doc.get("name") or title)             # a name you already use gets "(2)" rather than a second copy of it
     for v in versions:
         slides = v.get("slides") if isinstance(v.get("slides"), dict) else None
@@ -1723,6 +1909,10 @@ def preview_scenes(scenes):
 def _player_scenes(page): return cli.load_scenes(compose.refresh_media(page))
 
 
+@functools.lru_cache(maxsize=2)
+def player_jaws(page): return media.page_jaws(page)
+
+
 def player_scenes(page):
     """A page's sentences as the player has them (an older page gets its pauses where the script has them). Remembered, as every sentence asks."""
     return copy.deepcopy(_player_scenes(page))
@@ -1739,7 +1929,7 @@ def narration_plan(pid, v, real=None):
     pron = config.glossary().get("pronunciations", {})
     cache = cli.CACHE / "tts"
     def plan(scenes, voice):
-        return scenes, pron, cache, [[cli.clip_path(c, cli.chunk_voice(sc, ci, voice), NARRATION_SPEED, cache, pron) for ci, c in enumerate(sc["chunks"])] for sc in scenes], voice
+        return scenes, pron, cache, [[cli.clip_path(cli.voiced(sc, ci, voice), cli.chunk_voice(sc, ci, voice), NARRATION_SPEED, cache, pron) for ci in range(len(sc["chunks"]))] for sc in scenes], voice
     if real is not False:
         own = plan(player_scenes(page), config.narrator_voice())
         if real or narration_saved(own[3]): return own
@@ -1756,10 +1946,11 @@ def narration_cuts(scenes, files, times, pron):
     return [[[[at, secs] for at, secs, _ in cuts.get((si, ci), ())] for ci in range(len(row))] for si, row in enumerate(files)]
 
 
-def narration_mouths(scenes, files):
-    """How open a character's mouth is while it speaks, ten times a second (None for the narrator's sentences)."""
-    def one(f): lv = cli.mouth_levels(cli.sf.read(f, dtype="float32")[0]); return [max(lv[k:k + cli.MOUTH_HOLD]) for k in range(0, len(lv), cli.MOUTH_HOLD)]
-    return [[one(f) if (sc.get("who") or {}).get(ci) else None for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
+def narration_mouths(scenes, files, jaws):
+    """The talking picture a character is at while it speaks, 30 times a second (None for the narrator's sentences), as in the video."""
+    talk = cli.speaker_jaws(jaws)
+    def one(f, who): return cli.mouth_path(cli.mouth_levels(cli.sf.read(f, dtype="float32")[0]), talk[who]) if who in talk else None
+    return [[one(f, (sc.get("who") or {}).get(ci)) for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
 
 
 def narration_ready(pid, v, plan):
@@ -1770,7 +1961,7 @@ def narration_ready(pid, v, plan):
     return {"status": "done", "progress": 1.0, "label": "Ready", "error": "",
             "urls": [[url(f"/api/projects/{pid}/narration/audio/{si}/{ci}{q}") for ci in range(len(row))] for si, row in enumerate(files)],
             "times": (times := cli.word_times(scenes, voice, NARRATION_SPEED, cache, pron)), "cuts": narration_cuts(scenes, files, times, pron),
-            "mouth": narration_mouths(scenes, files)}
+            "mouth": narration_mouths(scenes, files, player_jaws(projects.version_html(pid, v or projects.get(pid)["current"])))}
 
 
 @app.post("/api/projects/{pid}/narration")
@@ -1829,7 +2020,7 @@ def revise(pid: str, body: ReviseIn):
     if not config.api_key_status()["set"]: raise HTTPException(400, "Add your Anthropic API key in Settings first.")
     if not body.feedback.strip(): raise HTTPException(400, "Write what you'd like changed.")
     projects.add_feedback(pid, body.feedback.strip(), body.scope or "all")
-    return {"job": start_design(pid, only=body.scope or None, feedback=body.feedback.strip(), note=f"Feedback: {body.feedback.strip()[:70]}")}
+    return {"job": start_design(pid, only=body.scope or None, feedback=body.feedback.strip(), note=f"Feedback: {body.feedback.strip()[:70]}", check=body.feedback.strip())}
 
 
 def align_slides(old_text, new_text):
@@ -1838,7 +2029,7 @@ def align_slides(old_text, new_text):
     ids that need designing. Adding or removing a slide in the middle therefore doesn't redesign the slides after it."""
     import difflib
     old, new = script.parse(old_text), script.parse(new_text)
-    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(sorted(s.image_cues.items())), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
+    key = script.design_key
     remap, changed = {}, []
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [key(x) for x in old.slides], [key(x) for x in new.slides], autojunk=False).get_opcodes():
         if op == "equal":
@@ -2015,7 +2206,8 @@ def apply_changes(pid: str, body: ApplyIn):
         ("Visual changes the author asked for:\n" + "\n".join(f"- {('slides ' + ', '.join(r['slides'])) if r['slides'] else 'the whole module'}: {r['request']}" for r in reqs)) if reqs else ""] if x)
     for r in reqs: projects.add_feedback(pid, r["request"], r["slides"] or "all")
     parts = ([f"script edited ({len(ids)} slide{'s' if len(ids) != 1 else ''})"] if ids else []) + ([f"{len(reqs)} visual change{'s' if len(reqs) != 1 else ''}"] if reqs else [])
-    return {"job": start_design(pid, only=only, feedback=feedback, remap=remap, note="Assistant: " + " and ".join(parts)), "changed": ids}
+    return {"job": start_design(pid, only=only, feedback=feedback, remap=remap, note="Assistant: " + " and ".join(parts),
+                                check="\n".join(f"{', '.join(x.get('slides') or []) or 'all slides'}: {x['request']}" for x in reqs) or None), "changed": ids}
 
 
 @app.post("/api/projects/{pid}/design")
@@ -2171,6 +2363,8 @@ def main():
     if auth.enabled():
         made = auth.bootstrap()
         print(f"  Sign-in is on. {'First admin created: ' + made + ' (must choose a new password at first sign-in).' if made else ''}", flush=True)
+    else:                                                          # (hosted: each library is a person's own, so there is none to add to at the start)
+        for name, n in media.load_packs().items(): print(f"  {name}: {n} pictures added to the media library")
     load_jobs()
     for lane in queues: threading.Thread(target=worker, args=(lane,), daemon=True).start()
     threading.Thread(target=warm_up, daemon=True).start()

@@ -11,8 +11,8 @@ DRAFT = "Title: Onboarding Basics\nSubtitle: Week one\nSay: Welcome aboard.\n\n#
 class U: input_tokens, output_tokens = 2000, 400
 
 
-def fake(system, content, schema, effort="low", max_tokens=0, on_text=None, on_thinking=None, messages=None):
-    last = messages[-1]["content"]
+def fake(system, content, schema, effort="low", max_tokens=0, on_text=None, on_thinking=None, messages=None, tools=None, run_tool=None):
+    last = messages[-1]["content"]; last = last if isinstance(last, str) else last[-1]["text"]            # (pictures of the slide may come first)
     if "boom" in last: raise ai.AIError("Anthropic's rate limit was reached. Wait a minute and try again.")
     said, has_slides = last.split("The person says:")[-1], "\n## " in last           # a new module's script is only its title line
     if has_slides and "flow" in said:
@@ -496,3 +496,32 @@ def test_report_a_problem_can_be_read_first_and_saves_one_file(bare):
     assert d.value.suggested_filename.startswith("Broken one problem report") and d.value.suggested_filename.endswith(".zip")
     bare.wait_for_function("() => document.querySelector('#rpState').textContent.includes('Saved')")
 
+
+
+def test_the_narration_is_directed_heard_and_undone(bare, monkeypatch):
+    from html2mp4 import direct
+    from test_direct import S, M
+    monkeypatch.setattr(direct, "direct", lambda text, wish="", tone=None, progress=None: {"script": M, "story": f"Warm, {wish}.", "marked": 3, "added": 3, "lines": 4, "slides": 2, "cost": 0.05, "back": 0})
+    seen = []; monkeypatch.setattr(studio, "slide_scene", lambda text, sid: seen.append(sid) or (_ for _ in ()).throw(studio.HTTPException(404, "That slide has no narration.")))
+    new_module(bare, "Directed"); bare.evaluate("t => { const b = document.querySelector('#wScript'); b.value = t; b.dispatchEvent(new Event('input', {bubbles: true})); }", S)
+    bare.wait_for_selector("#wDirect:not([disabled])"); bare.click("#wDirect"); bare.fill("#dirWish", "and kind"); bare.click("[data-f=direct]")
+    bare.wait_for_selector("#wFmt:has-text('Narration directed')"); assert "Warm, and kind." in bare.inner_text("#wFmt") and bare.evaluate("document.querySelector('#wScript').value") == M
+    assert bare.locator(".script-editor .ss").count() == 2
+    bare.evaluate("() => { const v = window.scriptEditor, t = v.state.doc.toString(); v.dispatch({selection: {anchor: t.indexOf('Facts')}}); }"); bare.click("#wHearBtn"); bare.wait_for_selector("#wHear .err"); assert seen == ["s2"]
+    bare.click("#wFmt [data-f=undo]"); assert bare.evaluate("document.querySelector('#wScript').value") == S
+
+
+def test_documents_and_logos_can_be_dropped_and_what_cannot_be_used_is_said(bare, tmp_path, monkeypatch):
+    from html2mp4 import documents, media
+    from test_documents import LOGO, docx
+    monkeypatch.setattr(media, "MEDIA", tmp_path / "media"); monkeypatch.setattr(documents, "folder", lambda: tmp_path / "docs"); new_module(bare, "Dropped"); bare.click("#aiOrb"); got = []
+    monkeypatch.setattr(studio.chat, "turn", lambda *a, documents=(), images=(), **k: got.append((documents, images)) or {"reply": "Read it.", "script": None, "summary": [], "visual_requests": [], "suggestions": [], "changes": [], "cost": 0})
+    bare.evaluate("""async files => { const d = new DataTransfer(); for(const [n, t, b] of files) d.items.add(new File([Uint8Array.from(b)], n, {type: t}));
+        document.querySelector('#aiPanel').dispatchEvent(new DragEvent('drop', {dataTransfer: d, bubbles: true, cancelable: true})); }""",
+        [["brief.docx", "", list(docx())], ["logo.svg", "image/svg+xml", list(LOGO)], ["sheet.xlsx", "", [1, 2, 3]]])
+    bare.wait_for_selector("#aiDropNote:not([hidden])"); assert "sheet.xlsx" in bare.inner_text("#aiDropNote")
+    assert bare.locator("#aiAtt .ai-chip-img").count() == 2 and "brief.docx" in bare.inner_text("#aiAtt")
+    bare.fill("#aiInput", "use these"); bare.click("#aiSend"); bare.wait_for_selector(".ai-msg.bot:has-text('Read it.')")
+    assert got[0][0][0][0] == "brief.docx" and "fact driven" in got[0][0][0][2] and "logo" in got[0][1][0][1].lower() and bare.locator("#aiDropNote").is_hidden() and bare.locator(".ai-doc").count() == 1
+    bare.fill("#aiInput", "and shorter"); bare.click("#aiSend"); bare.wait_for_function("() => document.querySelectorAll('.ai-msg.bot').length === 2")
+    assert got[1][0][0][0] == "brief.docx"                                                           # still known in the next message

@@ -126,11 +126,11 @@ def test_a_clip_of_a_character_speaking_becomes_a_talking_character(tmp_path):
     src = media._store(data, "webm", w, h, True, "Disc", "mascot", "", None, "test", None, {"seconds": 3.0, "fps": 12, "speech": [[1.0, 2.0]], "poster": 0})
     assert media.video_frames(src, 0, 0.1, 12)[0].mode == "RGBA" and media.video_frames(src, 0, 0.1, 12)[0].getchannel("A").getextrema()[0] == 0
     ch = media.edit(src["id"], "character", {"speaker": "Disc", "frames": 6})
-    assert ch["animated"] == {"frames": 10, "fps": 20, "mode": "character", "rows": 2} and ch["speaker"] == "Disc" and ch["transparent"]
+    assert ch["animated"] == {"frames": 6, "fps": 30, "mode": "character", "rows": 2, "swing": True} and ch["speaker"] == "Disc" and ch["transparent"]
     idle, talk = media.frames(ch, 0), media.frames(ch, 1)
     dark = lambda f: int(((np.asarray(f)[..., :3].astype(int).sum(2) < 300) & (np.asarray(f)[..., 3] > 128)).sum())
     assert max(map(dark, idle)) < 20 < min(map(dark, talk))                  # the idle loop is from the quiet part, the talking one from the speech
-    assert np.abs(np.asarray(idle[1]).astype(int) - np.asarray(idle[-1]).astype(int)).sum() == 0 or len(idle) == 10   # forward then back
+    assert "animation-direction:alternate" in media.resolve(f'<img data-asset="{ch["id"]}">')[0]                     # every picture once, played forward then back
     with pytest.raises(media.MediaError, match="no speech"):
         media.edit(media._store(data, "webm", w, h, True, "Mute", "mascot", "", None, "t", None, {"seconds": 3.0, "fps": 12, "speech": []})["id"], "character", {})
 

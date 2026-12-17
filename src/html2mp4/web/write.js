@@ -48,7 +48,7 @@ async function parseNow(){
 function updateButtons(){
   const ok = !!W.outline && !W.viewing, busy = W.busy;
   $("#wDesign").disabled = !ok || busy || !W.project || (W.designed && W.mode !== "basic" && box.value === W.saved) || (W.designed && W.mode === "basic" && !W.keySet);
-  $("#wReview").disabled = !ok || busy || !W.keySet;
+  $("#wReview").disabled = !ok || busy || !W.keySet; $("#wDirect").disabled = !ok || busy || !W.keySet; $("#wHearBtn").disabled = !ok;
   $("#wBasic").hidden = !!W.designed;
   $("#wDesignText").textContent = !W.designed ? "Design slides" : W.mode === "basic" ? "Design with Claude" : "Update slides";
   $("#wCostHint").innerHTML = !W.keySet ? `Designing needs an API key. <a href="#settings">Add one in Settings</a>.`
@@ -311,6 +311,7 @@ addEventListener("message", e => {
   }
   if(e.source !== $("#rvFrame").contentWindow || !e.data || e.data.html2mp4 !== "step" || !W.rows) return;
   const i = W.rows.findIndex(r => e.data.pos >= r.first && e.data.pos <= r.last);
+  W.seen = i >= 0 ? {slide: W.rows[i].id, step: e.data.pos - W.rows[i].first} : null;                // what is in front of the person: the assistant sees it too
   document.querySelectorAll("#rvSlides button").forEach((b, k) => b.classList.toggle("on", k === i));
   const ol = $("#rvSlides"), on = ol.querySelector("button.on");        // keep the playing slide in view inside the list, without moving the page
   if(on){ const top = on.offsetTop, bottom = top + on.offsetHeight;

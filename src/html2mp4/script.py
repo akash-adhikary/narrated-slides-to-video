@@ -48,6 +48,7 @@ class Slide:
     maps: list = dataclasses.field(default_factory=list)    # places to show on a real map ("Map: Mountain View, California · Bangalore, India"), one map per line
     speakers: list = dataclasses.field(default_factory=list)  # who says each sentence of `say` ("" = the narrator)
     acts: list = dataclasses.field(default_factory=list)      # what a character does between sentences: {"at": sentence index it comes before, "who": name, "do": text}
+    feel: str = ""                                          # the feeling this slide is told with ("Feel: proud, building to a reveal")
     shown: list = dataclasses.field(default_factory=list)     # indices of sentences a character says that are also printed on the slide (a speech bubble)
     delivery: dict = dataclasses.field(default_factory=dict)  # how a sentence is delivered, by index: "pause=1.2;before=0.6;pace=0.85;tone=excited" (see delivery())
 
@@ -55,7 +56,7 @@ class Slide:
 
     def cast(self):
         """The characters that speak or act on this slide, in order of first appearance."""
-        names = [w for w in self.speakers if w] + [a["who"] for a in self.acts]
+        names = [w for w in self.speakers if w] + [a["who"] for a in self.acts if a["who"]]
         return list(dict.fromkeys(names))
 
 
@@ -70,6 +71,7 @@ class Module:
     intro_acts: list = dataclasses.field(default_factory=list)
     intro_shown: list = dataclasses.field(default_factory=list)
     intro_delivery: dict = dataclasses.field(default_factory=dict)
+    feel: str = ""                                            # the feeling of the whole video, for every slide without its own
 
     @property
     def sentences(self): return len(self.intro) + sum(len(s.say) for s in self.slides)
@@ -80,7 +82,55 @@ class Module:
     def to_dict(self): return dataclasses.asdict(self)
 
 
-MARKER = re.compile(r"^(title|subtitle|say|show|note|hold|image|map)\s*:\s*(.*)$", re.I)
+MARKER = re.compile(r"^(title|subtitle|say|show|note|hold|image|map|feel)\s*:\s*(.*)$", re.I)
+# The sequence of a slide, written between its Say: lines: "Show now: old chart", "Hide: old chart", "Highlight: new chart" happen exactly there,
+# and a [pause 2s] on a line of its own is a silence there. They are kept with what characters do between sentences (`acts`), with no "who".
+BEAT = re.compile(r"^(show now|hide|highlight)\s*:\s*(.*)$", re.I)
+BEAT_SECONDS = {"show": 0.5, "hide": 0.5, "highlight": 0.3}
+
+
+def beat_key(name):
+    """What ties a name in the script to the thing on the slide (data-beat): "Old chart" -> "old-chart"."""
+    return re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")[:60]
+
+
+def beat_parts(do):
+    """('show' | 'hide' | 'highlight' | 'wait', name or seconds) of a beat kept in `acts`."""
+    op, _, what = do.partition(": ")
+    return op, float(what) if op == "wait" else what
+
+
+def beats(slide, waits=False):
+    """The beats of a slide in order: [(sentence index it comes before, op, name)]."""
+    return [(a["at"], *beat_parts(a["do"])) for a in slide.acts if not a["who"] and (waits or not a["do"].startswith("wait"))]
+
+
+def _beat_line(line, m, slide, n):
+    """True when a line is a beat (recorded on the slide, or on the title slide for a pause)."""
+    b = BEAT.match(line)
+    if b:
+        op, names = b.group(1).lower().split()[0], [x.strip().strip('"“”') for x in SPLIT_SHOW.split(b.group(2))]
+        names = [x for x in names if beat_key(x)]
+        if slide is None: raise ScriptError(f"Line {n}: '{b.group(1)}:' belongs under a '## Slide title'.")
+        if not names: raise ScriptError(f"Line {n}: '{b.group(1)}:' needs what to {op}, like “{b.group(1)}: old chart”.")
+        for x in names: slide.acts.append({"at": len(slide.say), "who": "", "do": f"{op}: {x}"})
+        return True
+    tags = TAG.findall(line)
+    if tags and not TAG.sub("", line).strip():
+        kinds = [_marker(t) for t in tags]
+        if all(k and k[0] == "pause" for k in kinds):
+            (slide.acts if slide else m.intro_acts).append({"at": len(slide.say if slide else m.intro), "who": "", "do": f"wait: {min(MAX_PAUSE, sum(k[1] for k in kinds)):g}"})
+            return True
+    return False
+
+
+def design_key(s):
+    """What a slide's design depends on. Moving a beat, or changing how long a silence lasts, only changes when things happen."""
+    return (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(sorted(s.image_cues.items())), tuple(s.maps), tuple(s.speakers),
+            tuple(sorted(s.cast())), tuple(sorted({(op, beat_key(x)) for _, op, x in beats(s)})), tuple(s.shown))
+
+
+def timing_key(s): return (s.hold, s.feel, tuple(sorted(s.delivery.items())), tuple((a["at"], a["who"], a["do"]) for a in s.acts))
 MAX_HOLD = 30.0
 
 
@@ -106,6 +156,9 @@ KIND_OF = {"say": "say", "says": "say", "speak": "say", "speaks": "say", "bubble
 AUTO_ACTOR = re.compile(rf"^({NAME})\s+(?:{_PLAIN}|{_COLON})\s*:|^({NAME})\s*:\s*(?:animate|animates|act|acts)\b", re.I)
 
 
+OWN_VOICE = "own"                               # a character's own voice from the media library (see compose._voice_of)
+
+
 def voice_id(value, n=0):
     """A voice spec from what a script says: 'Puppy', 'Puck', 'am_puck', or with changes, 'Puck, pitch +4, pace 1.1' (or 'Puck +4').
     The spec is 'base voice' alone, or 'base|semitones|pace'. A narrator voice or a character voice can be named."""
@@ -117,7 +170,8 @@ def voice_id(value, n=0):
     if m: pitch = float(m.group(1)); text = (text[:m.start()] + text[m.end():]).strip(" ,")
     m = re.search(r"(?:,|\s)\s*(?:pace|speed|rate)\s*[:x ]?\s*(\d+(?:\.\d+)?)x?\s*(?=,|$)", text, re.I)
     if m: pace = float(m.group(1)); text = (text[:m.start()] + text[m.end():]).strip(" ,")
-    spec = cli.voice_spec(text.strip(" ,"))
+    own = re.fullmatch(r"(?:the\s+)?(?:same|own|his own|her own|their own|its own)(?:\s+voice)?", text.strip(" ,"), re.I) or not text.strip(" ,")
+    spec = OWN_VOICE if own else cli.voice_spec(text.strip(" ,"))          # "same, pitch +2": the voice the character already has, only lifted or quicker
     if spec is None:
         names = [v[0] for v in cli.VOICES.values()] + [v[0] for v in cli.CHARACTER_VOICES.values()]
         raise ScriptError(f"Line {n}: there's no voice called “{value}”. Choose one of: {', '.join(names)}.")
@@ -271,6 +325,7 @@ def parse(text, title=None, subtitle=None):
             who, kind, value = sp
             _speaker_add(m, slide, who, kind, value, n)
             last = ("say", slide) if kind != "act" else None; continue
+        if not (last and last[0] == "say" and TAG.match(line)) and _beat_line(line, m, slide, n): last = None; continue      # (a [pause] right under a Say: line is that line's own)
         if line.startswith("## "):
             slide = Slide(title=line[3:].strip()); m.slides.append(slide); last = None
             if not slide.title: raise ScriptError(f"Line {n}: a slide heading needs a title after '##'.")
@@ -283,6 +338,7 @@ def parse(text, title=None, subtitle=None):
         mk = MARKER.match(line)
         if mk:
             kind, value = mk.group(1).lower(), mk.group(2).strip()
+            if kind == "feel": setattr(slide or m, "feel", value[:160]); last = None; continue
             if kind in ("title", "subtitle"):
                 if slide is not None: raise ScriptError(f"Line {n}: '{kind.title()}:' goes at the top, before the first slide.")
                 setattr(m, kind, value); last = None; continue
@@ -359,6 +415,27 @@ def _marker(word):
     return None
 
 
+STRESS = re.compile(r"(?<![\w*])\*([^\s*](?:[^*\n]{0,60}[^\s*])?)\*(?![\w*])")        # *facts*: the word that should land
+
+
+# What a feeling written in words comes to for the voices, which act on short directions (and read a long one out loud).
+FEELS = {"excited": "excited exciting thrilled energy energising energetic buzzing celebratory celebrate triumphant joyful joy", "curious": "curious curiosity wondering intrigued intriguing question mystery",
+         "warm": "warm warmth welcoming welcome kind caring grateful gratitude heartfelt intimate human", "confident": "confident confidence assured certain bold strong clear authoritative decisive",
+         "proud": "proud pride honoured achievement", "serious": "serious sober grave important urgent tense frustrated frustration concerned worry problem", "calm": "calm steady quiet peaceful soothing relaxed",
+         "thoughtful": "thoughtful reflective reflecting considered pensive honest", "playful": "playful fun funny light cheeky witty mischievous teasing", "reassuring": "reassuring supportive comforting safe patient",
+         "dramatic": "dramatic suspense suspenseful reveal building epic cinematic", "upbeat": "upbeat bright lively positive optimistic hopeful hope inspiring inspired", "sincere": "sincere earnest genuine honestly", "cheerful": "cheerful happy smiling",
+         "surprised": "surprised surprise astonished", "amazed": "amazed awe wonder", "gentle": "gentle soft tender", "friendly": "friendly conversational casual chatty"}
+
+
+def feel_tone(feel):
+    """The direction a feeling gives the voices: the first word in it that they act on ("proud, building to a reveal" -> ["proud"]), or []."""
+    for w in re.findall(r"[a-z]+", (feel or "").lower()):
+        if w in TONES: return [w]
+        hit = next((t for t, words in FEELS.items() if w in words.split()), None)
+        if hit: return [hit]
+    return []
+
+
 def delivery(text):
     """(the sentence without its delivery markers, its delivery as a string or "").
     [pause] / [pause 2s] / [beat] / [long pause] wait exactly where they are written: before the line, after it, or inside it ("Ready?
@@ -367,6 +444,9 @@ def delivery(text):
     is left as it is."""
     before = after = 0.0; pace = 1.0; tones = []; inside = {}
     known = lambda m: " " if _marker(m.group(1)) else m.group(0)
+    starred, text = text, STRESS.sub(r"\1", text); stress = []
+    for s in STRESS.finditer(starred):                              # which words of the line are stressed, by their place in it
+        k = len(STRESS.sub(r"\1", TAG.sub(known, starred[:s.start()])).split()); stress += range(k, k + len(s.group(1).split()))
     tidy = lambda t: re.sub(r"\s+([,.!?;:…])", r"\1", " ".join(TAG.sub(known, t).split()))
     out = tidy(text); words = len(out.split())
 
@@ -385,6 +465,7 @@ def delivery(text):
     TAG.sub(take, text)
     parts = ([f"before={before:g}"] if before else []) + ([f"pause={after:g}"] if after else []) + \
             ([f"at={','.join(f'{k}:{s:g}' for k, s in sorted(inside.items()))}"] if inside else []) + \
+            ([f"stress={','.join(map(str, stress))}"] if stress else []) + \
             ([f"pace={pace:g}"] if abs(pace - 1) > 1e-9 else []) + ([f"tone={','.join(dict.fromkeys(tones))}"] if tones else [])
     return out, ";".join(parts)
 
@@ -398,6 +479,7 @@ def parse_delivery(spec):
         try:
             if k in ("before", "pause"): out[k] = max(0.0, min(MAX_PAUSE, float(v)))
             elif k == "at": out[k] = [(int(w), max(0.0, min(MAX_PAUSE, float(s)))) for w, _, s in (x.partition(":") for x in v.split(","))]
+            elif k == "stress": out[k] = [int(x) for x in v.split(",") if x.isdigit()]
             elif k == "pace": out[k] = max(0.6, min(1.5, float(v)))
             elif k == "tone": out[k] = [t for t in v.split(",") if t in TONES]
         except ValueError: pass
@@ -428,13 +510,16 @@ def _parse_scenes(text, title, subtitle):
             m.slides.append(slide); in_screen = False
             continue
         if slide is None:
+            if re.match(r"^feel\s*:", line, re.I): m.feel = line.split(":", 1)[1].strip()[:160]; continue
             head.append(line); continue
         os_ = ON_SCREEN.match(line)
         if os_:
             slide.screen = os_.group(1).strip(); in_screen = True; continue
+        if not quoted and _beat_line(line, m, slide, n): in_screen = False; continue
         mk = MARKER.match(line)
         if mk and mk.group(1).lower() == "note":
             slide.note = (slide.note + " " + mk.group(2)).strip(); in_screen = False; continue
+        if mk and mk.group(1).lower() == "feel": slide.feel = mk.group(2)[:160]; in_screen = False; continue
         if mk and mk.group(1).lower() == "hold":
             slide.hold = parse_hold(mk.group(2), n); in_screen = False; continue
         if mk and mk.group(1).lower() == "image":
@@ -485,6 +570,8 @@ MAP_WORD = re.compile(r"\b((?:mind|site|process|journey|story|value|customer|con
 def hints(module):
     """Gentle advice about a script that parses fine but is likely to come out other than the author meant. [{slide, message}]."""
     out = []
+    for where, f in [("the video", module.feel), *((f"slide “{s.title}”", s.feel) for s in module.slides)]:
+        if f and not feel_tone(f): out.append({"slide": "s0", "message": f"The voices can't act on “Feel: {f}” ({where}). Start it with a word such as {', '.join(list(FEELS)[:8])}."})
     for i, s in enumerate(module.slides):
         asks = any(m for m in MAP_WORD.finditer(f"{s.note} {s.screen}") if not m.group(1))
         if asks and not s.maps:                       # a map is only drawn from a real place list; otherwise the designer sketches its own

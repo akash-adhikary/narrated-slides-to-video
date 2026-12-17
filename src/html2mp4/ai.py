@@ -24,18 +24,52 @@ def client(timeout=600):
         raise AIError("No Anthropic API key is set. Add one in Settings.")
 
 
-def structured(system, content, schema, effort="medium", max_tokens=32000, on_text=None, on_thinking=None, messages=None):
+def structured(system, content, schema, effort="medium", max_tokens=32000, on_text=None, on_thinking=None, messages=None, tools=None, run_tool=None):
     """One request whose answer must match `schema`. Returns (data, usage).
 
     `on_text(text_so_far)` is called as the answer streams in, and `on_thinking(summary_so_far)` as Claude's thinking summary does
     (the summary is what Anthropic exposes of its reasoning; it is billed the same whether or not it is shown).
-    `messages` replaces `content` for a multi-turn conversation."""
+    `messages` replaces `content` for a multi-turn conversation. With `tools`, Claude may call them before it answers: each call goes to
+    `run_tool(name, input)`, which returns (content, is_error); the usage returned is the sum of every request."""
+    if tools:
+        msgs, total = list(messages or [{"role": "user", "content": content}]), None
+        last = msgs[-1]["content"]; last = [{"type": "text", "text": last}] if isinstance(last, str) else list(last)
+        msgs[-1] = {**msgs[-1], "content": [*last[:-1], {**last[-1], "cache_control": {"type": "ephemeral"}}]}                  # the rounds after the first reuse it
+        for left in range(TOOL_ROUNDS, -1, -1):
+            msg = _request(system, msgs, schema, effort, max_tokens, on_text, on_thinking, {"tools": tools, "tool_choice": {"type": "auto" if left else "none"}})
+            total = _add(total, msg.usage); calls = [b for b in msg.content if b.type == "tool_use"]
+            if not calls: return _answer(msg), total
+            results = []
+            for b in calls:
+                out, bad = run_tool(b.name, b.input if isinstance(b.input, dict) else {}); results.append({"type": "tool_result", "tool_use_id": b.id, "content": out, **({"is_error": True} if bad else {})})
+            msgs += [{"role": "assistant", "content": msg.content}, {"role": "user", "content": results}]
+        raise AIError("The assistant kept checking without answering. Please ask again.")
+    msg = _request(system, messages or [{"role": "user", "content": content}], schema, effort, max_tokens, on_text, on_thinking)
+    return _answer(msg), msg.usage
+
+
+TOOL_ROUNDS = 6
+
+
+def _add(a, b):
+    import types
+    keys = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    return types.SimpleNamespace(**{k: (getattr(a, k, 0) or 0) + (getattr(b, k, 0) or 0) for k in keys})
+
+
+def _answer(msg):
+    try: return json.loads("".join(b.text for b in msg.content if b.type == "text"))
+    except ValueError: raise AIError("Claude's answer wasn't in the expected format. Try again.")
+
+
+def _request(system, messages, schema, effort, max_tokens, on_text=None, on_thinking=None, extra=None):
+    """One streamed request; returns the finished message, with every failure as a plain AIError."""
     c = client()
     try:
         with c.beta.messages.stream(
             model=config.DESIGN_MODEL, max_tokens=max_tokens,
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}] if isinstance(system, str) else system,
-            messages=messages or [{"role": "user", "content": content}],
+            messages=messages, **(extra or {}),
             thinking={"type": "adaptive", "display": "summarized" if on_thinking else "omitted"},
             output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
             betas=[FALLBACK_BETA], fallbacks="default",
@@ -67,11 +101,7 @@ def structured(system, content, schema, effort="medium", max_tokens=32000, on_te
         from html2mp4 import usage
         usage.spend(cost(msg.usage))                                       # for Settings > Usage (Anthropic has no balance to ask)
     except Exception: pass                                                 # noqa: BLE001
-    text = "".join(b.text for b in msg.content if b.type == "text")
-    try:
-        return json.loads(text), msg.usage
-    except ValueError:
-        raise AIError("Claude's answer wasn't in the expected format. Try again.")
+    return msg
 
 
 def cost(usage):

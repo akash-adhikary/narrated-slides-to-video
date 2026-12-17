@@ -357,7 +357,7 @@ def test_settings_save_a_verified_groq_key_and_narrator_order(monkeypatch):
     from fastapi.testclient import TestClient
     from html2mp4 import groqvoice, studio
     client = TestClient(studio.app)
-    monkeypatch.setattr(groqvoice, "account", lambda key=None: {"ok": True, "voice_model": True})
+    monkeypatch.setattr(groqvoice, "account", lambda key=None: {"ok": True, "voice_model": True}); monkeypatch.setattr(groqvoice, "terms_accepted", lambda key: True)
     assert client.put("/api/settings/groq-key", json={"key": "nope"}).status_code == 400
     r = client.put("/api/settings/groq-key", json={"key": "gsk_" + "z" * 48}).json()
     assert r["groq_key"]["set"] and r["narrator"] == "gq:hannah" and "zzzzzzzz" not in json.dumps(r)
@@ -531,3 +531,98 @@ def test_an_older_page_gets_its_pause_where_the_script_has_it(monkeypatch):
     monkeypatch.setattr(compose, "read_project", lambda p: data)
     assert compose._refresh_delivery(old) == page
     assert compose._refresh_delivery(old.replace("Here we go", "Off we go")) == old.replace("Here we go", "Off we go")      # edited by hand: left alone
+
+
+# ---------------------------------------------------------------- the backup Groq key
+@pytest.fixture
+def two_keys(monkeypatch):
+    from html2mp4 import groqvoice
+    first, backup = "gsk_" + "a" * 40, "gsk_" + "b" * 40; config.set_groq_key(first); config.set_groq_backup(backup, 1.0); monkeypatch.setattr(groqvoice, "_RESTING", {}); used = []; state = {"first": None}
+    def request(path, body=None, api_key=None, **k):
+        used.append("first" if (api_key or first) == first else "backup")
+        if used[-1] == "first" and state["first"]: raise state["first"]
+        return wav_bytes()
+    monkeypatch.setattr(groqvoice, "_request", request); return groqvoice, used, state
+
+
+def test_the_backup_key_is_used_only_when_the_first_has_nothing_left(two_keys):
+    from html2mp4 import usage
+    g, used, state = two_keys
+    g._say("Hi.", "hannah"); assert used == ["first"] and usage.backup_spent() == 0
+    state["first"] = g.GroqVoiceError("Groq asked to slow down.", fatal=False)
+    with pytest.raises(g.GroqVoiceError): g._speech({"input": "Hi."})                              # a moment's wait isn't a reason to spend someone's money
+    used.clear(); state["first"] = g.GroqVoiceError("used up today", fatal=True)
+    g._say("Hello there.", "hannah"); g._say("Again.", "hannah"); assert used == ["first", "backup", "backup"]                # and the first isn't asked every time
+    assert usage.backup_spent() == pytest.approx(18 * 22 / 1e6) and any(r["service"] == "Groq (backup key)" and "2 requests" in r["detail"] for r in usage.summary())
+    g._RESTING.clear(); state["first"] = None; used.clear(); g._say("Back.", "hannah"); assert used == ["first"]
+
+
+def test_the_backup_key_stops_at_its_limit_and_never_leaves_the_computer(two_keys):
+    from fastapi.testclient import TestClient
+    from html2mp4 import report, studio
+    g, used, state = two_keys; state["first"] = g.GroqVoiceError("used up today", fatal=True); config.set_groq_backup(limit=0.1)
+    with pytest.raises(g.GroqVoiceError, match="limit") as e: g._speech({"input": "x" * 5000})
+    assert e.value.fatal and used == ["first"]                                                          # then another voice takes over, as without a backup
+    c = TestClient(studio.app); page = c.get("/api/settings").text
+    assert "b" * 10 not in page and "b" * 10 not in report.clean("key gsk_" + "b" * 40)
+    assert c.put("/api/settings/groq-backup", json={"key": "gsk_" + "a" * 40}).status_code == 400 and c.put("/api/settings/groq-backup", json={"limit": 0}).status_code == 400
+    assert c.delete("/api/settings/groq-backup").json()["groq_backup"]["set"] is False
+
+
+def test_a_key_whose_terms_are_not_accepted_is_saved_and_says_so(monkeypatch):
+    from fastapi.testclient import TestClient
+    from html2mp4 import groqvoice, studio
+    monkeypatch.setattr(groqvoice, "account", lambda key=None: {"ok": True, "voice_model": True})
+    def no(*a, **k): raise groqvoice.GroqVoiceError("Groq needs the Orpheus voice's terms accepted once for this account", fatal=True)
+    monkeypatch.setattr(groqvoice, "_request", no)
+    r = TestClient(studio.app).put("/api/settings/groq-backup", json={"key": "gsk_" + "c" * 40, "limit": 3}).json()
+    assert r["terms"] is False and "orpheus" in r["terms_url"] and r["groq_backup"]["set"] and r["groq_backup"]["limit"] == 3.0
+
+
+# ---------------------------------------------------------------- the two fallback Google keys
+@pytest.fixture
+def google_keys(monkeypatch):
+    from html2mp4 import googlevoice as g
+    K = {"AIza" + c * 35: n for c, n in (("a", "first"), ("b", "one"), ("c", "two"))}; a, b, c = K; config.set_google_key(a); config.set_google_fallback(0, b); config.set_google_fallback(1, c, 1.0)
+    monkeypatch.setattr(g, "_RESTING", {}); used, wrong = [], {}
+    def request(path, body=None, api_key=None, timeout=90):
+        used.append(K[api_key or a])
+        if used[-1] in wrong: raise wrong[used[-1]]
+        return {"usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 5000}}
+    monkeypatch.setattr(g, "_request", request); return g, used, wrong
+
+
+def test_google_fallbacks_take_over_in_order_and_only_when_needed(google_keys):
+    from html2mp4 import usage
+    g, used, wrong = google_keys; M = "gemini-3.8-flash-tts"; done = g.GoogleVoiceError("Google's free allowance for today is used up.", fatal=True)
+    g._generate(M, {}); assert used == ["first"] and usage.google_fallback_spent() == 0
+    wrong["first"] = g.GoogleVoiceError("slow down", fatal=False)
+    with pytest.raises(g.GoogleVoiceError): g._generate(M, {})                                        # a moment's wait is waited for, not paid for
+    used.clear(); wrong["first"] = done; g._generate(M, {}); g._generate(M, {}); assert used == ["first", "one", "one"]
+    used.clear(); wrong["one"] = g.GoogleVoiceError("didn't accept the key", fatal=True); g._generate(M, {}); assert used == ["one", "two"]
+    assert usage.google_fallback_spent() == pytest.approx(3 * usage.gemini_cost(M, 1000, 5000)) and any(r["service"] == "Google (fallback keys)" and "3 requests" in r["detail"] for r in usage.summary())
+    usage.count_google_fallback(2.0); used.clear()
+    with pytest.raises(g.GoogleVoiceError, match="limit"): g._generate(M, {})
+    assert used == []
+
+
+def test_a_fallback_on_the_free_plan_is_refused_and_keys_stay_private(google_keys, monkeypatch):
+    from fastapi.testclient import TestClient
+    from html2mp4 import report, studio
+    g, used, wrong = google_keys; c = TestClient(studio.app); monkeypatch.setattr(g, "account", lambda k=None: {"ok": True, "models": ["gemini-3.8-flash-tts"]}); new = "AIza" + "d" * 35
+    put = lambda **b: c.put("/api/settings/google-fallback", json=b)
+    monkeypatch.setattr(g, "billed", lambda k: False); r = put(slot=1, key=new); assert r.status_code == 400 and "free plan" in r.json()["detail"] and config.google_fallback_keys()[1] != new
+    monkeypatch.setattr(g, "billed", lambda k: True); assert put(slot=1, key=new).json()["google_fallback"]["keys"][1]["set"] and config.google_fallback_keys()[1] == new
+    assert put(slot=0, key=new).status_code == 400 and put(slot=0, key="AIza" + "a" * 35).status_code == 400 and put(slot=5, key="AIza" + "e" * 35).status_code == 400 and put(limit=0).status_code == 400
+    assert "d" * 10 not in c.get("/api/settings").text and "d" * 12 not in report.clean(f"x {new} y") and c.delete("/api/settings/google-fallback/1").json()["google_fallback"]["keys"][1]["set"] is False
+
+
+def test_a_free_google_key_is_told_from_a_paid_one(monkeypatch):
+    import io, urllib.error
+    from html2mp4 import googlevoice as g
+    def answer(details, msg="You exceeded your current quota"):
+        def f(*a, **k): raise urllib.error.HTTPError("u", 429, "x", {}, io.BytesIO(json.dumps({"error": {"message": msg, "details": details}}).encode()))
+        return f
+    monkeypatch.setattr(g, "fetch", answer([{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}])); assert g.billed("k") is False
+    monkeypatch.setattr(g, "fetch", answer([{"violations": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-PaidTier1"}]}])); assert g.billed("k") is None
+    monkeypatch.setattr(g, "fetch", lambda *a, **k: {"candidates": []}); assert g.billed("k") is True

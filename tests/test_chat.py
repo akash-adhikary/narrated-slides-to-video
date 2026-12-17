@@ -13,7 +13,7 @@ class Fake:
     """Stands in for ai.structured: answers from a queue and records what it was sent."""
     def __init__(self, *answers): self.answers, self.calls = list(answers), []
 
-    def __call__(self, system, content, schema, effort="low", max_tokens=0, on_text=None, on_thinking=None, messages=None):
+    def __call__(self, system, content, schema, effort="low", max_tokens=0, on_text=None, on_thinking=None, messages=None, **_):
         self.calls.append({"system": system, "messages": messages, "effort": effort})
         a = self.answers.pop(0)
         full = {"reply": "", "script": None, "summary": [], "visual_requests": [], "suggestions": []} | a

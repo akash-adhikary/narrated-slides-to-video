@@ -289,6 +289,30 @@ def clear_groq_key():
     data = load(); data.pop("groq_api_key", None); save(data)
 
 
+# A second Groq key, from a paid account: used only when the first has nothing left for now. It has its own monthly limit, as it costs someone money.
+BACKUP_LIMIT = 5.0
+
+
+def groq_backup_key(): return load().get("groq_backup_key") or None
+
+
+def groq_backup():
+    """What the Settings page shows about it (never the key)."""
+    d = load(); key = d.get("groq_backup_key")
+    return {"set": bool(key), "masked": f"{key[:4]}…{key[-4:]}" if key else None, "limit": float(d.get("groq_backup_limit", BACKUP_LIMIT))}
+
+
+def set_groq_backup(key=None, limit=None):
+    data = load()
+    if key is not None: data["groq_backup_key"] = key.strip()
+    if limit is not None: data["groq_backup_limit"] = round(float(limit), 2)
+    save(data)
+
+
+def clear_groq_backup():
+    data = load(); data.pop("groq_backup_key", None); save(data)
+
+
 def set_narrator_voice(voice):
     data = load(); data["narrator_voice"] = voice; save(data)
 
@@ -317,6 +341,29 @@ def set_google_key(key, models=()):
 def clear_google_key():
     data = load()
     for k in ("google_api_key", "google_models"): data.pop(k, None)
+    save(data)
+
+
+# Up to two more Google keys, from projects with billing on: used, in order, when the first has nothing left today. One monthly limit covers both.
+GOOGLE_FALLBACKS = 2
+
+
+def google_fallback_keys():
+    """[key or None] for each slot."""
+    saved = load().get("google_fallback_keys") or []
+    return [(saved[i] if i < len(saved) else None) or None for i in range(GOOGLE_FALLBACKS)]
+
+
+def google_fallback():
+    """What the Settings page shows about them (never the keys)."""
+    return {"keys": [{"set": bool(k), "masked": f"{k[:4]}…{k[-4:]}" if k else None} for k in google_fallback_keys()], "limit": float(load().get("google_fallback_limit", BACKUP_LIMIT))}
+
+
+def set_google_fallback(slot=None, key=None, limit=None):
+    """Save a key in a slot (None clears it), and/or the monthly limit."""
+    data = load()
+    if slot is not None: keys = google_fallback_keys(); keys[slot] = key.strip() if key else None; data["google_fallback_keys"] = keys
+    if limit is not None: data["google_fallback_limit"] = round(float(limit), 2)
     save(data)
 
 

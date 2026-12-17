@@ -995,3 +995,24 @@ body[data-signed-in] #resReveal,body[data-signed-in] #lib [data-act=reveal]{disp
 .rp-opt{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45}.rp-opt[hidden]{display:none}.rp-opt input{margin-top:3px}
 .rp-body details{margin:4px 0 8px;font-size:13.5px}.rp-body summary{cursor:pointer;color:var(--accent)}
 .rp-body pre{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:12px;line-height:1.5;margin-top:8px}
+
+/* directing the narration, and hearing a slide */
+.dir-wish{display:block;width:100%;margin-top:8px;height:38px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--surface);font:14px var(--font);color:var(--ink)}
+.hear{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);font-size:13.5px}.hear[hidden]{display:none}
+.hear audio{flex:1;min-width:220px;height:36px}.hear .err{color:var(--err)}
+.script-editor .ss{font-weight:700;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
+
+/* Groq: the one-time terms, and the backup key */
+.gq-terms{margin:10px 0;padding:12px 14px;border-radius:12px;background:#fff3e0;color:#7a4600;font-size:13.5px;line-height:1.5}.gq-terms[hidden]{display:none}
+.gq-help{margin:8px 0;font-size:13.5px}.gq-help summary{cursor:pointer;color:var(--accent)}.gq-help ol{margin:8px 0 0 20px;line-height:1.6}
+.sub-h small{font-weight:500;color:var(--muted);font-size:12.5px;margin-left:6px}
+.gb-limit{display:inline-flex;align-items:center;gap:4px;font-size:13.5px;color:var(--ink-2)}.gb-limit input{width:76px;height:32px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--surface-2);font:13.5px var(--font);color:var(--ink)}
+.gq-terms a,.gq-help a{color:var(--accent);font-weight:600}
+
+/* documents in the assistant */
+.ai-chip-img.doc i,.ai-doc::before{font:700 10px var(--font);color:var(--accent)}.ai-chip-img.doc i{font-style:normal;min-width:28px;text-align:center;padding:8px 2px;border-radius:6px;background:var(--accent-soft)}.ai-chip-img.doc small{color:var(--muted);font-size:11.5px;white-space:nowrap}
+.ai-doc{display:inline-block;margin:0 6px 6px 0;padding:3px 9px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:12.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.ai-dropnote{order:-2;flex:1 1 100%;font-size:12.5px;line-height:1.45;color:var(--err);background:var(--err-soft);border-radius:10px;padding:8px 11px}.ai-dropnote[hidden]{display:none}
+
+.gf-slot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}.gf-slot>b{width:24px;height:24px;border-radius:50%;background:var(--line-2);color:var(--muted);font-size:12.5px;display:grid;place-items:center;flex:none}
+.gf-slot .key-form{flex:1;margin:0;min-width:260px}.gf-slot .key-status{flex:1;margin:0}.gf-err{flex:1 1 100%;padding:9px 12px;border-radius:10px;background:var(--err-soft);color:var(--err);font-size:13px;line-height:1.5}.gf-err[hidden]{display:none}

@@ -301,6 +301,11 @@ function showVoice(v){
   $("#ggModelNote").textContent = (v.google_models.find(m => m.id === v.google_model) || {}).desc || "";
   $("#ggModelRow").hidden = $("#ggModelNote").hidden = !g.set;
   if (v.narrator.startsWith("gg:")) $("#nvNote").textContent = "A Google (Gemini) voice: natural and directable. Each sentence is voiced once, then kept.";
+  const gf = v.google_fallback, any = gf.keys.some(k => k.set);
+  $("#gfKeys").innerHTML = gf.keys.map((k, i) => `<div class="gf-slot" data-slot="${i}"><b>${i + 1}</b>` + (k.set
+    ? `<span class="key-status ok">Saved key <code>${esc(k.masked)}</code> · billing on</span><button class="link" type="button" data-gf="test">Test</button><button class="link" type="button" data-gf="remove">Remove</button>`
+    : `<form class="key-form" autocomplete="off"><input type="password" placeholder="${i ? "Second fallback key" : "First fallback key"} (AIza… or AQ.…)" spellcheck="false" aria-label="Google fallback key ${i + 1}"><button class="btn sm" type="submit">Save and verify</button></form>`) + `<small class="gf-err" role="alert" hidden></small></div>`).join("");
+  $("#gfActions").hidden = !any; $("#gfLimit").value = gf.limit; $("#gfSpent").textContent = `About $${gf.spent.toFixed(2)} used this month.`;
   const q = v.groq_key, qs = $("#gqKeyStatus");
   qs.className = "key-status" + (q.set ? " ok" : "");
   qs.innerHTML = !q.set ? "No Groq key yet. Paste one below to use Groq's Orpheus voices."
@@ -308,6 +313,9 @@ function showVoice(v){
     : `Using <code>GROQ_API_KEY</code> from this computer's environment (<code>${esc(q.masked)}</code>).`;
   $("#gqKeyRemove").hidden = !(q.set && q.source === "settings");
   $("#gqKeyTest").hidden = !q.set;
+  const gb = v.groq_backup; $("#gbKeyStatus").className = "key-status" + (gb.set ? " ok" : "");
+  $("#gbKeyStatus").innerHTML = gb.set ? `Saved key <code>${esc(gb.masked)}</code> · about $${gb.spent.toFixed(2)} of $${gb.limit.toFixed(2)} used this month` : "No backup key. When Groq's allowance runs out, another voice takes over.";
+  $("#gbActions").hidden = !gb.set; $("#gbLimit").value = gb.limit;
   if (v.narrator.startsWith("gq:")) $("#nvNote").textContent = "A Groq (Orpheus) voice: expressive, acts on tone markers. Each sentence is voiced once, then kept.";
   $("#voiceOrder").hidden = [k.set, g.set, q.set].filter(Boolean).length < 2;
 }
@@ -367,6 +375,49 @@ $("#ggKeyRemove").addEventListener("click", async () => {
   if(!confirm("Remove the saved Google key from this computer?")) return;
   showVoice(await api("/api/settings/google-key", {method: "DELETE"})); toast("Saved key removed");
 });
+// the Google fallback keys: a key on the free plan is refused, with what to do about it staying on the page
+const gfSay = (slot, text) => { const e = $(`#gfKeys [data-slot="${slot}"] .gf-err`); if(e){ e.textContent = text; e.hidden = !text; } };
+$("#gfKeys").addEventListener("submit", async e => {
+  e.preventDefault(); const slot = +e.target.closest(".gf-slot").dataset.slot, i = e.target.querySelector("input"), b = e.target.querySelector("button"), key = i.value.trim();
+  if(!key){ gfSay(slot, "Paste a key first."); return; }
+  gfSay(slot, ""); b.disabled = true; b.textContent = "Checking its plan…";
+  try{ showVoice(await api("/api/settings/google-fallback", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({slot, key})})); toast("Fallback key saved. It works, and billing is on."); }
+  catch(err){ b.disabled = false; b.textContent = "Save and verify"; gfSay(slot, err.message); }
+});
+$("#gfKeys").addEventListener("click", async e => {
+  const b = e.target.closest("[data-gf]"); if(!b) return; const slot = +b.closest(".gf-slot").dataset.slot;
+  if(b.dataset.gf === "remove"){ if(confirm("Remove this fallback key from this computer?")){ showVoice(await api(`/api/settings/google-fallback/${slot}`, {method: "DELETE"})); toast("Fallback key removed"); } return; }
+  b.textContent = "Testing…"; gfSay(slot, "");
+  try{ const r = await api(`/api/settings/google-fallback/${slot}/test`, {method: "POST"}); toast(r.billed ? "It works, and billing is on." : "It works. Its plan couldn't be checked just now."); }catch(err){ gfSay(slot, err.message); }
+  b.textContent = "Test";
+});
+$("#gfLimit").addEventListener("change", async e => {
+  try{ showVoice(await api("/api/settings/google-fallback", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({limit: parseFloat(e.target.value) || 0})})); toast("Limit saved"); }catch(err){ toast(err.message); }
+});
+// Groq voices nothing until its voice's terms are accepted, once for each account: say so, with the way there
+function groqTerms(r, which, saved){
+  const el = $("#gqTerms"); el.hidden = r.terms !== false;
+  if(r.terms === false){ el.innerHTML = `<b>One more step for ${which}.</b> Groq won't make any sound until the Orpheus terms are accepted for that account. <a href="${esc(r.terms_url)}" target="_blank" rel="noopener">Open Groq and accept them</a>, then press Test connection.`; el.scrollIntoView({block: "center", behavior: "smooth"}); return; }
+  toast(r.terms === null ? `${saved} Groq's voice couldn't be tried just now (its allowance may be used up).` : `${saved} Groq's voice works.`);
+}
+$("#gbKeyForm").addEventListener("submit", async e => {
+  e.preventDefault(); const key = $("#gbKeyInput").value.trim(); if(!key){ toast("Paste a key first"); return; }
+  $("#gbKeySave").disabled = true; $("#gbKeySave").textContent = "Verifying…";
+  try{ const r = await api("/api/settings/groq-backup", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key})}); showVoice(r); $("#gbKeyInput").value = ""; groqTerms(r, "the backup key", "Backup key saved."); }
+  catch(err){ toast(err.message); }
+  finally{ $("#gbKeySave").disabled = false; $("#gbKeySave").textContent = "Save and verify"; }
+});
+$("#gbLimit").addEventListener("change", async e => {
+  try{ showVoice(await api("/api/settings/groq-backup", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({limit: parseFloat(e.target.value) || 0})})); toast("Limit saved"); }catch(err){ toast(err.message); }
+});
+$("#gbKeyTest").addEventListener("click", async e => {
+  const b = e.currentTarget; b.textContent = "Testing…";
+  try{ groqTerms(await api("/api/settings/groq-key/test?backup=true", {method: "POST"}), "the backup key", "Connected."); }catch(err){ toast(err.message); }finally{ b.textContent = "Test connection"; }
+});
+$("#gbKeyRemove").addEventListener("click", async () => {
+  if(!confirm("Remove the backup Groq key from this computer?")) return;
+  showVoice(await api("/api/settings/groq-backup", {method: "DELETE"})); toast("Backup key removed");
+});
 $("#gqKeyForm").addEventListener("submit", async e => {
   e.preventDefault();
   const key = $("#gqKeyInput").value.trim();
@@ -375,13 +426,13 @@ $("#gqKeyForm").addEventListener("submit", async e => {
   try{
     const r = await api("/api/settings/groq-key", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key})});
     showVoice(r); $("#gqKeyInput").value = "";
-    toast(r.account && r.account.voice_model === false ? "Key saved. This key doesn't list the Orpheus voice yet; accept its terms in Groq's playground." : "Key saved and verified. Groq's voices are in the list above.");
+    groqTerms(r, "this key", "Key saved.");
   }catch(err){ toast(err.message); }
   finally{ $("#gqKeySave").disabled = false; $("#gqKeySave").textContent = "Save and verify"; }
 });
 $("#gqKeyTest").addEventListener("click", async () => {
   $("#gqKeyTest").textContent = "Testing…";
-  try{ await api("/api/settings/groq-key/test", {method: "POST"}); toast("Connected to Groq"); }
+  try{ groqTerms(await api("/api/settings/groq-key/test", {method: "POST"}), "this key", "Connected."); }
   catch(err){ toast(err.message); }
   finally{ $("#gqKeyTest").textContent = "Test connection"; }
 });

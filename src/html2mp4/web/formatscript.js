@@ -47,10 +47,17 @@
     if(here && F.state !== "working"){ working(F.job.write); return; }
     if(F.state !== "working" && (box.value !== F.for || F.state === "done" && W.project !== F.pid)) soon(50); }, 250);      // text put in by a file, the assistant, another module…
   function working(write){
-    show("working", `<div class="fb-t"><span class="spin"></span><b style="display:inline">${write ? "Writing a script from your text…" : "Formatting your script…"}</b><small id="fmtWhere">Your text stays here until it's ready.</small></div>`);
+    show("working", `<div class="fb-t"><span class="spin"></span><b style="display:inline">${write === "direct" ? "Reading your script and directing the narration…" : write ? "Writing a script from your text…" : "Formatting your script…"}</b><small id="fmtWhere">Your text stays here until it's ready.</small></div>`);
     box.readOnly = true; box.classList.add("ai-busy");
   }
   function put(pid, before, r, write){
+    if(write === "direct"){
+      Object.assign(F, {before, after: r.script, pid, for: r.script, pasted: false});
+      box.value = r.script; draft.set(r.script); parseNow(); box.classList.remove("flash"); void box.offsetWidth; box.classList.add("flash");
+      show("done", `<div class="fb-t"><b>Narration directed: ${r.marked} of ${r.lines} sentences have something special, the rest follow their slide's feeling. Every word kept.</b>
+        <small>${esc(r.story)}${r.cost ? ` (About $${r.cost.toFixed(2)} of Claude.)` : ""} Put the cursor in a slide and press <b style="display:inline">Hear this slide</b>.</small></div>` + btn("undo", "Undo") + btn("close", "Dismiss", "link"));
+      return;
+    }
     Object.assign(F, {before, after: r.script, pid, for: r.script, pasted: false});
     box.value = r.script; draft.set(r.script); parseNow(); box.classList.remove("flash"); void box.offsetWidth; box.classList.add("flash");
     const look = [...r.changed.map(c => `<li>Not word for word: “${esc(c)}”</li>`), ...r.missing.map(c => `<li>Left out: “${esc(c)}”</li>`), ...r.notes.map(n => `<li>${esc(n)}</li>`)];
@@ -60,12 +67,12 @@
       + btn("undo", "Undo") + btn("close", "Dismiss", "link") + (look.length ? `<details ${off ? "open" : ""}><summary>${look.length} thing${look.length === 1 ? "" : "s"} to check</summary><ul>${look.join("")}</ul></details>` : ""));
   }
   async function run(mode){
-    const pid = W.project, before = box.value, write = mode === "write"; if(!before.trim() || W.viewing) return;
+    const pid = W.project, before = box.value, write = mode === "direct" ? "direct" : mode === "write"; if(!before.trim() || W.viewing) return;
     if(F.job){ toast("Still working on your other module. Try again when it's done."); return; }
     F.job = {pid, write}; working(write);
     const end = () => { F.job = null; if(W.project === pid){ box.readOnly = !!W.viewing; box.classList.remove("ai-busy"); F.state = ""; } };
     try{
-      const {id} = await post("/api/write/format", {script: before, mode, project_id: pid}); let j;
+      const {id} = await post("/api/write/format", {script: before, mode, project_id: pid, wish: mode === "direct" ? F.wish || "" : ""}); let j;
       for(;;){ j = await api(`/api/write/format/${id}`); if(j.status !== "running") break;
         const w = $("#fmtWhere"); if(w && j.letters > 200) w.textContent = `${Math.round(j.letters / 6).toLocaleString()} words written so far.`;
         await new Promise(r => setTimeout(r, 600)); }
@@ -88,8 +95,10 @@
       const at = text.indexOf("\n\n## "); box.focus(); box.setSelectionRange(at + 1, at + 1); return;
     }
     if(!b) return; const act = b.dataset.f;
-    if(act === "format" || act === "write") run(act);
+    if(act === "direct"){ const w = $("#dirWish"); if(w) F.wish = w.value; run(act); }
+    else if(act === "format" || act === "write") run(act);
     else if(act === "hush"){ F.hushed.add(W.project); F.pasted = false; hide(); }
+    else if(act === "undo" && bar.textContent.includes("Narration directed")){ box.value = F.before; draft.set(F.before); parseNow(); F.for = F.before; hide(); toast("The direction was taken out"); }
     else if(act === "undo"){ const t = F.before; box.value = t; draft.set(t); parseNow(); F.for = ""; F.pasted = true; F.state = ""; hide(); check(); toast("Back to what you pasted"); }
     else hide();
   });
@@ -98,6 +107,32 @@
     if(F.state === "working") return;
     if(!bare(box.value).trim()){ toast("Paste a script or your notes into the box first."); box.focus(); return; }
     const look = await post("/api/write/look", {script: box.value}); F.hushed.delete(W.project); F.for = box.value; offer(look, true);
+  });
+  $("#wDirect").addEventListener("click", () => {
+    if(W.viewing){ toast("Go back to the current version first."); return; }
+    if(F.state === "working") return; F.for = box.value;
+    show("offer", `<div class="fb-t"><b>Direct the narration</b><small>Claude reads the whole script as one story and marks how to tell it: a feeling for the video and each slide, pauses, stress, a laugh where it fits. Your words don't change, and you can undo it. Usually a few cents.</small>
+      <input type="text" id="dirWish" class="dir-wish" maxlength="300" placeholder="How should it feel? Optional, e.g. warm and a little playful, building to the mission" aria-label="How should it feel?" value="${esc(F.wish || "")}"></div>` + btn("direct", "Direct it", "btn sm") + btn("close", "Not now", "link"));
+    $("#dirWish").focus(); $("#dirWish").addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); F.wish = e.target.value; run("direct"); } });
+  });
+
+  /* hear the slide the cursor is in, in the voices the video will use */
+  const hear = $("#wHear"); let hearing = 0;
+  function cursorSlide(){
+    const at = window.scriptEditor ? window.scriptEditor.state.selection.main.head : box.selectionStart, n = (box.value.slice(0, at).split("\n").slice(0, -1).concat(box.value.slice(box.value.lastIndexOf("\n", at - 1) + 1).split("\n")[0]).filter(l => /^(##\s|scene\s+\d+)/i.test(l))).length;
+    return n ? `s${n}` : W.outline && !W.outline.intro.length ? "s1" : "s0";
+  }
+  $("#wHearBtn").addEventListener("click", async () => {
+    const mine = ++hearing; hear.hidden = false; hear.innerHTML = `<span class="spin"></span><span>Getting the voice ready…</span>`;
+    try{
+      let j = await post("/api/write/hear", {script: box.value, slide: cursorSlide()});
+      const words = j.new ? `${j.new} new sentence${j.new === 1 ? "" : "s"} to voice` : "already voiced, so it's free";
+      hear.innerHTML = `<span class="spin"></span><span>“${esc(j.title)}” with ${esc(j.voice)}: ${words}…</span>`;
+      while(j.status === "running"){ await new Promise(r => setTimeout(r, 500)); if(mine !== hearing) return; j = await api(`/api/write/hear/${j.id}`); }
+      if(j.status === "failed") throw new Error(j.error);
+      hear.innerHTML = `<span>“${esc(j.title)}” · ${esc(j.voice)}</span><audio controls autoplay src="/api/write/hear/${j.id}/audio"></audio><button type="button" class="link" aria-label="Close the player">Close</button>`;
+      hear.querySelector("button").onclick = () => { hearing++; hear.hidden = true; hear.innerHTML = ""; };
+    }catch(err){ if(mine === hearing) hear.innerHTML = `<span class="err">${esc(err.message)}</span><button type="button" class="link" onclick="this.parentNode.hidden = true">Dismiss</button>`; }
   });
   $("#wGuideCopy").addEventListener("click", async () => {
     try{ await navigator.clipboard.writeText(await (await fetch("/api/write/ai-guide")).text()); toast("Copied. Paste it into the other AI, then tell it what the video is about."); }

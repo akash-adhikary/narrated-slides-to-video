@@ -105,10 +105,13 @@ Note: three cards, left to right</pre>
     <div class="fmt-bar" id="wFmt" role="status" aria-live="polite" hidden></div>
     <div class="script-wrap">
     <textarea id="wScript" class="script-area" spellcheck="true" placeholder="Paste your script here…" aria-label="Script"></textarea></div>
-    <div class="hl-legend" aria-hidden="true"><span class="k-heard"><b>Say:</b> heard</span><span class="k-seen"><b>Show: Image: Map:</b> seen</span><span class="k-char"><b>Spotter say:</b> character</span><span class="k-tag">[pause]</span><span class="k-dir">Note: Hold: directions, never shown or spoken</span></div>
+    <div class="hl-legend" aria-hidden="true"><span class="k-heard"><b>Say:</b> heard</span><span class="k-seen"><b>Show: Image: Map:</b> seen</span><span class="k-seen"><b>Show now: Hide:</b> shown or hidden right there</span><span class="k-char"><b>Spotter say:</b> character</span><span class="k-tag">[pause]</span><span class="k-dir">Feel: Note: Hold: directions, never shown or spoken</span></div>
     <div class="script-status" id="wStatus" aria-live="polite"></div>
     <div class="script-hints" id="wHints" aria-live="polite" hidden></div>
+    <div class="hear" id="wHear" role="status" aria-live="polite" hidden></div>
     <div class="w-actions">
+      <button class="btn-2" type="button" id="wHearBtn" title="Voices the slide the cursor is in, with the video's own voices, pauses and feeling. The video reuses it.">Hear this slide</button>
+      <button class="btn-2" type="button" id="wDirect" title="Claude marks how the story should be told: feeling, pauses, stress. Your words don't change.">Direct the narration</button>
       <button class="btn-2" type="button" id="wReview"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Check my script</button>
       <button class="btn" type="button" id="wDesign"><svg viewBox="0 0 16 16"><path d="M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6z"/></svg><span id="wDesignText">Design slides</span></button>
     </div>
@@ -351,6 +354,12 @@ Note: three cards, left to right</pre>
     <p class="fine">Google's voices are told how to read each line (a warm, upbeat presenter, plus any tone you write such as <code>[excited]</code>),
       which makes them sound natural. The free allowance is small (a few requests a minute and a limited number a day), so a long module may
       wait between sentences or run out for the day; a key on a billed Google Cloud project has no such wait.</p>
+    <h3 class="sub-h">Google fallback keys <small>optional, up to two</small></h3>
+    <div id="gfKeys"></div>
+    <div class="key-actions" id="gfActions" hidden><label class="gb-limit">Both together at most $<input type="number" id="gfLimit" min="0.1" max="1000" step="0.5" inputmode="decimal" aria-label="Most the fallback keys may cost a month, in dollars"> a month</label><span class="fine" id="gfSpent"></span></div>
+    <p class="fine">When the key above has nothing left today, the first fallback takes over, then the second, with the same voice, so a video isn't interrupted. Each has to come from a
+      Google project with <b>billing on</b> (about 5 cents for a three-minute video); the Studio checks when you save it. Use your own projects, or one whose owner agreed. Several keys
+      from one project share one allowance, and Google doesn't allow extra free accounts to get past its limits.</p>
     <h3 class="sub-h">Groq API key</h3>
     <div class="key-status" id="gqKeyStatus">Checking…</div>
     <form class="key-form" id="gqKeyForm" autocomplete="off">
@@ -360,7 +369,22 @@ Note: three cards, left to right</pre>
     <div class="key-actions"><button class="link" id="gqKeyTest" type="button">Test connection</button><button class="link" id="gqKeyRemove" type="button">Remove saved key</button>
       <a class="link" href="https://console.groq.com/keys" target="_blank" rel="noopener">Get a key</a></div>
     <p class="fine">Groq speaks with Canopy Labs' Orpheus: six expressive English voices that act on tone markers such as <code>[excited]</code>.
-      The first time, accept the Orpheus terms once in Groq's playground. Long sentences are voiced in parts and joined.</p>
+      Long sentences are voiced in parts and joined.</p>
+    <div class="gq-terms" id="gqTerms" role="status" hidden></div>
+    <details class="gq-help"><summary>First time with Groq? Accept the voice's terms (once per account)</summary>
+      <ol><li>Open <a href="https://console.groq.com/playground?model=canopylabs/orpheus-v1-english" target="_blank" rel="noopener">the Orpheus voice in Groq's playground</a>, signed in to the account the key belongs to.</li>
+        <li>Groq shows a notice that the model's terms need accepting. Read them and accept. In a team account, an admin has to do it.</li>
+        <li>Come back here and press <b>Test connection</b>.</li></ol></details>
+    <h3 class="sub-h">Groq backup key <small>optional</small></h3>
+    <div class="key-status" id="gbKeyStatus">Checking…</div>
+    <form class="key-form" id="gbKeyForm" autocomplete="off">
+      <input type="password" id="gbKeyInput" placeholder="Paste a key from a paid Groq account (gsk_…)" spellcheck="false" aria-label="Groq backup key">
+      <button class="btn sm" id="gbKeySave" type="submit">Save and verify</button>
+    </form>
+    <div class="key-actions" id="gbActions"><label class="gb-limit">At most $<input type="number" id="gbLimit" min="0.1" max="1000" step="0.5" inputmode="decimal" aria-label="Most the backup key may cost a month, in dollars"> a month</label>
+      <button class="link" id="gbKeyTest" type="button">Test connection</button><button class="link" id="gbKeyRemove" type="button">Remove backup key</button></div>
+    <p class="fine">Used only when the key above has nothing left, with the same voice, so a video isn't interrupted. It's for a <b>paid</b> account: yours, or one whose owner
+      agreed to you using it (they pay, about 7 cents for a three-minute video). Groq doesn't allow extra free accounts to get past its limits, and keys from one account share one allowance.</p>
     <p class="fine"><span class="key-where">The keys are stored on this computer only, like the Anthropic key.</span> When a module is voiced with ElevenLabs or Google, its narration text is
       sent to that service; each sentence is voiced once and kept, so replaying or re-rendering costs nothing. If ElevenLabs can't be reached
       or credits run out, the voice on this computer (Kokoro) is used instead, so a video is never stuck.
@@ -611,8 +635,9 @@ Note: three cards, left to right</pre>
     <div class="ai-log" id="aiLog" role="log" aria-live="polite" aria-label="Conversation"></div>
     <div class="ai-chips" id="aiChips"></div>
     <form class="ai-form" id="aiForm" autocomplete="off">
+      <div class="ai-dropnote" id="aiDropNote" role="alert" hidden></div>
       <div class="ai-att" id="aiAtt" hidden></div>
-      <input type="file" id="aiFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" multiple hidden>
+      <input type="file" id="aiFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.pdf,.docx,.pptx,.txt,.md,.csv" multiple hidden>
       <label class="ai-clip" for="aiFile" title="Attach images (or paste or drop them here)" aria-label="Attach images"><svg viewBox="0 0 24 24"><path d="M20.5 11.5l-8.2 8.2a5 5 0 01-7.1-7.1l8.6-8.6a3.4 3.4 0 014.8 4.8l-8.4 8.4a1.7 1.7 0 01-2.4-2.4l7.7-7.7"/></svg></label>
       <textarea id="aiInput" rows="1" placeholder="Tell me what to write or change…" aria-label="Message to the assistant"></textarea>
       <button type="button" class="ai-mic" id="aiMic" aria-label="Speak your message" title="Speak" hidden><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>

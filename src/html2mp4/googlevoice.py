@@ -42,9 +42,52 @@ class GoogleVoiceError(VoiceServiceError):
     """Gemini couldn't voice a sentence."""
 
 
-def key():
+_RESTING = {}                                   # a key that has nothing left, or doesn't work -> when to try it again
+PROBE = "gemini-2.5-pro-preview-tts"            # a voice model that has no free allowance: how a key shows whether its project has billing on
+
+
+def first_key():
     from html2mp4 import config
     return config.google_key() or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or None
+
+
+def key():
+    """A key to use, or None when Google isn't set up: the first one, else a fallback."""
+    from html2mp4 import config
+    return first_key() or next((k for k in config.google_fallback_keys() if k), None)
+
+
+def billed(api_key):
+    """Does this key's project have billing on? True or False; None when it couldn't be told (offline, a busy service). It asks for one word in a
+    voice that has no free allowance: Google answers a free key with the name of the free quota it ran into."""
+    body = {"contents": [{"parts": [{"text": "Hi."}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": DEFAULT_VOICE}}}}}
+    try: _request(f"/models/{PROBE}:generateContent", body, api_key=api_key, timeout=60); return True
+    except GoogleVoiceError as e: return False if getattr(e, "free", False) else None
+
+
+def _generate(model, body, timeout=90):
+    """One reading, with the first key; with a fallback when the first has nothing left today or doesn't work. The voice is the same, so nobody hears it.
+    Fallbacks cost money, so a moment's "slow down" is simply waited for, and their monthly limit is kept."""
+    from html2mp4 import config
+    path, first, spare, problem = f"/models/{model}:generateContent", first_key(), [k for k in config.google_fallback_keys() if k and k != first_key()], None
+    if not spare: return _request(path, body, timeout=timeout)
+    if first and _RESTING.get(first, 0) <= time.time():
+        try: return _request(path, body, api_key=first, timeout=timeout)
+        except GoogleVoiceError as e:
+            if not e.fatal: raise
+            problem = e; _RESTING[first] = usage.next_pacific_midnight() if "used up" in str(e) else time.time() + 900
+            print(f"[html2mp4] Google: {e} Carrying on with a fallback key.", flush=True)
+    limit = config.google_fallback()["limit"]
+    for k in spare:
+        if _RESTING.get(k, 0) > time.time(): continue
+        if usage.google_fallback_spent() >= limit:
+            raise GoogleVoiceError(f"Google's free allowance is used up for today, and the fallback keys have reached their ${limit:.2f} limit for this month (Settings → Voice).", fatal=True) from problem
+        try: got = _request(path, body, api_key=k, timeout=timeout)
+        except GoogleVoiceError as e:
+            if not e.fatal: raise
+            problem = e; _RESTING[k] = time.time() + 3600; continue
+        u = got.get("usageMetadata") or {}; usage.count_google_fallback(usage.gemini_cost(model, u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0))); return got
+    raise problem or GoogleVoiceError("None of the Google keys can be used right now (Settings → Voice).", fatal=True)
 
 
 def voices():
@@ -56,7 +99,7 @@ def _request(path, body=None, api_key=None, timeout=90):
     if not k: raise GoogleVoiceError("No Google (Gemini) API key is set. Add one in Settings → Voice.", fatal=True)
     try:
         got = fetch(f"{API}{path}", body, {"x-goog-api-key": k}, timeout)
-        if ":generateContent" in path: usage.count_google()                # Google doesn't say what's left, so the Studio counts
+        if ":generateContent" in path and k == first_key() and PROBE not in path: usage.count_google()                # Google doesn't say what's left, so the Studio counts
         return got
     except urllib.error.HTTPError as e:
         try: err = __import__("json").loads(e.read()).get("error", {})
@@ -67,9 +110,11 @@ def _request(path, body=None, api_key=None, timeout=90):
         if e.code == 429:
             wait = re.search(r"retry in ([\d.]+)s", msg)
             daily = "per day" in msg.lower() or "PerDay" in msg
-            if daily: usage.used_up("google")
-            raise GoogleVoiceError("Google's free allowance for today is used up." if daily else "Google asked to slow down (too many requests a minute).",
-                                   fatal=daily) from _Wait(float(wait.group(1)) if wait else 20.0)
+            free = "FreeTier" in __import__("json").dumps(err.get("details", "")) or "free_tier" in msg
+            if daily and k == first_key() and PROBE not in path: usage.used_up("google")
+            e2 = GoogleVoiceError("Google's free allowance for today is used up." if daily else "Google asked to slow down (too many requests a minute).",
+                                  fatal=daily)
+            e2.free = free; raise e2 from _Wait(float(wait.group(1)) if wait else 20.0)
         if e.code == 404: raise GoogleVoiceError(f"This Google key can't use that voice model ({msg[:120]}).", fatal=True)
         raise GoogleVoiceError(f"Google returned an error ({e.code}{': ' + msg[:160] if msg else ''}).", fatal=e.code in (401, 403))
     except (urllib.error.URLError, TimeoutError, OSError) as e:
@@ -108,7 +153,7 @@ def synthesize(text, voice, model=None, pace=1.0, tone=()):
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
     for attempt in range(5):
         try:
-            r = _request(f"/models/{model}:generateContent", body)
+            r = _generate(model, body)
             break
         except GoogleVoiceError as e:
             if e.fatal or attempt == 4: raise
@@ -155,7 +200,7 @@ def read_passage(lines, voice, model=None):
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
     for attempt in range(5):
         try:
-            r = _request(f"/models/{model}:generateContent", body, timeout=240)      # a few slides take longer than a sentence
+            r = _generate(model, body, timeout=240)      # a few slides take longer than a sentence
             break
         except GoogleVoiceError as e:
             if e.fatal or attempt == 4: raise

@@ -19,7 +19,7 @@ usage:
   html2mp4 module.html --preview 10 -o preview.mp4   # first 10 seconds only
   html2mp4 module.html --quality 1440p --music-volume present
 """
-import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, sys, textwrap, time
+import functools, argparse, hashlib, json, os, pathlib, re, shutil, subprocess, sys, textwrap, time
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np, soundfile as sf
 
@@ -50,7 +50,7 @@ class Cancelled(Exception):
 
 class ConversionError(Exception):
     """A problem with the input or settings, with a message meant for the person converting."""
-RENDER_VERSION = 10                     # bump to invalidate cached video renders
+RENDER_VERSION = 11                     # bump to invalidate cached video renders
 
 FPS = 30
 # Output size; the stage is rendered natively at that scale (vector-sharp, never upscaled). 1440p keeps colour detail at
@@ -79,6 +79,7 @@ PAGE_JS = """
   const items = scenes.map(s => [...s.querySelectorAll('[data-c]')]);
   items.flat().forEach(e => { const d = e.getAttribute('data-d'); if (d) e.style.setProperty('--d', d + 's'); });
   const stage = document.getElementById('stage');
+  const beats = ids.map(id => h2mBeats(id));
   const started = new Map();
   let slideStart = 0;
   document.querySelectorAll('video[data-h2m-video]').forEach(v => { v.muted = true; v.pause(); });
@@ -98,12 +99,15 @@ PAGE_JS = """
   const loops = a => { try { return a.effect.getComputedTiming().iterations === Infinity; } catch (e) { return false; } };
   // A talking sprite's jaw follows the voice: `mouth` (0 shut .. 1 wide open) picks the frame of its sheet whose jaw is that open
   // (data-jaw lists how open each frame is), near where its idle motion is, so the tail and ears carry on undisturbed.
+  let pose = null;                                       // the very picture a character's mouth is at (worked out for the whole sentence, see mouth_path)
   let mouth = null, held = null;                        // held: the moment (ms) this mouth position was taken, so the rest of the picture waits with it
   const jawFrame = (a, ms) => {
     const el = a.effect && a.effect.target, jaw = el && el.dataset && el.dataset.jaw;
     if (mouth === null || !jaw || !stage.classList.contains('speaking')) return null;
     if ((el.getAttribute('data-speaker') || null) !== (stage.getAttribute('data-speaker') || null)) return null;
-    const J = jaw.split(',').map(Number), n = J.length, dur = a.effect.getComputedTiming().duration, k0 = Math.min(n - 1, Math.floor((((held === null ? ms : held) % dur) / dur) * n));
+    const J = jaw.split(',').map(Number), n = J.length, dur = a.effect.getComputedTiming().duration;
+    if (pose !== null && el.hasAttribute('data-jawfree')) return (Math.min(n - 1, pose) + 0.5) / n * dur;
+    const k0 = Math.min(n - 1, Math.floor((((held === null ? ms : held) % dur) / dur) * n));
     // a picture made from a clip (measured) can show any of its usable frames; a drawn one keeps its idle motion, so it stays near where it is
     const free = el.hasAttribute('data-jawfree');
     let best = k0, bs = 1e9;
@@ -131,7 +135,7 @@ PAGE_JS = """
     // Only a sentence that names several things reveals each on its word; one graphic shows as its sentence starts (as in the page's player).
     setWordTimes: times => scenes.forEach((s, si) => items[si].forEach(e => {
       const cue = (e.getAttribute('data-cue') || '').split(/\\s+/).map(norm).filter(Boolean);
-      if (!cue.length) return;
+      if (!cue.length || h2mStarts(e, beats[si]) === 'show') return;          // its beat decides when it shows, not a word
       if (new Set(items[si].filter(x => x.hasAttribute('data-cue') && x.dataset.c === e.dataset.c).map(x => norm(x.getAttribute('data-cue')))).size < 2) return;
       const words = ((times[si] || [])[+e.dataset.c]) || [];
       let at = 0;
@@ -156,11 +160,11 @@ PAGE_JS = """
       });
       started.clear();
     },
-    show: (si, ci, t) => {                // same rule as the page's own render(); ci -1 opens a slide that starts with an action: its characters only
+    show: (si, ci, t, nb) => {                // same rule as the page's own render(); ci -1 opens a slide that starts with an action: its characters only
       if (!scenes[si].classList.contains('active')) slideStart = t;      // a slide's video clips play from when it appears
       seek(t);
       scenes.forEach((s, i) => s.classList.toggle('active', i === si));
-      items.forEach((list, i) => list.forEach(e => e.classList.toggle('on', i < si || (i === si && +e.dataset.c <= ci))));
+      items.forEach((list, i) => list.forEach(e => h2mPlace(e, beats[i], i < si ? 1e9 : i === si ? ci : -2, i < si ? 1e9 : i === si ? (nb || 0) : 0)));
       if (ci < 0) scenes[si].querySelectorAll('[data-speaker]').forEach(e => { for (let n = e; n && n !== stage; n = n.parentElement) if (n.hasAttribute('data-c')) n.classList.add('on'); });
       seek(t);
     },
@@ -168,7 +172,8 @@ PAGE_JS = """
     // a talking character moves only while the voice does: `speaking` is null (silence), "" (the narrator) or a speaker's name.
     // Video clips on the active slide show the exact moment since the slide appeared (each frame waits for the clip to get there).
     // `act` is what a character is doing right now, [name, action, kind, seconds into it, seconds it lasts], or null
-    frame: (t, speaking, act, level, at) => {
+    frame: (t, speaking, act, level, at, picture) => {
+      pose = typeof picture === 'number' ? picture : null;
       mouth = typeof level === 'number' ? level : null; held = typeof at === 'number' ? at * 1000 : null;
       talking(speaking);
       const active = scenes.find(s => s.classList.contains('active'));
@@ -308,6 +313,7 @@ def load_scenes(html_text):
         if not isinstance(sc, dict) or not isinstance(sc.get("id"), str): continue
         out = {"id": sc["id"], "chunks": _scene_chunks(sc)}
         if isinstance(sc.get("hold"), (int, float)) and not isinstance(sc["hold"], bool): out["hold"] = float(sc["hold"])
+        if isinstance(sc.get("feel"), str) and sc["feel"].strip(): out["feel"] = sc["feel"].strip()                       # the feeling the slide is told with
         if isinstance(sc.get("who"), dict):      # sentences said by someone other than the narrator: their name and voice, by index
             who = {int(k): v for k, v in sc["who"].items()}
             out["who"] = who; out["voices"] = {i: voices[w] for i, w in who.items() if w in voices}
@@ -320,7 +326,9 @@ def load_scenes(html_text):
         row = (cast.get("acts") or {}).get(sc["id"]) or {}
         if row:
             known = lambda n, k: ((cast.get("actors") or {}).get(n) or {}).get("actions", {}).get(k, {})
-            sc["acts"] = {int(at): [(n, k, known(n, k).get("kind", "motion"), float(known(n, k).get("seconds", 1.0))) for n, k in lst] for at, lst in row.items()}
+            sc["acts"] = {int(at): [(n, k, known(n, k).get("kind", "motion"), float(known(n, k).get("seconds", 1.0)), *how) for n, k, *how in lst] for at, lst in row.items()}
+            for lst in sc["acts"].values():
+                lst[:] = [x if x[0] else (*x[:2], "beat", float(x[1][5:]) if x[1].startswith("wait:") else script.BEAT_SECONDS[x[1].split(":")[0]]) for x in lst]
     if not scenes or not any(s["chunks"] for s in scenes):
         raise ConversionError("The narration script in this file is empty.")
     def has(i): return f'id="{i}"' in html_text or bool(re.search(r"\bid\s*=\s*[\"']" + re.escape(i) + r"[\"']", html_text))     # (the plain look first: pages carry megabytes of pictures)
@@ -395,9 +403,47 @@ def clip_path(text, voice, speed, cache, pronounce=None):
     return cache / f"{tag}_{speed}_{hashlib.sha1(spoken(text, pronounce).encode()).hexdigest()[:12]}.wav"
 
 
+PART = "\u2063"                          # (an invisible separator) the parts of a line that are voiced one by one
+
+
+STRESSED = "\u2062"                      # (invisible too) around a word that should land: each voice is told in its own way
+
+
+def plain(text): return text.replace(PART, "").replace(STRESSED, "")
+
+
+def stressed_for(text, engine):
+    """The text as a voice is sent it. The online voices lean on a word in capitals; the local one is given the plain words (its clip is lifted there afterwards)."""
+    if engine in ("groq", "google", "elevenlabs"): return re.sub(f"{STRESSED}([^{STRESSED}]+){STRESSED}", lambda m: m.group(1).upper() if len(re.sub(r"\W", "", m.group(1))) > 1 else m.group(1), text)
+    return text.replace(STRESSED, "")
+
+
+def lift(a, words, text):
+    """A clip with its stressed words a little louder, eased in and out (for the voice on this computer, which can't be asked)."""
+    marks = [STRESSED in w for w in text.split()]; out = np.array(a, copy=True)
+    if len(marks) != len(words): return out                             # the voice said the line in other words ("2012"): left alone
+    for i, on in enumerate(marks):
+        if not on: continue
+        s = int(words[i][1] * TTS_SR); e = int(words[i + 1][1] * TTS_SR) if i + 1 < len(words) else len(a); n = e - s
+        if n > 200: k = min(n // 3, int(0.04 * TTS_SR)); g = np.ones(n); g[:k], g[-k:] = np.linspace(0, 1, k), np.linspace(1, 0, k); out[s:e] *= (1 + 0.45 * g).astype(np.float32)
+    top = float(np.abs(out).max() or 1); return out * min(1.0, 0.98 / top)
+
+
+def voiced(sc, ci, voice):
+    """The text of sentence `ci` as it is voiced. "Ready? [pause 2s] Here we go." is two sentences with a silence between them: read in one breath the
+    first sounds cut off, so each is voiced by itself. (Google counts requests, so there it stays one; the silence is then put in its natural gap.)"""
+    text = sc["chunks"][ci]; at = delivery_of(sc, ci).get("at"); stress = delivery_of(sc, ci).get("stress")
+    if stress: text = " ".join(STRESSED + w + STRESSED if i in stress else w for i, w in enumerate(text.split()))
+    if not at or cloudvoice.engine(split_voice((sc.get("voices") or {}).get(ci, voice))[0]) == "google": return text
+    words = text.split()
+    for k, _ in sorted(at, reverse=True):
+        if 0 < k < len(words) and re.search(r"[.!?…][\"”’')]*$", words[k - 1]): words[k] = PART + words[k]
+    return " ".join(words)
+
+
 def pending(scenes, voice, speed, cache, pronounce=None, timings=False):
     """How many different sentences still need voicing (or their word timings)."""
-    return len({(c, chunk_voice(sc, ci, voice)) for sc in scenes for ci, c in enumerate(sc["chunks"]) if _needs(c, chunk_voice(sc, ci, voice), speed, cache, pronounce, timings)})
+    return len({(c, chunk_voice(sc, ci, voice)) for sc in scenes for ci, c in enumerate([voiced(sc, i, voice) for i in range(len(sc["chunks"]))]) if _needs(c, chunk_voice(sc, ci, voice), speed, cache, pronounce, timings)})
 
 
 def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=None, timings=False, status=None):
@@ -405,13 +451,17 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
     `status("waiting")` is called if another synthesis holds the voice, then `status("loading")` once this one starts."""
     cache.mkdir(parents=True, exist_ok=True)
     groups = {}                                                         # voice -> sentences it says (a second speaker has its own voice)
-    flat = [c for sc in scenes for c in sc["chunks"]]
+    flat = [voiced(sc, i, voice) for sc in scenes for i in range(len(sc["chunks"]))]
     context = {c: (flat[i - 1] if i else "", flat[i + 1] if i + 1 < len(flat) else "") for i, c in enumerate(flat)}   # the sentences around one
     for sc in scenes:
-        for ci, c in enumerate(sc["chunks"]): groups.setdefault(chunk_voice(sc, ci, voice), []).append(c)
+        for ci, c in enumerate(sc["chunks"]): groups.setdefault(chunk_voice(sc, ci, voice), []).append(voiced(sc, ci, voice))
     total = sum(1 for v, cs in groups.items() for c in dict.fromkeys(cs) if _needs(c, v, speed, cache, pronounce, timings))
-    if any(cloudvoice.engine(split_voice(v)[0]) == "google" for v in groups):
-        with _TTS_LOCK: _google_passages(scenes, voice, speed, cache, pronounce, timings)
+    online = {cloudvoice.engine(split_voice(v)[0]) for v in groups}
+    if online & {"google", "groq"}:
+        if "google" in online:
+            with _TTS_LOCK: _google_passages(scenes, voice, speed, cache, pronounce, timings)
+        if "groq" in online:
+            with _TTS_LOCK: _groq_readings(scenes, voice, speed, cache, pronounce, timings)
         total = sum(1 for v, cs in groups.items() for c in dict.fromkeys(cs) if _needs(c, v, speed, cache, pronounce, timings))
     done = 0
     for v, cs in groups.items():
@@ -424,11 +474,26 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
         if status and _TTS_LOCK.locked(): status("waiting")
         with _TTS_LOCK:
             if status: status("loading")
-            extra = ({c: tuple(spoken(x, pronounce) for x in context.get(c, ("", ""))) for c in todo},) if cloudvoice.online(v) else ()
+            extra = ({c: tuple(plain(spoken(x, pronounce)) for x in context.get(c, ("", ""))) for c in todo},) if cloudvoice.online(v) else ()
             try: _synthesize_todo(todo, v, speed, key, lambda f, d=done, n=len(todo): progress((d + f * n) / max(1, total)), lambda t: spoken(t, pronounce), need, *extra)
             except cloudvoice.VoiceServiceError as e: e.voice = v; raise       # which voice ran out (the narrator's or a character's)
         done += len(todo)
-    return [[sf.read(clip_path(c, chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0] for ci, c in enumerate(sc["chunks"])] for sc in scenes]
+    return [[level(sf.read(clip_path(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0], chunk_voice(sc, ci, voice))
+             for ci in range(len(sc["chunks"]))] for sc in scenes]
+
+
+LEVEL, GIVE = -20.0, 2.5                                               # dB: how loud a sentence is, and how much louder or softer a feeling may make it
+
+
+def level(a, voice):
+    """A sentence at an even loudness. The online voices act, and now and then one comes back so soft it would be lost under the music, or far louder than
+    its neighbours. What a feeling does to the voice is kept, within a couple of decibels (a whisper may be softer). Voices on this computer are even already."""
+    if not cloudvoice.online(voice) or len(a) < TTS_SR // 10: return a
+    n = TTS_SR // 50; e = np.sqrt(np.mean(np.square(a[:len(a) // n * n].reshape(-1, n)), axis=1)); said = e[e > max(0.1 * float(np.percentile(e, 95)), 1e-5)]
+    if not len(said): return a
+    off = 20 * np.log10(float(np.sqrt(np.mean(np.square(said))))) - LEVEL; low = 7.0 if {"whispers", "whispering"} & set(voice_tone(voice)) else GIVE
+    gain = 10 ** ((max(-low, min(GIVE, off)) - off) / 20)
+    return (a * min(gain, 0.97 / max(float(np.abs(a).max()), 1e-6))).astype(np.float32) if abs(gain - 1) > 1e-3 else a
 
 
 READING_LETTERS = 1500                                                 # about a minute and a half in one go: steady, and quick to make
@@ -444,6 +509,36 @@ def _local_reading(texts, male):
     return [(sf.read(key(t), dtype="float32")[0], [tuple(x) for x in json.loads(key(t).with_suffix(".json").read_text())]) for t in texts]
 
 
+def _groq_readings(scenes, voice, speed, cache, pronounce, timings):
+    """Groq takes 200 letters at a time, so a slide's short sentences are read together where they fit: the voice hears where the thought goes,
+    instead of starting afresh at every full stop, and it is fewer requests. The recording is cut into sentences by lining it up with the local
+    voice (align.py). A sentence the match isn't sure of is left for the one-by-one path, so nothing is lost when a reading doesn't work out."""
+    from html2mp4 import align, compose, groqvoice
+    for sc in scenes:
+        runs = []
+        for ci in range(len(sc["chunks"])):
+            c, v = voiced(sc, ci, voice), chunk_voice(sc, ci, voice); base, st, pace = split_voice(v)
+            if not base.startswith("gq:") or PART in c: runs.append(None); continue
+            lead = groqvoice.directions(voice_tone(v), pace * speed / 0.9); line = (c, v, lead, stressed_for(spoken(c, pronounce), "groq"))
+            last = runs[-1] if runs else None
+            if last and last["who"] == (base, st) and (lead or not last["lines"][-1][2]) and len(groqvoice.together([*last["lines"], line])) <= groqvoice.MAX_CHARS: last["lines"].append(line)
+            else: runs.append({"who": (base, st), "lines": [line]})
+        for r in (r for r in runs if r and len(r["lines"]) > 1 and any(_needs(x[0], x[1], speed, cache, pronounce, timings) for x in r["lines"])):
+            (base, st), lines = r["who"], r["lines"]
+            try:
+                audio = groqvoice._say(groqvoice.together(lines), base[3:])
+                if groqvoice.lost(audio): log("Groq's reading of several sentences stayed damaged; voicing them one by one"); continue
+                cuts = align.align(audio, _local_reading([plain(spoken(x[0], pronounce)) for x in lines], compose.voice_sex(base) == "male"), TTS_SR)
+            except cloudvoice.VoiceServiceError as e: e.voice = base; raise
+            good = 0
+            for (c, v, _, _), cut in zip(lines, cuts):
+                if not cut["ok"] or not _needs(c, v, speed, cache, pronounce, timings): continue
+                a, words = audio[int(cut["start"] * TTS_SR): int(cut["end"] * TTS_SR)], cut["words"]
+                if st: n0 = len(a); a = pitch_shift(a, st, TTS_SR); k = len(a) / max(1, n0); words = [(w, t * k) for w, t in words]
+                _write_clip(clip_path(c, v, speed, cache, pronounce), a, words); good += 1
+            log(f"Groq voice '{base[3:]}' read {len(lines)} sentences together ({good} kept)")
+
+
 def _google_passages(scenes, voice, speed, cache, pronounce, timings, first_only=False):
     """Google voices several slides in one request, as one reading: it uses few of a day's requests, and the delivery follows the story
     instead of starting afresh. The recording is then lined up with the local voice reading the same words (align.py) and cut into
@@ -453,8 +548,8 @@ def _google_passages(scenes, voice, speed, cache, pronounce, timings, first_only
     model, groups = config.google_model(), {}
     for sc in scenes:
         mine = {}
-        for ci, c in enumerate(sc["chunks"]):
-            v = chunk_voice(sc, ci, voice); base, st, _ = split_voice(v)
+        for ci in range(len(sc["chunks"])):
+            c = voiced(sc, ci, voice); v = chunk_voice(sc, ci, voice); base, st, _ = split_voice(v)
             if base.startswith("gg:"): mine.setdefault((base, st), []).append((c, v))
         for who, lines in mine.items():
             if any(_needs(c, v, speed, cache, pronounce, timings) for c, v in lines): groups.setdefault(who, []).append(lines)
@@ -477,9 +572,9 @@ def _google_reading(lines, base, st, speed, cache, pronounce, model, male):
     """One request: `lines` [(sentence, its voice spec)] read together and kept as clips. Returns the lines that couldn't be kept."""
     from html2mp4 import align, googlevoice
     said = [spoken(c, pronounce) for c, _ in lines]
-    audio = googlevoice.read_passage([(t, voice_tone(v), split_voice(v)[2] * speed / 0.9) for t, (_, v) in zip(said, lines)], base[3:], model)
+    audio = googlevoice.read_passage([(stressed_for(t, "google"), voice_tone(v), split_voice(v)[2] * speed / 0.9) for t, (_, v) in zip(said, lines)], base[3:], model)
     if audio is None: log("Google's reading didn't have every sentence in it"); return lines
-    cuts, left = align.align(audio, _local_reading(said, male), TTS_SR), []
+    cuts, left = align.align(audio, _local_reading([plain(t) for t in said], male), TTS_SR), []
     for (c, v), cut in zip(lines, cuts):
         if not cut["ok"]: left.append((c, v)); continue
         a, words = audio[int(cut["start"] * TTS_SR): int(cut["end"] * TTS_SR)], cut["words"]
@@ -514,12 +609,22 @@ def fallback_voice(spec):
 def chunk_voice(scene, ci, voice):
     """The voice that says sentence `ci` of a scene: its speaker's, or the narrator's, with the sentence's own pace and tone."""
     v = (scene.get("voices") or {}).get(ci, voice)
-    d = delivery_of(scene, ci)
-    return with_delivery(v, d.get("pace", 1.0), d.get("tone") or ()) if d.get("pace") or d.get("tone") else v
+    d = delivery_of(scene, ci); tone = d.get("tone") or script.feel_tone(scene.get("feel"))          # its own tone, else the slide's feeling
+    return with_delivery(v, d.get("pace", 1.0), tone) if d.get("pace") or tone else v
+
+
+@functools.lru_cache(maxsize=4096)
+def _damaged(path, _mtime):
+    from html2mp4 import groqvoice
+    try: return groqvoice.lost(sf.read(path, dtype="float32")[0]) > 0
+    except Exception: return False                                          # noqa: BLE001
 
 
 def _needs(text, voice, speed, cache, pronounce, timings):
     f = clip_path(text, voice, speed, cache, pronounce)
+    if voice.startswith("gq:"):                                        # saved before damaged recordings were noticed (a line voiced in parts: its parts, as the silence between them is ours)
+        saved = [clip_path(x.strip(), voice, speed, cache, pronounce) for x in text.split(PART)]
+        if any(x.exists() and _damaged(str(x), x.stat().st_mtime) for x in saved): return True
     return not f.exists() or (timings and not f.with_suffix(".json").exists())
 
 
@@ -529,7 +634,7 @@ def word_times(scenes, voice, speed, cache, pronounce=None):
     for sc in scenes:
         row = []
         for ci, c in enumerate(sc["chunks"]):
-            f = clip_path(c, chunk_voice(sc, ci, voice), speed, cache, pronounce).with_suffix(".json")
+            f = clip_path(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, cache, pronounce).with_suffix(".json")
             row.append([tuple(x) for x in json.loads(f.read_text())] if f.exists() else [])
         out.append(row)
     return out
@@ -543,9 +648,19 @@ def _synthesize_todo(todo, voice, speed, key, progress, say=lambda t: t, need=la
         from html2mp4 import config, elevenlabs, googlevoice, groqvoice
         model = config.elevenlabs_model() if eleven else config.google_model() if google else groqvoice.MODEL
     else: pipe = kokoro_pipeline(base[0])
+    plainly, engine = say, "elevenlabs" if eleven else "google" if google else "groq" if groq else "local"
+    say = lambda t: stressed_for(plainly(t), engine)
     for i, text in enumerate(todo):
         progress(i / len(todo))
         if not need(text): continue                                    # made meanwhile by another caller
+        if PART in text:                                               # voiced part by part, then joined with a breath between (where the pause goes)
+            parts, gap, a, words = [x.strip() for x in text.split(PART)], int(0.24 * TTS_SR), [], []
+            _synthesize_todo(parts, voice, speed, key, lambda f: None, plainly,
+                             lambda t: not key(t).exists() or not key(t).with_suffix(".json").exists() or (groq and _damaged(str(key(t)), key(t).stat().st_mtime)), context)
+            for k, x in enumerate(parts):
+                if k: a.append(np.zeros(gap, np.float32))
+                at = sum(map(len, a)) / TTS_SR; a.append(sf.read(key(x), dtype="float32")[0]); words += [(w, round(at + t, 3)) for w, t in json.loads(key(x).with_suffix(".json").read_text())]
+            sf.write(key(text), np.concatenate(a), TTS_SR); key(text).with_suffix(".json").write_text(json.dumps(words)); continue
         if eleven:                                                     # 0.9 is the Studio's calm Kokoro speed: ElevenLabs' natural pace is 1.0
             prev, nxt = (context or {}).get(text, ("", ""))
             a, w = elevenlabs.synthesize(say(text), base[3:], model, pace * speed / 0.9, tone, prev, nxt)
@@ -567,6 +682,7 @@ def _synthesize_todo(todo, voice, speed, key, progress, say=lambda t: t, need=la
                     if t.start_ts is not None and _norm_word(t.text): words.append((_norm_word(t.text), offset + t.start_ts))
                 offset += len(pieces[-1]) / TTS_SR
             a = np.concatenate(pieces)
+            if STRESSED in text: a = lift(a, words, plainly(text))
         if semitones:
             n0 = len(a); a = pitch_shift(a, semitones, TTS_SR); k = len(a) / max(1, n0)
             words = [(w, t * k) for w, t in words]                      # the shifted clip keeps its length, to within a few milliseconds
@@ -613,11 +729,22 @@ def measure_spans(html, ids, times=None): return measure_page(html, ids, times)[
 ACT_GAP = 0.12                          # a breath after a character's action
 
 
+TOGETHER_LEAD = 0.45                    # an action that goes with a line starts this much before it: the paw is up as he says hi
+
+
+def goes_with(sc, ci, acts):
+    """Is the last of these actions done while sentence `ci` is said? (A gesture right before the same character's own line, or "while talking".)"""
+    from html2mp4.media import TOGETHER
+    if not acts or ci >= len(sc["chunks"]): return False
+    name, act, how = acts[-1][0], acts[-1][1], (acts[-1][4] if len(acts[-1]) > 4 else "")
+    return bool(name) and (sc.get("who") or {}).get(ci) == name and (how == "with" or (how != "first" and act in TOGETHER))
+
+
 def _acts_before(sc, ci, present, si):
     """The actions due before sentence `ci` of scene `sc` (ci == number of sentences: after the last one). A character that isn't on that
     slide does nothing there."""
     row = (sc.get("acts") or {}).get(ci) or []
-    return [a for a in row if present is None or a[0] in (present.get(si) or ())]
+    return [a for a in row if not a[0] or present is None or a[0] in (present.get(si) or ())]
 
 
 def delivery_of(sc, ci): return (sc.get("delivery") or {}).get(ci) or {}
@@ -687,18 +814,28 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
     t, events, clips, gap = PRE_ROLL, [], [], CHUNK_GAP
     for si, sc in enumerate(scenes):
         if si: t += SCENE_GAP
-        visual_end, opened = 0, False
+        visual_end, opened, nb = 0, False, 0                                # nb: how many of the slide's show / hide / highlight beats have happened
+        def beat(ci, act, secs):
+            nonlocal t, nb, visual_end, opened
+            if ci == 0 and not opened: events.append((max(0.0, t - VISUAL_LEAD), si, 0)); opened = True             # the slide is up, with its heading
+            if not act.startswith("wait:"):
+                nb += 1; events.append((t, si, max(0, ci - 1), nb)); visual_end = max(visual_end, t + 1.2 + SETTLE_HOLD)
+            t += secs
         for ci, text in enumerate(sc["chunks"]):
-            for name, act, kind, secs in _acts_before(sc, ci, present, si):
+            todo = _acts_before(sc, ci, present, si); along = todo[-1] if goes_with(sc, ci, todo) else None; ends = 0.0
+            for k, (name, act, kind, secs, *_) in enumerate(todo):
+                if not name: beat(ci, act, secs); continue
                 if ci == 0 and not opened: events.append((max(0.0, t - VISUAL_LEAD), si, -1)); opened = True       # the slide appears with its characters
                 if acts_out is not None: acts_out.append((t, t + secs, name, act, kind))
+                if along and k == len(todo) - 1: ends = t + secs; t += TOGETHER_LEAD; continue
                 t += secs + ACT_GAP
             a = audio[si][ci]
             before = delivery_of(sc, ci).get("before", 0.0)
             if before and ci == 0 and not opened: events.append((max(0.0, t - VISUAL_LEAD), si, -1)); opened = True   # the slide is up while it waits
             t += before
             ev = max(0.0, t - VISUAL_LEAD)
-            events.append((ev, si, ci))
+            if events and ev < events[-1][0]: ev = events[-1][0]
+            events.append((ev, si, ci, nb) if nb else (ev, si, ci))
             who, cut, shown, done, said = (sc.get("who") or {}).get(ci, ""), (cuts or {}).get((si, ci)) or [], text.split(), 0, 0     # who says it ("" = the narrator)
             for at, secs, k in cut:
                 n = int(at * TTS_SR); clips.append((t, a[done:n], " ".join(shown[said:k]), who))
@@ -706,8 +843,9 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
             a = a[done:]; clips.append((t, a, " ".join(shown[said:]) if cut else text, who))
             visual_end = max(visual_end, ev + spans[si].get(str(ci), 0) + SETTLE_HOLD)
             gap = gap_after(sc, ci)
-            t += len(a) / TTS_SR + gap
-        for name, act, kind, secs in _acts_before(sc, len(sc["chunks"]), present, si):
+            t = max(t + len(a) / TTS_SR + gap, ends + ACT_GAP if ends else 0)
+        for name, act, kind, secs, *_ in _acts_before(sc, len(sc["chunks"]), present, si):
+            if not name: beat(len(sc["chunks"]), act, secs); continue
             if acts_out is not None: acts_out.append((t, t + secs, name, act, kind))
             t += secs + ACT_GAP
         t = max(t, visual_end) + float(sc.get("hold", hold))
@@ -759,10 +897,38 @@ def mouth_levels(a, sr=TTS_SR, fps=None):
 MOUTH_HOLD = 3                          # video frames a mouth position lasts: ten a second, as cartoons are drawn. Every frame would make the tail twitch
 
 
+def mouth_path(levels, jaw):
+    """Which talking picture to show at every video frame of a sentence, from how open the mouth should be and how open it is in each picture.
+    The pictures are neighbours in time, so the mouth travels through them one at a time (two when it has far to go) instead of jumping: it
+    opens and shuts like the filmed one did, at the video's full frame rate, and the tail and ears move smoothly with it."""
+    runs, run = [], []
+    for k, v in enumerate([*jaw, -1]):
+        if v >= 0: run.append(k)
+        elif run: runs.append(run); run = []
+    if not runs: return None
+    run = max(runs, key=lambda r: (round(max(jaw[k] for k in r) - min(jaw[k] for k in r), 1), len(r)))
+    if len(run) < 2: return None
+    at, out, way = min(run, key=lambda k: jaw[k]), [], 1
+    for i in range(len(levels)):
+        k = i // MOUTH_HOLD * MOUTH_HOLD; want = max(levels[k:k + MOUTH_HOLD])
+        goal = min(run, key=lambda f: (round(abs(jaw[f] - want), 1), abs(f - at))); far = goal - at
+        if not far and i % 2:                                      # the mouth is where it should be: drift on through pictures with the same mouth, so the rest of him keeps moving
+            same = lambda f: f in run and abs(jaw[f] - jaw[at]) <= 0.15
+            if not same(at + way): way = -way
+            if same(at + way): far = way
+        elif far: way = 1 if far > 0 else -1
+        at += max(-2, min(2, far)) if abs(far) > 3 else max(-1, min(1, far))
+        out.append(at)
+    return out
+
+
+def speaker_jaws(jaws): return {j["speaker"]: j["jaw"] for j in (jaws or {}).values() if j.get("speaker") and j["jaw"] and j["free"]}
+
+
 def mouth_at(mouth, t):
     """(how open the mouth is at second `t`, since when), from [(sentence start, levels per frame)]; (None, None) between sentences. Each
     position is the widest of its few frames, so a short syllable isn't missed."""
-    for m0, lv in mouth:
+    for m0, lv, *_ in mouth:
         if m0 <= t < m0 + len(lv) / FPS:
             k = min(len(lv) - 1, int((t - m0) * FPS + 1e-6)) // MOUTH_HOLD * MOUTH_HOLD
             return max(lv[k:k + MOUTH_HOLD]), round(m0 + k / FPS, 4)
@@ -793,12 +959,13 @@ def render_segment(job):
             while pause is not None and pause.is_set() and not stop.is_set(): time.sleep(0.2)
             t = f / FPS
             while ei < len(events) and events[ei][0] <= t:
-                et, si, ci = events[ei]
-                page.evaluate(f"__html2mp4.show({si},{ci},{et})"); ei += 1
+                et, si, ci, nb = (*events[ei], 0)[:4]
+                page.evaluate(f"__html2mp4.show({si},{ci},{et},{nb})"); ei += 1
             who = next((w for a, b, w in speech if a <= t < b), None)
             act = next(([n, k, kind, round(t - st, 4), round(en - st, 4)] for st, en, n, k, kind in acts if st <= t < en), None)
             level, at = mouth_at(mouth, t) if who is not None else (None, None)
-            page.evaluate(f"__html2mp4.frame({t}, {json.dumps(who)}, {json.dumps(act)}, {json.dumps(level)}, {json.dumps(at)})")
+            pose = next((x[2][min(len(x[2]) - 1, int((t - x[0]) * FPS + 1e-6))] for x in mouth if len(x) > 2 and x[2] and x[0] <= t < x[0] + len(x[1]) / FPS), None) if who else None
+            page.evaluate(f"__html2mp4.frame({t}, {json.dumps(who)}, {json.dumps(act)}, {json.dumps(level)}, {json.dumps(at)}, {json.dumps(pose)})")
             # CDP ignores the emulated device scale unless the clip carries it explicitly
             shot = cdp.send("Page.captureScreenshot", {"format": "png", "optimizeForSpeed": True, "clip": clip})
             import base64; png = base64.b64decode(shot["data"])
@@ -817,7 +984,7 @@ def render_video(html, ids, events, total, work, workers, progress=lambda f: Non
     character moves only then (a character that is a named speaker only while that speaker talks)."""
     nframes = int(round(total * FPS)); speech = [(round(x[0], 3), round(x[1], 3), x[2] if len(x) > 2 else "") for x in speech]
     acts = [(round(a, 3), round(b, 3), n, k, kind) for a, b, n, k, kind in acts]
-    mouth = [(round(m0, 3), lv) for m0, lv in mouth]               # when each sentence starts, and how open the mouth is at each frame of it
+    mouth = [(round(x[0], 3), *x[1:]) for x in mouth]               # when each sentence starts, and how open the mouth is at each frame of it
     key = hashlib.sha256(json.dumps([RENDER_VERSION, html.read_text(), ids, events, nframes, FPS, size, crf, fast, times, speech, acts, mouth, jaws]).encode()).hexdigest()
     # each timing (each narrator voice, pace…) keeps its own render, so switching back to an earlier voice reuses its picture
     video = work / f"video-{key[:16]}.mp4"
@@ -1121,6 +1288,10 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
                 for sc in scenes:                   # a character with that voice too (its pitch, pace and tone stay)
                     for ci, v in list((sc.get("voices") or {}).items()):
                         if split_voice(v)[0] == failed: sc["voices"][ci] = new + v[len(failed):]
+        for sc in subset:                           # never quietly: a line that stayed damaged however often it was asked for is named
+            for ci, c in enumerate(sc["chunks"]):
+                if chunk_voice(sc, ci, voice).startswith("gq:") and _needs(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, tts_cache, pron, False):
+                    fell_back.append(f"Groq kept sending this line with sound missing: “{c[:60]}”. Make the video again in a while to replace it.")
         said = word_times(subset, voice, speed, tts_cache, pron)
         cuts = sentence_cuts(subset, audio, said, pron)
         times = [[[(w, round(x + sum(s for at, s, _ in cuts.get((si, ci), ()) if x >= at - 0.02), 3)) for w, x in ws] for ci, ws in enumerate(row)]
@@ -1142,11 +1313,11 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
         clips = [c for c in clips if c[0] < total]
     else:
         events, clips, total = timeline_for(scenes)
-    step("layout")
+    step("layout"); jaws = _jaws(text); talk = speaker_jaws(jaws)
     video = render_video(html, ids, events, total, work, workers, step("frames"), cancel=cancel, nice=nice, pausable=pausable,
                          size=QUALITIES[quality], fast=bool(preview_seconds), times=times,
                          speech=[(t, t + len(a) / TTS_SR, who) for t, a, _, who in clips],
-                         mouth=[(t, mouth_levels(a)) for t, a, _, who in clips], jaws=_jaws(text), acts=[x for x in acts_tl if x[0] < total])
+                         mouth=[(t, lv := mouth_levels(a), mouth_path(lv, talk[who]) if who in talk else None) for t, a, _, who in clips], jaws=jaws, acts=[x for x in acts_tl if x[0] < total])
     step("audio")
     wav = master_audio(clips, total, music_path, music_level, work)
     step("finish")
@@ -1159,7 +1330,7 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
          "-metadata", f"title={title}", "-movflags", "+faststart", out])
     report(1.0, "Done")
     log(f"done in {time.time() - t0:.0f}s → {out}  ({total:.1f}s, captions: {srt.name}, {vtt.name})")
-    used = [clip_path(c, chunk_voice(sc, ci, voice), speed, tts_cache, pron) for sc in scenes for ci, c in enumerate(sc["chunks"])]
+    used = [clip_path(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, tts_cache, pron) for sc in scenes for ci, c in enumerate(sc["chunks"])]
     return {"mp4": out, "srt": srt, "vtt": vtt, "title": title, "duration": total, "seconds": time.time() - t0, "voice": voice,
             "narration": list(dict.fromkeys(str(f) for f in used if f.exists())),          # the voice clips it used (for the video's package)
             "voice_note": " ".join(dict.fromkeys(fell_back))}
