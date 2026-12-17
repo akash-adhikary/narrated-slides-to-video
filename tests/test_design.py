@@ -30,11 +30,12 @@ class FakeClaude:
 
     def __call__(self, system, content, schema, effort="medium", max_tokens=0, on_text=None, on_thinking=None):
         text = content if isinstance(content, str) else content[0]["text"]
-        kind = "critique" if "problems" in schema["properties"] else "fix" if text.startswith("This slide has problems") else "revise" if "Feedback to apply" in text else "design"
+        kind = "check" if "seen" in schema["properties"] else "critique" if "problems" in schema["properties"] else "fix" if text.startswith("This slide has problems") else "revise" if "Feedback to apply" in text else "design"
         with self.lock: self.requests.append({"kind": kind, "system": system, "content": content, "effort": effort, "text": text})
         for t in self.thoughts:
             if on_thinking: on_thinking(t)
-        if kind == "critique":
+        if kind == "check": answer = {"done": True, "seen": "It is a flow now.", "fix": ""}
+        elif kind == "critique":
             with self.lock: answer = self.critiques.pop(0) if self.critiques else NO_PROBLEMS
         else:
             if kind == "fix": ids = re.findall(r"### (s\d+) \(layout", text)[:1]

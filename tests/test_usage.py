@@ -52,4 +52,4 @@ def test_the_services_report_into_it(monkeypatch):
     from html2mp4 import ai
     assert "usage.note_groq(r.headers)" in inspect.getsource(groqvoice._request)
     assert "usage.count_google()" in inspect.getsource(googlevoice._request) and 'usage.used_up("google")' in inspect.getsource(googlevoice._request)
-    assert "usage.spend(cost(msg.usage))" in inspect.getsource(ai.structured)
+    assert "usage.spend(cost(msg.usage))" in inspect.getsource(ai._request)

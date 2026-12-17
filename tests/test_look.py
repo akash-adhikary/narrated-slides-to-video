@@ -64,5 +64,5 @@ def test_a_change_that_is_not_there_yet_gets_one_more_go(tmp_path, monkeypatch):
     projects.save_version(p["id"], page, {"s1": {}}, "first"); p = projects.get(p["id"]); m = script.parse(S)
     answers = [{"done": False, "seen": "Still small.", "fix": "Make it 900 wide."}, {"done": True, "seen": "Bigger now.", "fix": ""}]; asked = []
     monkeypatch.setattr(look, "check_change", lambda *a, **k: (answers.pop(0), 0.01)); monkeypatch.setattr(studio.design, "design", lambda *a, **k: asked.append(k["feedback"]) or {"html": page, "slides": {}, "issues": [], "cost": 0.1})
-    job = {"activity": []}; res = studio.checked_design(job, p, m, {}, None, {"html": page, "slides": {}, "issues": [], "cost": 0.2}, ["s1"], "make it bigger", lambda *a: None, lambda *a: job["activity"].append(a), None)
+    job = {"activity": []}; res = studio.checked_design(job, p, m, {}, None, {"html": page, "slides": {}, "issues": [], "cost": 0.2}, ["s1"], "make it bigger", None, lambda *a: None, lambda *a: job["activity"].append(a), None)
     assert job["checked"] == {"done": True, "seen": "Bigger now."} and "Make it 900 wide." in asked[0] and abs(res["cost"] - 0.32) < 1e-9

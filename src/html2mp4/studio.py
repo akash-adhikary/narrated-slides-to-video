@@ -1031,7 +1031,7 @@ def eta_for(job):
     return {"plan": None, "write": left * 12 + 90, "check": 75, "fix": 60, "review": 30}.get(phase)
 
 
-def run_design(job, project_id, only=None, feedback="", note="", mode="design", remap=None):
+def run_design(job, project_id, only=None, feedback="", note="", mode="design", remap=None, check=None):
     """Design, revise or just re-check slides in the background, then save the result as a new version."""
     def progress(f, label): job.update(progress=round(f, 3), label=label, phase=phase_of(label))
     def activity(kind, text): job["activity"].append({"t": round(time.time() - job["started"], 1), "kind": kind, "text": text})
@@ -1065,8 +1065,9 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
                                 activity=activity, thought=thought, effort={"design": config.design_effort()},
                                 motion=config.motion(), script_text=p["script"],
                                 timing_note=(moment_note(m) + "\n" + history_note(p, only, feedback)).strip() if feedback else "")
-            if feedback and only and prev and len(only) <= look.MAX_CHECKED and p["versions"]:
-                res = checked_design(job, p, m, brand, ref, res, only, feedback, progress, activity, thought)
+            asked = [x for x in only or [] if check and (re.search(rf"\b{x}\b", check) or not re.search(r"\bs\d+\b", check))]               # the slides the request is about
+            if asked and prev and len(asked) <= look.MAX_CHECKED and p["versions"]:             # `check`: how it was asked to look, in the person's words
+                res = checked_design(job, p, m, brand, ref, res, asked, check, remap, progress, activity, thought)
             problems = [i for i in res["issues"] if i.kind != "invented"] + [i for i in res["issues"] if i.kind == "invented"]
             if only and p["versions"]: problems += kept_issues(p, only, remap, problems)
             projects.save_version(project_id, res["html"], res["slides"], note, cost=res["cost"], issues=problems)
@@ -1077,15 +1078,15 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
             job.update(status="failed", error=f"Something went wrong while designing the slides ({type(e).__name__}: {e})."); report.note_error("design", e, project_id, e)
 
 
-def checked_design(job, p, m, brand, ref, res, only, feedback, progress, activity, thought):
+def checked_design(job, p, m, brand, ref, res, only, feedback, remap, progress, activity, thought):
     """Look at the changed slides and compare them with what was asked. If it isn't there, the designer gets one more go, told exactly what is missing.
     The answer is kept on the job ("checked"), so the person is told what was seen instead of just "done"."""
-    request = feedback.split("\n\n")[0][:3000] if len(feedback) > 6000 else feedback
+    request = feedback[:4000]
     try:
         old = (projects.version_html(p["id"], p["current"]), script.parse(json.loads((projects.folder(p["id"]) / "versions" / f"v{p['current']}.json").read_text()).get("script") or p["script"]))
         for go in range(2):
             job.update(progress=0.96, label="Checking the change against what you asked")
-            got, cost = look.check_change(request, m, old, res["html"], only); res["cost"] += cost
+            got, cost = look.check_change(request, m, old, res["html"], only, remap); res["cost"] += cost
             activity("check", ("Done as asked: " if got["done"] else "Not there yet: ") + got["seen"]); job["checked"] = {"done": got["done"], "seen": got["seen"]}
             if got["done"] or go or not got["fix"].strip(): break
             again = design.design(m, brand, reference=ref, previous=res["slides"], only=only, feedback=f"{feedback}\n\nA first attempt was made, but this is still missing. Do exactly this: {got['fix']}", progress=lambda f, l: progress(0.9, l),
@@ -1705,7 +1706,7 @@ def revise(pid: str, body: ReviseIn):
     if not config.api_key_status()["set"]: raise HTTPException(400, "Add your Anthropic API key in Settings first.")
     if not body.feedback.strip(): raise HTTPException(400, "Write what you'd like changed.")
     projects.add_feedback(pid, body.feedback.strip(), body.scope or "all")
-    return {"job": start_design(pid, only=body.scope or None, feedback=body.feedback.strip(), note=f"Feedback: {body.feedback.strip()[:70]}")}
+    return {"job": start_design(pid, only=body.scope or None, feedback=body.feedback.strip(), note=f"Feedback: {body.feedback.strip()[:70]}", check=body.feedback.strip())}
 
 
 def align_slides(old_text, new_text):
@@ -1891,7 +1892,8 @@ def apply_changes(pid: str, body: ApplyIn):
         ("Visual changes the author asked for:\n" + "\n".join(f"- {('slides ' + ', '.join(r['slides'])) if r['slides'] else 'the whole module'}: {r['request']}" for r in reqs)) if reqs else ""] if x)
     for r in reqs: projects.add_feedback(pid, r["request"], r["slides"] or "all")
     parts = ([f"script edited ({len(ids)} slide{'s' if len(ids) != 1 else ''})"] if ids else []) + ([f"{len(reqs)} visual change{'s' if len(reqs) != 1 else ''}"] if reqs else [])
-    return {"job": start_design(pid, only=only, feedback=feedback, remap=remap, note="Assistant: " + " and ".join(parts)), "changed": ids}
+    return {"job": start_design(pid, only=only, feedback=feedback, remap=remap, note="Assistant: " + " and ".join(parts),
+                                check="\n".join(f"{', '.join(x.get('slides') or []) or 'all slides'}: {x['request']}" for x in reqs) or None), "changed": ids}
 
 
 @app.post("/api/projects/{pid}/design")

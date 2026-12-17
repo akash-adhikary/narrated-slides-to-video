@@ -175,8 +175,8 @@ still do, concretely (which element, where, how); otherwise empty."""
 MAX_CHECKED = 3                          # slides: a change to the whole module isn't checked picture by picture
 
 
-def check_change(request, module, before, after, slides, call=None):
-    """({"done", "seen", "fix"}, cost) for a change to `slides`, from pictures of the page before and after it."""
+def check_change(request, module, before, after, slides, was=None, call=None):
+    """({"done", "seen", "fix"}, cost) for a change to `slides`, from pictures of the page before and after it. `was`: {new id: old id} when slides moved."""
     from html2mp4 import ai
     blocks = [{"type": "text", "text": f"The request:\n{request}"}]
     for label, page, mod in (("BEFORE", *before), ("AFTER", after, module)):
@@ -184,11 +184,12 @@ def check_change(request, module, before, after, slides, call=None):
         eyes = Eyes(compose.refresh_media(page), mod)
         try:
             for sid in slides:
-                if sid not in eyes.ids: continue
-                if label == "BEFORE": shots = [eyes.picture(sid)]
+                old = (was or {}).get(sid, sid if was is None else None) if label == "BEFORE" else sid
+                if old not in eyes.ids: continue
+                if label == "BEFORE": shots = [eyes.picture(old)]
                 else:
                     ms = eyes.moments(sid); pick = sorted({round(i * (len(ms) - 1) / 3) for i in range(4)}) if len(ms) > 4 else range(len(ms)); shots = [eyes.picture(sid, *ms[i]) for i in pick]
-                for jpeg, ci, nb in shots: blocks += [{"type": "text", "text": f"{label}, slide {sid}, while this is said: “{says(mod, sid)[ci]}”"}, image(jpeg)]
+                for jpeg, ci, nb in shots: blocks += [{"type": "text", "text": f"{label}, slide {sid}, while this is said: “{says(mod, old)[ci]}”"}, image(jpeg)]
         finally: eyes.close()
     answer, usage = (call or ai.structured)(CHECK_SYSTEM, blocks, CHECK_SCHEMA, effort="low", max_tokens=3000)
     return answer, ai.cost(usage)
