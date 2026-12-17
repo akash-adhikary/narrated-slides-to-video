@@ -170,8 +170,8 @@ def static_issues(slide_id, inner_html, css, banned=()):
     return problems
 
 
-def inspect(page_html, module, banned=(), allowed_extra=(), shots=True):
-    """Render every step of every slide and measure it. Returns {"issues": [Issue], "shots": {(slide, step): jpeg bytes}, "sizes": {...}}."""
+def inspect(page_html, module, banned=(), allowed_extra=(), shots=True, only=None):
+    """Render every step of every slide (or just those in `only`) and measure it. Returns {"issues": [Issue], "shots": {(slide, step): jpeg bytes}, "sizes": {...}}."""
     from playwright.sync_api import sync_playwright
     ids = compose.scene_ids(module)
     chunks = ([module.intro] if module.intro else []) + [s.say for s in module.slides]
@@ -187,6 +187,7 @@ def inspect(page_html, module, banned=(), allowed_extra=(), shots=True):
             page.evaluate(cli.PAGE_JS, ids)
             page.evaluate("__html2mp4.reset()")
             for si, sid in enumerate(ids):
+                if only is not None and sid not in only: continue            # a change to one slide doesn't re-measure the others
                 for ci in range(len(chunks[si])):
                     page.evaluate(f"__html2mp4.show({si},{ci},0)")
                     page.evaluate("__html2mp4.frame(1000)")                  # let every transition finish

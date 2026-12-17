@@ -75,7 +75,7 @@
   async function lib(){ if(!library){ try{ const r = await api("/api/media"); const items = Array.isArray(r) ? r : (r.items || []);
     library = {images: items.filter(i => !i.action_of).map(i => i.name), chars: [...new Set(items.filter(i => i.speaker).map(i => i.speaker))]}; }catch(e){ library = {images: [], chars: []}; } }
     setTimeout(() => library = null, 60000); return library; }
-  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Image: ", "a picture from the media library"],
+  const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Image: ", "a picture from the media library; add @ \"words\" to show it as they are said"],
     ["Map: ", "places on a real map (→ for a route)"], ["Note: ", "a hint for the designer"], ["Hold: ", "seconds the slide stays up"], ["## ", "a new slide"],
     ["// ", "a comment"], ["Voice: ", "a character's voice: Name = voice"]];
   const MARKS = ["pause", "pause 2s", "beat", "long pause", "breath", "slow", "slower", "fast", "excited", "curious", "warm", "cheerful", "playful", "serious",

@@ -25,15 +25,20 @@ document.addEventListener("visibilitychange", () => { if(document.visibilityStat
 /* ---------- the script box ---------- */
 const box = $("#wScript");
 box.addEventListener("input", () => { clearTimeout(W.parseTimer); W.parseTimer = setTimeout(parseNow, 450); draft.set(box.value); updateButtons(); });
+function showHints(list){                                                  // advice about a script that is valid but may not come out as meant
+  const el = $("#wHints"); el.hidden = !(list && list.length);
+  el.innerHTML = (list || []).map(h => `<p>${esc(h.message)}</p>`).join("");
+}
 async function parseNow(){
   const text = box.value;
-  if(!text.trim()){ W.outline = null; $("#wStats").textContent = ""; $("#wStatus").textContent = ""; $("#wStatus").className = "script-status"; updateButtons(); return; }
+  if(!text.trim()){ W.outline = null; $("#wStats").textContent = ""; showHints([]); $("#wStatus").textContent = ""; $("#wStatus").className = "script-status"; updateButtons(); return; }
   try{
     const o = W.outline = await post("/api/write/parse", {script: text});
     $("#wStats").textContent = `${o.slides.length} slides · ${o.sentences} sentences · about ${Math.max(1, Math.round(o.seconds / 60))} min`;
     $("#wStatus").className = "script-status ok"; $("#wStatus").textContent = `“${o.title}”: ready to design.`;
+    showHints(o.hints);
   }catch(err){
-    W.outline = null; $("#wStats").textContent = "";
+    W.outline = null; $("#wStats").textContent = ""; showHints([]);
     const fresh = /no slides/i.test(err.message) || (/no narration/i.test(err.message) && !/^\s*([\w'’-]+ )?says?\s*:/im.test(text));   // a new module is just its title, or an outline to fill in: not an error yet
     $("#wStatus").className = "script-status" + (fresh ? "" : " err");
     $("#wStatus").textContent = fresh ? "Nothing to design yet. Write your first slide, or ask the assistant to write the script." : err.message;
@@ -60,7 +65,8 @@ $("#wImport").addEventListener("change", async e => {
   try{
     const r = await api("/api/projects/import", {method: "POST", body: fd});
     await openProject(r.project); loadModules(); (r.designed === false ? $("#cardScript") : $("#cardReview")).scrollIntoView({behavior: "smooth"});
-    toast(r.versions > 1 ? `Opened with its ${r.versions} versions.` + (r.edited ? " The file was edited by hand." : "")
+    toast(r.foreign ? "Opened. Your slides are kept as they are, and the script was rebuilt from them. Changing the script later replaces them with a new design; this version stays in History."
+      : r.versions > 1 ? `Opened with its ${r.versions} versions.` + (r.edited ? " The file was edited by hand." : "")
       : r.designed === false ? "Opened the script. Design the slides when you're ready."
       : r.edited ? "Opened. This file was changed outside the Studio, so later redesigns start from the Studio's own version of the slides."
       : r.pronunciations_added ? `Opened, and added ${r.pronunciations_added} pronunciation${r.pronunciations_added > 1 ? "s" : ""} from the file.` : "Opened. You can keep refining it here.");
@@ -306,6 +312,9 @@ addEventListener("message", e => {
   if(e.source !== $("#rvFrame").contentWindow || !e.data || e.data.html2mp4 !== "step" || !W.rows) return;
   const i = W.rows.findIndex(r => e.data.pos >= r.first && e.data.pos <= r.last);
   document.querySelectorAll("#rvSlides button").forEach((b, k) => b.classList.toggle("on", k === i));
+  const ol = $("#rvSlides"), on = ol.querySelector("button.on");        // keep the playing slide in view inside the list, without moving the page
+  if(on){ const top = on.offsetTop, bottom = top + on.offsetHeight;
+    if(top < ol.scrollTop) ol.scrollTop = top - 4; else if(bottom > ol.scrollTop + ol.clientHeight) ol.scrollTop = bottom - ol.clientHeight + 4; }
 });
 // the change box also adds slides: "New slide after 3 · ..." and a description of what it's about
 function fbMode(){

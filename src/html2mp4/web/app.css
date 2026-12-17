@@ -348,6 +348,8 @@
 .script-area:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .script-status{min-height:22px;margin-top:10px;font-size:13.5px;color:var(--muted)}
 .script-status.ok{color:var(--ok)} .script-status.err{color:var(--err)}
+.script-hints{margin-top:6px;font-size:13px;color:#a15c00;background:#fff3e0;border-radius:10px;padding:8px 12px}
+.script-hints p+p{margin-top:4px}
 .w-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
 .w-alt{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;font-size:13px;color:var(--muted);flex-wrap:wrap}
 .w-alt .text-btn{margin-top:0}
@@ -369,7 +371,8 @@
 .rv-bar select{height:36px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--surface-2);font:13px var(--font);color:var(--ink);max-width:100%}
 .rv-bar small{font-size:12.5px;color:var(--muted);flex:1;min-width:160px}
 .rv-side h4,.feedback h4{font-size:13px;font-weight:600;color:var(--ink-2);margin-bottom:10px}
-.rv-side ol{list-style:none;display:flex;flex-direction:column;gap:4px}
+.rv-side{position:sticky;top:12px}
+.rv-side ol{list-style:none;display:flex;flex-direction:column;gap:4px;position:relative;max-height:clamp(260px,64vh,640px);overflow-y:auto;overscroll-behavior:contain;padding-right:4px;scrollbar-gutter:stable}
 .rv-side button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:9px 10px;border-radius:10px;font-size:13.5px;color:var(--ink-2);border:1px solid transparent;transition:background .15s}
 .rv-side button:hover{background:var(--line-2)} .rv-side button.on{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 35%,transparent);color:var(--ink)}
 .rv-side b{font:600 12px var(--display);color:var(--muted);width:18px;flex:none}
@@ -401,7 +404,7 @@
 .pron-add{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
 .pron-add input,.gloss-grid textarea{border:1px solid var(--line);border-radius:10px;padding:0 10px;height:38px;background:var(--surface-2);font:14px var(--font);color:var(--ink);min-width:0;flex:1}
 .gloss-grid textarea{height:auto;padding:10px;resize:vertical;line-height:1.5}
-@media (max-width:860px){ .rv-grid,.help-cols,.gloss-grid{grid-template-columns:1fr} .fb-row{grid-template-columns:1fr} .mods{grid-template-columns:1fr} }
+@media (max-width:860px){ .rv-side{position:static} .rv-side ol{max-height:260px} .rv-grid,.help-cols,.gloss-grid{grid-template-columns:1fr} .fb-row{grid-template-columns:1fr} .mods{grid-template-columns:1fr} }
 
 /* ---------- design progress: stages, Claude's thinking, activity ---------- */
 .phases{list-style:none;display:flex;gap:6px;margin:0 0 18px}
@@ -690,6 +693,10 @@ body[data-page="write"] .ai{display:block}
   .ai-form{flex-wrap:wrap}
   .ai-att{order:-1;flex:1 1 100%;display:flex;gap:6px;flex-wrap:wrap;padding:2px 0 4px}
   .ai-chip-img{display:inline-flex;align-items:center;gap:6px;padding:3px 4px 3px 3px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:12px;max-width:180px}
+  .ai-att.many{flex-direction:column;max-height:34vh;overflow-y:auto}
+  .ai-att.many .ai-chip-img{max-width:none;width:100%}
+  .ai-chip-img input{flex:1 1 auto;min-width:120px;font-size:12px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
+  .ai-att-note{color:var(--muted);font-size:11.5px}
   .ai-chip-img img{width:28px;height:28px;object-fit:cover;border-radius:6px}
   .ai-chip-img b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ai-chip-img button{width:20px;height:20px;border-radius:6px;color:var(--muted)}.ai-chip-img button:hover{background:var(--line-2);color:var(--ink)}

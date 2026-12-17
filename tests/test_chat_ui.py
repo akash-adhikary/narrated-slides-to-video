@@ -463,3 +463,26 @@ def test_the_script_editor_colours_folds_and_stays_in_step_with_the_script(page)
     assert page.evaluate("scriptEditor.state.doc.toString()") == "Title: Set from outside\n"
     page.evaluate("document.querySelector('#wScript').readOnly = true")
     assert page.evaluate("scriptEditor.state.readOnly") is True
+
+
+# ---------------------------------------------------------------- pictures on words, map hints, modules made elsewhere
+def test_a_map_asked_for_in_a_note_gets_a_hint_until_the_map_line_is_there(bare):
+    write = lambda t: bare.evaluate("t => { const b = document.querySelector('#wScript'); b.value = t; b.dispatchEvent(new Event('input', {bubbles: true})); }", t)
+    base = "Title: Offices\n\n## Where we are\n%sSay: We are in London.\n"
+    write(base % "Note: a simple world map\n"); bare.wait_for_selector("#wHints:not([hidden])", state="attached")
+    assert "Map:" in bare.text_content("#wHints")
+    write(base % "Map: London, United Kingdom\nNote: a simple world map\n"); bare.wait_for_selector("#wHints[hidden]", state="attached")
+    write(base % 'Image: Office @ "in Paris"\n'); bare.wait_for_selector("#wStatus.err", state="attached")
+    assert "in Paris" in bare.text_content("#wStatus")
+
+
+def test_a_module_made_elsewhere_opens_and_plays_in_the_studio(bare, tmp_path):
+    from test_htmlimport import WITH_PLAYER
+    errors = []; bare.on("pageerror", lambda e: errors.append(str(e)))
+    f = tmp_path / "course.html"; f.write_text(WITH_PLAYER)
+    bare.set_input_files("#wImport", str(f)); bare.wait_for_selector("#rvSlides button", timeout=20000)
+    fr = bare.frame_locator("#rvFrame"); fr.locator("#play").wait_for(timeout=20000)
+    assert fr.locator("#play").count() == 1 and fr.locator("#stage").count() == 1
+    fr.locator("#play").click(); bare.wait_for_timeout(800)
+    assert not errors
+

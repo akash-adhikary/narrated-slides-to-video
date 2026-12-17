@@ -53,7 +53,9 @@ Say: Our headquarters is in Mountain View, California.
 The places are found on OpenStreetMap and the map is drawn from its map tiles (credited in its corner, as OpenStreetMap asks) when
 the slide is designed; it lands in the media library as a *map*, so other slides and modules can use it too. A street address pins
 the exact spot; a name the map doesn't know ("ThoughtSpot, Mountain View, California") is pinned at the town and keeps your label.
-**Add a map** in the media library makes one without a script. The place names are sent to OpenStreetMap to find them.
+If a slide's `Note:` (or `On screen:`) asks for a map but there is no `Map:` line, the Write page says so under the script, because
+without it the designer sketches a map of its own. The script assistant raises it too, and writes the `Map:` line itself instead of
+asking for a map in a note. **Add a map** in the media library makes one without a script. The place names are sent to OpenStreetMap to find them.
 
 **Routes.** Put arrows between the places and a line draws itself from one to the next, each leg as the narration reaches the place
 it goes to, and a ring pops on the pin when it arrives:
@@ -80,6 +82,18 @@ is never mistaken for the subject.
 Image: Spotter dog (talking)
 Say: Hi! I'm Spotter.
 ```
+
+**Showing an image on exact words.** Add `@ "words"` after the image's name and it appears as the narrator says those words:
+
+```
+Image: Bangalore office @ "our Bangalore office" · Mountain View office @ "Mountain View"
+```
+
+The words must be copied exactly from that slide's narration (the Studio tells you if they aren't).
+
+**Several pictures at once.** In the assistant, attach as many pictures as you like (the paperclip, or paste or drop them in), type the
+words each one belongs to in the box beside it, and send once. The assistant adds every picture to its slide in one go, and the slides
+are redesigned once, not after each picture.
 
 **Insert image** above the script adds that line to the slide you're writing. The designer places the image (beside the content,
 never stretched, never over text) and may use one where it clearly fits, such as the mascot on the opening slide. The image is put
@@ -406,8 +420,9 @@ The review player is part of the module file itself, so it behaves the same in t
 
 - **Play** narrates with your browser's own text-to-speech voice, one sentence at a time. Choose the voice and speed (0.75× to 1.5×).
   Things appear on the words that name them. This is a *preview*: the video uses the studio voice, so timing differs slightly.
-- **Studio voice** (in the Studio only) plays the same voice the video will use, with its real word timings. The first time takes
-  a little while to prepare, with progress shown; after that it's instant, even after the Studio is restarted. If it's interrupted,
+- **Studio voice** (in the Studio only) plays the video's own voices once they have been made (a video was created and the sentences
+  haven't changed). Until then it uses a voice on this computer, of the same gender, in place of a paid one (ElevenLabs, Google, Groq),
+  so listening while you write never uses up your allowance. It turns on by itself for a page with characters. The first time takes a little while to prepare, with progress shown; after that it's instant, even after the Studio is restarted. If it's interrupted,
   the player says so, reconnects and carries on from the same sentence.
 - **Full screen** (⤢, or press F; Esc to leave) hides the controls when you stop moving the mouse. **Open large** opens the player in
   its own browser tab. **CC** shows captions. Space plays and pauses, the arrow keys step, and you can click the progress bar to jump.
@@ -456,6 +471,12 @@ Two ways to use a file that comes back:
 - **Open a module file (.html)** on the Write page brings it back as an editable project, with its script and slide designs, so you
   can keep refining it with Claude. If the file was changed by hand outside the Studio, you're told: later redesigns start from the
   Studio's own version of the slides, not your hand edits.
+- **A narrated HTML module made elsewhere** (for example one Claude wrote in a chat, with a `scenes` narration list and a `stage`)
+  also opens with **Open a module file**. Its slides are kept exactly as they are, and the script (title, each slide's heading, the
+  narration sentences) is rebuilt from the page, so you can read it, change it and make a video. The page's own controls are replaced
+  by the Studio's player (Studio voice, captions, step buttons and the slides list); the slides and their animations are untouched,
+  and a page without a player of that kind is kept exactly as it is. Changing the script later replaces
+  those slides with a new design (the original stays in History). The file's own look is only kept while you leave the script alone.
 - **Create video** converts any module file exactly as it is, hand edits included.
 
 ### The module file

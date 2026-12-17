@@ -64,7 +64,8 @@ Check **Settings › Brand kit**, then ask for the whole module to be redesigned
 setups don't. Without a voice the player still runs, paced silently. Make sure the tab isn't muted.
 
 **The voice sounds different from the video.** It is meant to: Play is a preview with your browser's voice. **Studio voice** (in the
-Studio) plays the voice the video uses.
+Studio) plays the video's voices once the video has been made; before that, a voice on this computer stands in for a paid one
+(ElevenLabs, Google, Groq), so listening doesn't use your allowance. To hear the real voice first, make a preview on Create video.
 
 **Studio voice isn't there.** It only appears when the module is open inside the Studio, because the Studio makes the voice. In a
 downloaded file the browser voice is used.
@@ -83,8 +84,9 @@ press **Studio voice** to try again.
 
 **Full screen doesn't work inside the page.** Use **Open large**, or press F in the larger tab.
 
-**I opened a file and it says it can't be edited.** Only modules made by the Studio carry their script and slide designs. Any
-module file can still be turned into a video on the Create video page.
+**I opened a file and it says it can't be read.** Write opens modules made by the Studio, and narrated HTML modules from elsewhere
+that have a `scenes` narration list and a `stage` (see [Scripts](scripts.md)). Any module file can still be turned into a video
+on the Create video page.
 
 ## Making videos
 

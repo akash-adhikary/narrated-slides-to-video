@@ -21,8 +21,16 @@ The highlights, in plain words, are in the Studio's **What's new** (src/html2mp4
 - Witty and Sassy writing sometimes wandered off the topic for a joke. Every tone now stays on the point: the humour comes from the subject, at most one joke or aside per slide.
 - **A talking character no longer jolts when it starts or stops speaking.** Its talking loop is now taken from where its head stays near its resting pose and moves least (Spotter's head swung about 20 px and sat 8 px away from the idle pose; now about 4 px and 1 px), at 20 frames a second instead of 12, with a gentler change between the loops. Spotter has been remade this way, keeping his actions and voice; the example in `examples/characters` is updated. Any character made from a clip can be remade (`media.remake_character`).
 - Connecting to the voice services from a Python installed from python.org (which has no trusted certificates of its own) failed with a certificate error; certifi's certificates are used.
+- **A slide with an endless CSS animation could stop a video from rendering.** Looping animations are now rewound instead of finished.
+- **Narration written as JSON, or laid out differently, wasn't read.** Any layout of the `scenes` list now works.
 
 ### Added
+- **Spotter's mouth follows his voice.** The loudness of each moment opens and shuts it, on frames that keep his head facing the viewer. Each mouth position lasts three frames, so his tail doesn't twitch. A character made from a clip has its talking frames looked at once by Claude (a cent or so), the first time it is in a video. Videos are recorded again once.
+- **Open narrated HTML made outside the Studio** in Write: the slides stay as they are, the script is rebuilt from them, and the Studio's player replaces the page's own.
+- **A picture on exact words:** `Image: NAME @ "words"`. The assistant takes up to 12 pictures in one message, each with its words.
+- **A hint when a slide asks for a map without a `Map:` line**; the assistant writes the line itself.
+- **Changing one slide is quicker and cheaper:** only that slide and its neighbours are sent, measured and reviewed. Problems already listed for the other slides stay listed.
+- The slide list beside the player scrolls and follows the slide being played.
 - **Format as script.** Paste a script from another tool and the Write page offers to put it into the Studio's format. The narration stays word for word, and that is checked: anything changed, repeated or left out is listed. **Write a script from this** turns notes or a document into a new script in the module's tone. Both can be undone, and nothing runs until you click. A reply from an AI that already used the format is cleaned up for free.
 - **Help on an empty script.** Four outlines to start from, the likely next line in grey (Tab writes it), and whole slides when you type "slide".
 - **Instructions for other AIs.** How to write it > Copy instructions: paste them into ChatGPT, Gemini or Copilot and it writes scripts that fit.

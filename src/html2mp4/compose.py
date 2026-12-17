@@ -344,6 +344,22 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function talking(on){                            // a talking character (an animated image) moves only while the voice does: a named
     stage.classList.toggle('speaking', !!on);      // speaker's character only while that speaker talks
     var w = on ? whoNow() : ''; if (w) stage.setAttribute('data-speaker', w); else stage.removeAttribute('data-speaker');
+    mouths(on, w);
+  }
+  var mouthTimer = null, mouthEls = [];
+  function mouths(on, who){          // a character made from a video of someone talking: only its frames with the head facing the viewer
+    clearInterval(mouthTimer); mouthTimer = null;
+    mouthEls.forEach(function(e){ e.style.animationName = ''; e.style.backgroundPositionX = ''; }); mouthEls = [];
+    if (!on) return;
+    var use = [];
+    document.querySelectorAll('.slide.active .h2m-sprite.h2m-char[data-jawfree]').forEach(function(e){
+      if ((e.getAttribute('data-speaker') || '') !== who) return;
+      var j = (e.getAttribute('data-jaw') || '').split(',').map(Number), ok = []; j.forEach(function(v, k){ if (v >= 0) ok.push(k); });
+      if (ok.length > 1 && j.length > 1) { use.push([e, ok, j.length]); e.style.animationName = 'none'; mouthEls.push(e); }
+    });
+    if (!use.length) return;
+    var i = 0; function tick(){ use.forEach(function(u){ var k = u[1][i % u[1].length]; u[0].style.backgroundPositionX = (k / (u[2] - 1) * 100) + '%'; }); i++; }
+    tick(); mouthTimer = setInterval(tick, 85);
   }
   function stopAudio(){ talking(false); stopActs(); try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} if (audio) { audio.onended = audio.onerror = null; audio.pause(); audio = null; } }
   function dropPreload(){ if (nextAudio) { nextAudio.onerror = null; nextAudio = null; } }
@@ -552,7 +568,16 @@ PLAYER_JS = r"""/*h2m:player-js*/
     timers.push(setTimeout(function(){ if (token === my) { talking(false); revealAll(); after(my); } }, (text.split(/\s+/).length / 2.5 + 0.8) / rate * 1000));
   }
   function pause(){ playing = false; token++; clearTimers(); stopAudio(); clipsRun(false); ui(); }
-  function resume(){ playing = true; if (pos >= flat.length - 1 && !cued.length) pos = 0; clipsRun(true); playStep(); }
+  // A character's own voice (Groq, ElevenLabs, ...) only exists in the studio voice; the browser can't make it. So when a page has speakers,
+  // switch the studio voice on by itself the first time it plays (the browser voice carries on until it's ready).
+  var autoStudio = false;
+  function wantStudio(){
+    if (autoStudio || !STUDIO || mode === 'studio' || studio) return; autoStudio = true;
+    if (!scenes.some(function(s){ return Object.keys(s.who || {}).length; })) return;
+    notice('This page has characters with their own voices, so the studio voice is being prepared.', 5000);
+    prepareStudio().catch(function(){});
+  }
+  function resume(){ wantStudio(); playing = true; if (pos >= flat.length - 1 && !cued.length) pos = 0; clipsRun(true); playStep(); }
   function go(i){ pos = Math.max(0, Math.min(flat.length - 1, i)); if (playing) playStep(); else { token++; clearTimers(); stopAudio(); showStep(false); } }
 
   play.onclick = function(){ if (playing) pause(); else resume(); };

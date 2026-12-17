@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, media, modulefile, music as music_beds, package, projects, review, script, tones, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, htmlimport, media, modulefile, music as music_beds, package, projects, review, script, tones, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -113,6 +113,8 @@ def worker(lane):
             else:                                                   # each video in its own folder: its package
                 folder = unique_path(OUTPUT, job["title"], ""); folder.mkdir(parents=True)
                 out = folder / f"{folder.name}.mp4"
+            try: media.ensure_jaws(page=pathlib.Path(job["html_path"]).read_text(encoding="utf-8", errors="replace"))                                  # measure a character's talking frames once, so its mouth follows the voice
+            except Exception: pass                                    # noqa: BLE001
             res = cli.convert(job["html_path"], out, job["voice"], job["speed"], job["music_arg"],
                               music_volume=job.get("music_volume", "balanced"), quality=job.get("quality", "1440p"),
                               preview_seconds=PREVIEW_SECONDS if preview else None, progress=progress,
@@ -440,7 +442,7 @@ def open_package(files: list[UploadFile] = File(...)):
         got[f.filename or "file"] = data
     try: pk = package.read(got)
     except package.PackageError as e: raise HTTPException(422, str(e))
-    try: imported = import_text(pk["module_doc"] or pk["page"])
+    try: imported = import_text(pk["module_doc"] or pk["page"], foreign=False)
     except HTTPException: imported = None                                 # a page not made in the Studio: it can still be made into a video
     added = package.restore_narration(pk["narration"])
     how = pk["how"]; music = how.get("music") or music_beds.DEFAULT
@@ -585,7 +587,7 @@ def put_tone(body: dict):
 def voice_settings():
     return {"elevenlabs_key": config.elevenlabs_key_status(), "narrator": config.narrator_voice(), "chosen": config.chosen_voice(),
             "model": config.elevenlabs_model(), "models": [{"id": k, "name": n, "desc": d} for k, (n, d) in elevenlabs.MODELS.items()],
-            "voices": voice_options(), "fallback": EL_DOWN.get("voice") == config.narrator_voice(),
+            "voices": voice_options(),
             "google_key": config.google_key_status(), "google_model": config.google_model(), "groq_key": config.groq_key_status(),
             "google_models": [{"id": m, "name": googlevoice.MODELS.get(m, (m.replace("-preview-tts", "").replace("gemini-", "Gemini "),))[0],
                                "desc": googlevoice.MODELS.get(m, ("", "A Gemini voice model"))[1]} for m in config.google_models()]}
@@ -598,7 +600,7 @@ def put_google_key(body: KeyIn):
     try: acct = googlevoice.account(key)
     except googlevoice.GoogleVoiceError as e: raise HTTPException(400, str(e))
     if not acct["models"]: raise HTTPException(400, "That key works, but it can't use any of Google's voice models.")
-    config.set_google_key(key, acct["models"]); EL_DOWN.clear()
+    config.set_google_key(key, acct["models"])
     return voice_settings() | {"account": acct}
 
 
@@ -607,7 +609,6 @@ def test_google_key():
     if not googlevoice.key(): raise HTTPException(400, "No Google key is set yet. Paste one above.")
     try: acct = googlevoice.account()
     except googlevoice.GoogleVoiceError as e: raise HTTPException(400, str(e))
-    EL_DOWN.clear()
     return {"ok": True, "account": acct}
 
 
@@ -617,7 +618,7 @@ def put_groq_key(body: KeyIn):
     if not re.fullmatch(r"[A-Za-z0-9_.\-]{30,200}", key): raise HTTPException(400, "That doesn't look like a Groq API key (console.groq.com → API keys; it starts with gsk_).")
     try: acct = groqvoice.account(key)
     except groqvoice.GroqVoiceError as e: raise HTTPException(400, str(e))
-    config.set_groq_key(key); EL_DOWN.clear()
+    config.set_groq_key(key)
     return voice_settings() | {"account": acct}
 
 
@@ -626,7 +627,6 @@ def test_groq_key():
     if not groqvoice.key(): raise HTTPException(400, "No Groq key is set yet. Paste one above.")
     try: acct = groqvoice.account()
     except groqvoice.GroqVoiceError as e: raise HTTPException(400, str(e))
-    EL_DOWN.clear()
     return {"ok": True, "account": acct}
 
 
@@ -648,7 +648,7 @@ def put_elevenlabs_key(body: KeyIn):
     if not re.fullmatch(r"[A-Za-z0-9_\-]{20,120}", key): raise HTTPException(400, "That doesn't look like an ElevenLabs API key (Profile → API keys at elevenlabs.io).")
     try: acct = elevenlabs.account(key)
     except elevenlabs.ElevenLabsError as e: raise HTTPException(400, str(e))
-    config.set_elevenlabs_key(key); elevenlabs._VOICES["list"] = None; EL_DOWN.clear()
+    config.set_elevenlabs_key(key); elevenlabs._VOICES["list"] = None
     return voice_settings() | {"account": acct}
 
 
@@ -657,7 +657,6 @@ def test_elevenlabs_key():
     if not elevenlabs.key(): raise HTTPException(400, "No ElevenLabs key is set yet. Paste one above.")
     try: acct = elevenlabs.account()
     except elevenlabs.ElevenLabsError as e: raise HTTPException(400, str(e))
-    EL_DOWN.clear()
     return {"ok": True, "account": acct}
 
 
@@ -683,7 +682,6 @@ def put_voice(body: dict):
     if "google_model" in body:
         try: config.set_google_model(str(body["google_model"]))
         except ValueError as e: raise HTTPException(400, str(e))
-    EL_DOWN.clear()
     return voice_settings()
 
 
@@ -805,7 +803,7 @@ design_lock = threading.Lock()            # one design at a time: each uses the 
 def outline(m):
     return {"title": m.title, "subtitle": m.subtitle, "sentences": m.sentences, "words": m.words,
             "seconds": round(m.words / 2.2 + m.sentences * 0.45 + len(m.slides) * 0.9 + 2.2),
-            "intro": m.intro, "slides": [dataclasses.asdict(x) | {"id": f"s{i + 1}"} for i, x in enumerate(m.slides)]}
+            "intro": m.intro, "slides": [dataclasses.asdict(x) | {"id": f"s{i + 1}"} for i, x in enumerate(m.slides)], "hints": script.hints(m)}
 
 
 def parse_or_422(text, title=None, subtitle=None):
@@ -897,12 +895,15 @@ class ChatIn(BaseModel):
     attachments: list[str] = []           # media-library ids of images attached to the last message
 
 
+MAX_ATTACHED = 12                       # pictures the assistant can look at in one message (they are small, scaled-down copies)
+
+
 def chat_images(body):
     """Images Claude should see with this message: the attached ones, and up to two library images the message names."""
     last = str(body.messages[-1].get("content", "")) if body.messages else ""
-    picks = [media.get(i) for i in body.attachments[:4]]
+    picks = [media.get(i) for i in body.attachments[:MAX_ATTACHED]]
     for it in media.listing():
-        if len(picks) >= 6: break
+        if len(picks) >= MAX_ATTACHED + 2: break
         if it["id"] not in body.attachments and (it["name"].casefold() in last.casefold() or it["id"] in last) and it["format"] != "svg":
             if sum(1 for p in picks if p and p["id"] not in body.attachments) < 2: picks.append(it)
     out = []
@@ -1039,12 +1040,26 @@ def run_design(job, project_id, only=None, feedback="", note="", mode="design", 
                                 motion=config.motion(), script_text=p["script"],
                                 timing_note=(moment_note(m) + "\n" + history_note(p, only, feedback)).strip() if feedback else "")
             problems = [i for i in res["issues"] if i.kind != "invented"] + [i for i in res["issues"] if i.kind == "invented"]
+            if only and p["versions"]: problems += kept_issues(p, only, remap, problems)
             projects.save_version(project_id, res["html"], res["slides"], note, cost=res["cost"], issues=problems)
             job.update(status="done", progress=1.0, label="Done", cost=round(res["cost"], 2))
         except (ai.AIError, script.ScriptError) as e:
             job.update(status="failed", error=str(e))
         except Exception as e:  # noqa: BLE001 — surface anything unexpected, keep the Studio running
             job.update(status="failed", error=f"Something went wrong while designing the slides ({type(e).__name__}: {e}).")
+
+
+def kept_issues(p, only, remap, found):
+    """When only some slides were redesigned only those were measured: what the last check said about the others still holds (under their
+    new ids, if slides moved), so it stays listed instead of looking fixed."""
+    last = next((v for v in p["versions"] if v["n"] == p["current"]), p["versions"][-1])
+    now = {(i.slide, i.message) for i in found}; moved = {}
+    for new, old in (remap or {i["slide"]: i["slide"] for i in last["issues"]}).items(): moved.setdefault(old, new)
+    moved.setdefault("s0", "s0"); out = []
+    for i in last["issues"]:
+        to = moved.get(i["slide"])
+        if to and to not in only and (to, i["message"]) not in now: out.append({**i, "slide": to})
+    return out
 
 
 def start_design(project_id, **kw):
@@ -1212,10 +1227,12 @@ def import_module(file: UploadFile = File(...)):
     return import_text(page)
 
 
-def import_text(page):
-    """A module page (.html) or module file (.h2m.json / .yaml) made in the Studio, opened as a new project."""
+def import_text(page, foreign=True):
+    """A module page (.html) or module file (.h2m.json / .yaml) made in the Studio, opened as a new project. `foreign`: also open a narrated
+    page made elsewhere (the Write page does; opening a video package doesn't, as that page is only made into a video again)."""
     if modulefile.sniff(page): return import_module_file(page)
     data = compose.read_project(page)
+    if not data and foreign: return import_foreign_page(page)
     if not data:
         raise HTTPException(422, "This file wasn't made in the Studio, so it can't be opened for editing here. "
                                  "You can still turn it into a video: use Create video.")
@@ -1231,6 +1248,18 @@ def import_text(page):
         if isinstance(word, str) and isinstance(said, str) and word not in config.glossary()["pronunciations"]: added[word] = said
     if added: config.set_glossary({"pronunciations": {**config.glossary()["pronunciations"], **added}})
     return {"project": p["id"], "name": p["name"], "title": m.title, "edited": data["edited"], "pronunciations_added": len(added)}
+
+
+def import_foreign_page(page):
+    """Open a narrated HTML module the Studio didn't make (written elsewhere, say in a Claude chat) as a project: its slides stay exactly as
+    they are, and the script is rebuilt from their narration and headings."""
+    try: text, title = htmlimport.script_from_page(page)
+    except (cli.ConversionError, script.ScriptError) as e:
+        raise HTTPException(422, f"This file wasn't made in the Studio, and it couldn't be read as a narrated slide module either: {e} "
+                                 "You can still try Create video.")
+    p = projects.create(title, text, name=title)
+    projects.save_version(p["id"], htmlimport.adopt_studio_player(page), None, "Imported from an HTML file (slides kept as they are)", mode="basic")
+    return {"project": p["id"], "name": p["name"], "title": title, "edited": False, "pronunciations_added": 0, "foreign": True}
 
 
 def import_module_file(text):
@@ -1472,45 +1501,62 @@ NARRATION_SPEED = 0.90
 
 
 def narration_voice():
-    """The voice the review player's Studio voice speaks with: the default narrator, unless ElevenLabs just failed for good (then Kokoro,
-    until the Studio restarts or the voice settings change)."""
+    """The voice the review player's Studio voice is made with when the real one hasn't been: listening while writing must not use up a
+    paid voice (ElevenLabs, Google, Groq), so it is a voice on this computer (Kokoro) of the same gender."""
     v = config.narrator_voice()
-    return cli.fallback_voice(v) if cloudvoice.online(v) and EL_DOWN.get("voice") == v else v
+    return ("am_michael" if compose.voice_sex(v) == "male" else config.KOKORO_DEFAULT) if cloudvoice.online(v) else v
 
 
-EL_DOWN = {}
+def preview_scenes(scenes):
+    """The scenes with every speaker's paid voice swapped for a voice on this computer, at its natural pitch."""
+    _, _d, male, _st, pace = cli.CHARACTER_VOICES[script.DEFAULT_CHARACTER_VOICE]
+    for sc in scenes:
+        v = sc.get("voices")
+        if v: sc["voices"] = {ci: (cli.join_voice("af_bella" if compose.voice_sex(x) == "female" else male, 0, pace) if cloudvoice.online(x) else x) for ci, x in v.items()}
+    return scenes
 
 
-def narration_plan(pid, v):
-    """The sentences of a module version and where their voiced clips live. The addresses depend only on the module and the
-    glossary, never on a running job, so they stay valid when the Studio is restarted."""
+def narration_plan(pid, v, real=None):
+    """(scenes, pronunciations, cache, files, voice): the sentences of a module version and where their voiced clips live. The addresses
+    depend only on the module and the settings, never on a running job, so they stay valid when the Studio is restarted.
+    The video's own voices are used when every one of their clips is already saved (a video was made: it costs nothing); otherwise voices
+    on this computer stand in for the paid ones. `real`: which of the two, for a page that already has one of them."""
     p = projects.get(pid)
     page = projects.version_html(pid, v or p["current"]) if p else None
     if page is None: raise HTTPException(404, "That module wasn't found.")
-    scenes = cli.load_scenes(page)
     pron = config.glossary().get("pronunciations", {})
     cache = cli.CACHE / "tts"
-    files = [[cli.clip_path(c, cli.chunk_voice(sc, ci, narration_voice()), NARRATION_SPEED, cache, pron) for ci, c in enumerate(sc["chunks"])] for sc in scenes]
-    return scenes, pron, cache, files
+    def plan(scenes, voice):
+        return scenes, pron, cache, [[cli.clip_path(c, cli.chunk_voice(sc, ci, voice), NARRATION_SPEED, cache, pron) for ci, c in enumerate(sc["chunks"])] for sc in scenes], voice
+    if real is not False:
+        own = plan(cli.load_scenes(page), config.narrator_voice())
+        if real or narration_saved(own[3]): return own
+    return plan(preview_scenes(cli.load_scenes(page)), narration_voice())
 
 
-def narration_ready(pid, v, scenes, pron, cache, files):
-    if not all(f.exists() and f.with_suffix(".json").exists() for row in files for f in row): return None
-    q = f"?v={v}" if v else ""
+def narration_saved(files): return all(f.exists() and f.with_suffix(".json").exists() for row in files for f in row)
+
+
+def narration_ready(pid, v, plan):
+    scenes, pron, cache, files, voice = plan
+    if not narration_saved(files): return None
+    real = any(cloudvoice.online(x) for x in [voice, *(y for sc in scenes for y in (sc.get("voices") or {}).values())])      # (none is online: both are the same)
+    q = f"?real={int(real)}" + (f"&v={v}" if v else "")
     return {"status": "done", "progress": 1.0, "label": "Ready", "error": "",
             "urls": [[f"/api/projects/{pid}/narration/audio/{si}/{ci}{q}" for ci in range(len(row))] for si, row in enumerate(files)],
-            "times": cli.word_times(scenes, narration_voice(), NARRATION_SPEED, cache, pron)}
+            "times": cli.word_times(scenes, voice, NARRATION_SPEED, cache, pron)}
 
 
 @app.post("/api/projects/{pid}/narration")
 def make_narration(pid: str, v: int | None = None):
     """Make sure the module's sentences are voiced with the studio voice, so the review player can play what the video will sound like.
-    Already voiced: the answer is immediate ("ready"). Otherwise a job reports honest progress."""
-    scenes, pron, cache, files = narration_plan(pid, v)
-    ready = narration_ready(pid, v, scenes, pron, cache, files)
+    Already voiced: the answer is immediate ("ready"). Otherwise a job reports honest progress. Never uses a paid voice."""
+    plan = narration_plan(pid, v)
+    ready = narration_ready(pid, v, plan)
     if ready: return {"id": None, "ready": ready}
+    scenes, pron, cache, _, voice = plan
     jid = uuid.uuid4().hex[:10]
-    total = cli.pending(scenes, narration_voice(), NARRATION_SPEED, cache, pron, timings=True)
+    total = cli.pending(scenes, voice, NARRATION_SPEED, cache, pron, timings=True)
     job = narrations[jid] = {"status": "running", "progress": 0.0, "label": "Starting…", "error": "", "done": 0, "total": total}
 
     def work():
@@ -1521,13 +1567,8 @@ def make_narration(pid: str, v: int | None = None):
             def progress(f):
                 done = min(total, int(round(f * total)))
                 job.update(progress=round(f, 3), done=done, label=f"Making the voice: sentence {min(total, done + 1)} of {total}")
-            voice = narration_voice()
-            try: cli.synthesize(scenes, voice, NARRATION_SPEED, cache, progress=progress, pronounce=pron, timings=True, status=status)
-            except cloudvoice.VoiceServiceError as e:              # out of credits, bad key, offline: the voice on this computer instead
-                EL_DOWN["voice"] = voice; job["note"] = f"{e} Using the voice on this computer instead."
-                cli.synthesize(scenes, narration_voice(), NARRATION_SPEED, cache, progress=progress, pronounce=pron, timings=True, status=status)
-            _, _, _, files2 = narration_plan(pid, v)
-            job.update(narration_ready(pid, v, scenes, pron, cache, files2) or {"status": "failed", "error": "The voice files could not be found afterwards."})
+            cli.synthesize(scenes, voice, NARRATION_SPEED, cache, progress=progress, pronounce=pron, timings=True, status=status)
+            job.update(narration_ready(pid, v, plan) or {"status": "failed", "error": "The voice files could not be found afterwards."})
         except Exception as e:  # noqa: BLE001
             job.update(status="failed", error=f"The studio voice couldn't be prepared ({type(e).__name__}: {e}).")
     threading.Thread(target=work, daemon=True).start()
@@ -1542,8 +1583,8 @@ def narration_status(jid: str):
 
 
 @app.get("/api/projects/{pid}/narration/audio/{si}/{ci}")
-def narration_audio(pid: str, si: int, ci: int, v: int | None = None):
-    _, _, _, files = narration_plan(pid, v)
+def narration_audio(pid: str, si: int, ci: int, v: int | None = None, real: bool | None = None):
+    files = narration_plan(pid, v, real)[3]
     try: path = files[si][ci]
     except IndexError: raise HTTPException(404)
     if not path.exists(): raise HTTPException(404, "That sentence hasn't been voiced yet.")
@@ -1571,7 +1612,7 @@ def align_slides(old_text, new_text):
     ids that need designing. Adding or removing a slide in the middle therefore doesn't redesign the slides after it."""
     import difflib
     old, new = script.parse(old_text), script.parse(new_text)
-    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
+    key = lambda s: (s.title, tuple(s.say), tuple(s.show), s.screen, s.note, tuple(s.images), tuple(sorted(s.image_cues.items())), tuple(s.maps), tuple(s.speakers), tuple((a['at'], a['who'], a['do']) for a in s.acts), tuple(s.shown))
     remap, changed = {}, []
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [key(x) for x in old.slides], [key(x) for x in new.slides], autojunk=False).get_opcodes():
         if op == "equal":

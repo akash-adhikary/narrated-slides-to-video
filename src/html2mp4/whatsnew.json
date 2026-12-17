@@ -8,6 +8,7 @@
       "items": [
         ["ElevenLabs, Google and Groq voices", "Expressive online voices beside the ones on this computer, including voices you clone in ElevenLabs. Groq is the default: it has the most generous free allowance."],
         ["Pauses, pace and tone in the script", "Write [pause], [pause 2s], [slow], [excited], [warm]… and the narrator acts on them. It also pauses naturally after questions and before a turn in the story."],
+        ["Listening while you write is free", "Studio voice uses a voice on this computer until the video's own voices have been made."],
         ["Google reads several slides in one go", "It sounds like one person telling the story, and a short video takes one request instead of one per slide. Listen samples are saved for good."],
         ["A better fallback", "If a voice service runs out, Groq takes over with a voice of the same gender, instead of the robotic local voice. The video tells you."],
         ["Livelier music", "Six new upbeat and explainer beds, mixed so the voice always stays clear."]
@@ -21,6 +22,7 @@
         ["Writing tones, ready in one click", "Professional, Friendly, Chill startup, Witty, Sassy and Inspiring are written ahead from your script. Switch and only the narration changes. Every tone stays on topic."],
         ["Add a slide from \"Ask for a change\"", "Say where it goes and what it's about; Claude writes it in your tone and designs only that slide."],
         ["The script language guide", "Every line type, marker and rule in one place (docs/script-language.md)."],
+        ["Open slides made elsewhere", "A narrated HTML page written in a Claude chat opens in Write, with its slides kept as they are."],
         ["You can see what the assistant is doing", "A Reply → Script → Slides bar over the script until everything is done."]
       ]
     },
@@ -28,7 +30,9 @@
       "title": "Slides and visuals",
       "items": [
         ["Real maps and photos", "Map: Mountain View · Bangalore pins real places; photos of people and offices are shown like snapshots."],
-        ["Animated routes", "Map: Mountain View → Bangalore → London draws a line to each place as the narrator names it."]
+        ["Animated routes", "Map: Mountain View → Bangalore → London draws a line to each place as the narrator names it."],
+        ["Pictures on exact words", "Image: NAME @ \"words\" shows a picture as those words are said. Give the assistant up to 12 at once."],
+        ["Quicker changes to one slide", "Only that slide and its neighbours are worked on."]
       ]
     },
     {
@@ -36,6 +40,7 @@
       "items": [
         ["Spotter on every slide he speaks on", "Including the title slide, with his wave and other actions."],
         ["Smooth talking", "One tail and one outline while he talks, and clean cuts into his actions."],
+        ["His mouth follows his voice", "It opens and shuts with the words, and his head keeps facing you."],
         ["Choose a character's voice per video", "A Characters section on the Create page, with pitch and Listen, or make it his voice everywhere. His browser voice in the Write player matches his gender."]
       ]
     },

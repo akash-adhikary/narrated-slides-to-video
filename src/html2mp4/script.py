@@ -44,6 +44,7 @@ class Slide:
     timing: str = ""                                        # the author's intended window, e.g. "0:30 to 1:30"
     hold: float | None = None                               # extra seconds the finished slide stays up (None: the Studio's pacing setting)
     images: list = dataclasses.field(default_factory=list)  # names of media-library images this slide should show ("Image:")
+    image_cues: dict = dataclasses.field(default_factory=dict)  # image name -> the exact words of the narration it appears on ("Image: Name @ \"words\"")
     maps: list = dataclasses.field(default_factory=list)    # places to show on a real map ("Map: Mountain View, California · Bangalore, India"), one map per line
     speakers: list = dataclasses.field(default_factory=list)  # who says each sentence of `say` ("" = the narrator)
     acts: list = dataclasses.field(default_factory=list)      # what a character does between sentences: {"at": sentence index it comes before, "who": name, "do": text}
@@ -228,6 +229,29 @@ def _quoted(text):
     """Quoted phrases in a description, e.g. “Every hire shapes the team.” (curly or straight quotes)."""
     return [q.strip() for q in re.findall(r"[“\"]([^”\"]{2,120})[”\"]", text)]
 SPLIT_SHOW = re.compile(r"\s*[·•|;]\s*")
+IMAGE_AT = re.compile(r"^(.*?)\s+@\s*[\"“”']?(.+?)[\"“”']?\s*$")
+
+
+def add_images(slide, value):
+    """`Image: Office photo @ "our Bangalore office" · Logo` -> the names go to `images`, the words an image appears on to `image_cues`."""
+    for part in (p for p in SPLIT_SHOW.split(value) if p):
+        m = IMAGE_AT.match(part)
+        name, cue = (m.group(1).strip(), m.group(2).strip()) if m and m.group(1).strip() else (part, "")
+        slide.images.append(name)
+        if cue: slide.image_cues[name] = cue
+
+
+def _norm(text): return " ".join(re.findall(r"[a-z0-9']+", str(text).lower().replace("’", "'")))
+
+
+def check_image_cues(m):
+    """The words an image is tied to must be in that slide's narration, so the picture can appear as they are said."""
+    for s in m.slides:
+        said = _norm(" ".join(s.say))
+        for name, cue in s.image_cues.items():
+            if _norm(cue) not in said:
+                raise ScriptError(f"Slide “{s.title}”: the image “{name}” is set to appear at “{cue}”, but those words aren't in the narration. "
+                                  "Copy them exactly from a Say: line.")
 
 
 def parse(text, title=None, subtitle=None):
@@ -270,7 +294,7 @@ def parse(text, title=None, subtitle=None):
                 slide.hold = parse_hold(value, n); last = None
             elif kind == "image":
                 if not value: raise ScriptError(f"Line {n}: 'Image:' needs the name of an image from the media library.")
-                slide.images += [p for p in SPLIT_SHOW.split(value) if p]; last = None
+                add_images(slide, value); last = None
             elif kind == "map":
                 if not value.strip(" ."): raise ScriptError(f"Line {n}: 'Map:' needs a place, like “Map: Mountain View, California”.")
                 slide.maps.append(value.strip()); last = None
@@ -298,6 +322,7 @@ def parse(text, title=None, subtitle=None):
     if not m.slides: raise ScriptError("The script has no slides: start each slide with '## Slide title'.")
     for s in m.slides:
         if not s.say: raise ScriptError(f"Slide “{s.title}” has no narration: add at least one 'Say:' line.")
+    check_image_cues(m)
     return m
 
 
@@ -406,7 +431,7 @@ def _parse_scenes(text, title, subtitle):
         if mk and mk.group(1).lower() == "hold":
             slide.hold = parse_hold(mk.group(2), n); in_screen = False; continue
         if mk and mk.group(1).lower() == "image":
-            slide.images += [p for p in SPLIT_SHOW.split(mk.group(2)) if p]; in_screen = False; continue
+            add_images(slide, mk.group(2)); in_screen = False; continue
         if mk and mk.group(1).lower() == "map":
             if not mk.group(2).strip(" ."): raise ScriptError(f"Line {n}: 'Map:' needs a place, like “Map: Mountain View, California”.")
             slide.maps.append(mk.group(2).strip()); in_screen = False; continue
@@ -443,7 +468,22 @@ def _parse_scenes(text, title, subtitle):
     if not m.title: raise ScriptError("The script needs a title: put it on the first line, before 'Scene 1:'.")
     for s in m.slides:
         if not s.say: raise ScriptError(f"Scene “{s.title}” has no narration: write what the narrator says under it.")
+    check_image_cues(m)
     return m
+
+
+MAP_WORD = re.compile(r"\b((?:mind|site|process|journey|story|value|customer|concept|impact|org)\s+)?maps?\b", re.I)
+
+
+def hints(module):
+    """Gentle advice about a script that parses fine but is likely to come out other than the author meant. [{slide, message}]."""
+    out = []
+    for i, s in enumerate(module.slides):
+        asks = any(m for m in MAP_WORD.finditer(f"{s.note} {s.screen}") if not m.group(1))
+        if asks and not s.maps:                       # a map is only drawn from a real place list; otherwise the designer sketches its own
+            out.append({"slide": f"s{i + 1}", "message": f"Slide “{s.title}” asks for a map, but has no Map: line, so the designer will draw its own sketch. "
+                                                         "For a real map, add one under the heading, such as “Map: Mountain View, California · London, United Kingdom”."})
+    return out
 
 
 EXAMPLE = """Title: Giving Feedback That Lands
