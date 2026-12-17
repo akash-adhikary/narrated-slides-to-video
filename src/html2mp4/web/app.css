@@ -930,3 +930,9 @@ body[data-viewing] .script-editor{opacity:.8}
 .rp-opt{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45}.rp-opt[hidden]{display:none}.rp-opt input{margin-top:3px}
 .rp-body details{margin:4px 0 8px;font-size:13.5px}.rp-body summary{cursor:pointer;color:var(--accent)}
 .rp-body pre{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:12px;line-height:1.5;margin-top:8px}
+
+/* directing the narration, and hearing a slide */
+.dir-wish{display:block;width:100%;margin-top:8px;height:38px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--surface);font:14px var(--font);color:var(--ink)}
+.hear{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);font-size:13.5px}.hear[hidden]{display:none}
+.hear audio{flex:1;min-width:220px;height:36px}.hear .err{color:var(--err)}
+.script-editor .ss{font-weight:700;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}

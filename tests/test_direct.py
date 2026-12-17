@@ -1,0 +1,70 @@
+"""Directing the narration: feelings, stressed words, readings of several sentences together, and hearing one slide."""
+import json, types
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from html2mp4 import ai, chat, cli, compose, config, direct, groqvoice, script, studio
+
+S = "Title: T\nSay: Hi.\n\n## One\nShow: A · B\nSay: It was hard.\nSay: Not any more.\n\n## Two\nNote: big\nSay: Facts matter.\n"
+M = "Title: T\nFeel: warm, a welcome\nSay: Hi.\n\n## One\nFeel: thoughtful\nShow: A · B\nSay: It was *hard*.\nSay: [pause 1s] [excited] Not any more.\n\n## Two\nFeel: proud\nNote: big\nSay: [slow] *Facts* matter.\n"
+
+
+def test_a_feeling_colours_every_line_without_a_tone_of_its_own():
+    m = script.parse(M); sc = cli.load_scenes(compose.basic_module(m, config.brand()))
+    assert (m.feel, [s.feel for s in m.slides]) == ("warm, a welcome", ["thoughtful", "proud"])
+    v = lambda si, ci, voice="gq:hannah": cli.voice_tone(cli.chunk_voice(sc[si], ci, voice))
+    assert v(0, 0) == ["warm"] and v(1, 0) == ["thoughtful"] and v(1, 1) == ["excited"] and v(2, 0) == ["proud"] and v(1, 0, "af_heart") == []
+    plain = cli.load_scenes(compose.basic_module(script.parse(S), config.brand())); assert cli.chunk_voice(plain[1], 0, "gq:hannah") == "gq:hannah"         # no Feel: nothing is voiced again
+    assert script.feel_tone("a quiet, steady pride") == ["calm"] and script.feel_tone("zebra") == [] and "zebra" in script.hints(script.parse(S.replace("## One", "## One\nFeel: zebra")))[0]["message"]
+    assert studio.align_slides(S, M) == ({"s1": "s1", "s2": "s2"}, []) and {r["kind"] for r in chat.diff(S, M)} == {"timing"}                                  # heard, not seen: no redesign
+    assert script.parse("T\nFeel: calm\nScene 1: A\nFeel: proud\nHello there.\n").slides[0].feel == "proud"
+
+
+def test_a_stressed_word_is_heard_not_shown():
+    m = script.parse("Title: T\n## A\nSay: The *facts* are here, and *two words* too.\nSay: 5 * 3 * 2 and **b**.\n").slides[0]
+    assert m.say == ["The facts are here, and two words too.", "5 * 3 * 2 and **b**."] and script.parse_delivery(m.delivery[0]) == {"stress": [1, 5, 6]}
+    sc = {"chunks": m.say, "delivery": {0: script.parse_delivery(m.delivery[0])}}; t = cli.voiced(sc, 0, "gq:hannah")
+    assert cli.stressed_for(t, "groq") == "The FACTS are here, and TWO WORDS too." and cli.stressed_for(t, "local") == cli.plain(t) == m.say[0]
+    a = np.ones(cli.TTS_SR, np.float32) * 0.3; b = cli.lift(a, [("one", 0.0), ("two", 0.5)], f"one {cli.STRESSED}two{cli.STRESSED}")
+    assert b[: cli.TTS_SR // 3].max() == pytest.approx(0.3) and b[int(cli.TTS_SR * 0.75)] > 0.4
+
+
+def test_the_direction_never_changes_a_word():
+    new, back = direct.merge(S, M); assert new == M and back == 0 and direct.same_words(S, new)
+    again, _ = direct.merge(M, M.replace("Feel: proud", "Feel: calm")); assert again == M.replace("Feel: proud", "Feel: calm")                                      # directed again: the feelings are replaced, not doubled
+    cheeky, back = direct.merge(S, M.replace("It was *hard*.", "It was *really* hard.").replace("Show: A · B", "Show: A · B · C"))
+    assert back == 2 and "Say: It was hard.\n" in cheeky and "Show: A · B\n" in cheeky and "*Facts*" in cheeky and direct.same_words(S, cheeky)                    # those lines are put back, the rest is kept
+    scenes = "My title\n\nScene 1: Start\nOn screen: a map\nHello there. Welcome in.\n"
+    got, _ = direct.merge(scenes, "My title\nFeel: warm\n\nScene 1: Start\nFeel: curious\nOn screen: a map\n[curious] Hello there. Welcome *in*.\n")
+    assert direct.same_words(scenes, got) and script.parse(got).slides[0].feel == "curious" and script.parse(got).feel == "warm"
+
+
+def test_a_direction_that_cannot_be_used_is_asked_for_again(monkeypatch):
+    answers = [S, M]; asked = []
+    monkeypatch.setattr(ai, "structured", lambda *a, messages=None, **k: (asked.append(messages) or {"script": answers.pop(0), "story": "Warm."}, types.SimpleNamespace(input_tokens=1, output_tokens=1)))
+    r = direct.direct(S, "softly"); assert r["script"] == M and r["marked"] == 3 and r["lines"] == 4 and "softly" in asked[0][0]["content"] and "missing" in asked[1][-1]["content"]
+
+
+def test_groq_reads_short_sentences_together_and_falls_back_one_by_one(tmp_path, monkeypatch):
+    from html2mp4 import align
+    sent = []; one = np.ones(cli.TTS_SR, np.float32) * 0.2
+    monkeypatch.setattr(groqvoice, "_say", lambda t, v: sent.append(t) or one); monkeypatch.setattr(cli, "_local_reading", lambda texts, male: texts)
+    monkeypatch.setattr(align, "align", lambda a, l, sr: [{"ok": i != 1, "start": 0.1 * i, "end": 0.1 * i + 0.1, "words": [("x", 0.0)]} for i in range(len(l))])
+    sc = {"id": "s1", "feel": "proud", "chunks": ["One thing.", "Two things.", "Three things.", "x" * 190 + "."], "delivery": {2: {"tone": ["excited"]}}}
+    audio = cli.synthesize([sc], "gq:hannah", 0.9, tmp_path)
+    assert sent[0] == "[proud] One thing. Two things. [excited] Three things." and len(audio[0]) == 4                                 # the feeling is said once, not at every line
+    assert sent[1] == "[proud] Two things." and all(len(t) <= groqvoice.MAX_CHARS for t in sent)                                     # the one the match wasn't sure of, by itself
+    n = len(sent); cli.synthesize([sc], "gq:hannah", 0.9, tmp_path); assert len(sent) == n                                           # kept: nothing is asked for twice
+
+
+def test_one_slide_can_be_heard(monkeypatch, tmp_path):
+    import time
+    c = TestClient(studio.app); monkeypatch.setattr(studio, "PREVIEWS", tmp_path); monkeypatch.setattr(config, "narrator_voice", lambda: "af_heart"); got = []
+    monkeypatch.setattr(cli, "synthesize", lambda scenes, *a, **k: got.append(scenes) or [[np.ones(cli.TTS_SR // 2, np.float32) * 0.1 for _ in s["chunks"]] for s in scenes]); monkeypatch.setattr(cli, "word_times", lambda scenes, *a: [[[] for _ in s["chunks"]] for s in scenes])
+    j = c.post("/api/write/hear", json={"script": M, "slide": "s1"}).json()
+    for _ in range(100):
+        s = c.get(f"/api/write/hear/{j['id']}").json()
+        if s["status"] != "running": break
+        time.sleep(0.1)
+    assert s["status"] == "done" and s["title"] == "One" and s["seconds"] > 2 and [x["id"] for x in got[0]] == ["s1"]                # one slide only, with its pause
+    assert c.get(f"/api/write/hear/{j['id']}/audio").headers["content-type"] == "audio/mp4" and c.post("/api/write/hear", json={"script": M, "slide": "s9"}).status_code == 404

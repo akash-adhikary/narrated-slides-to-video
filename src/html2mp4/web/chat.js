@@ -24,13 +24,13 @@ const STARTERS_HAVE = ["Make it shorter", "Make the opening more engaging", "Add
 
 /* a small, safe renderer for what the assistant writes: paragraphs, headings, lists (numbered, and one inside another), quotes, **bold**,
    *italic*, `code`, and lines of a script in the editor's colours. Everything is escaped first; nothing else becomes markup. */
-const SCRIPT_LINE = /^\s*(say|show(?: now)?|hide|highlight|image|map|subtitle|on[- ]screen)\s*:/i, SCRIPT_MORE = /^\s*(title|note|hold|voice)\s*:|^\s*\/\/|^##\s/i;
+const SCRIPT_LINE = /^\s*(say|show(?: now)?|hide|highlight|image|map|subtitle|on[- ]screen)\s*:/i, SCRIPT_MORE = /^\s*(title|note|hold|voice|feel)\s*:|^\s*\/\/|^##\s/i;
 function scriptLine(raw){
   const t = raw.trim(), m = t.match(/^(?:([A-Z][\w'’-]{1,19}) (?:say|bubble|animate)|[A-Za-z][A-Za-z -]{1,12}?)\s*:/);
   const tags = h => h.replace(/\[[^\[\]]{1,40}\]/g, x => `<span class="t">${x}</span>`);
   if(/^##\s/.test(t)) return `<div class="slide">${esc(t)}</div>`;
   if(/^\/\//.test(t) || !m) return `<div class="${/^\/\//.test(t) ? "dir" : ""}">${tags(esc(t)) || "&nbsp;"}</div>`;
-  const k = m[1] ? "char" : /^(show|hide|highlight|on)/i.test(t) ? "seen" : /^(image|map)/i.test(t) ? "seen media" : /^(note|hold|voice)/i.test(t) ? "dir" : /^(title|subtitle)/i.test(t) ? "title" : "heard";
+  const k = m[1] ? "char" : /^(show|hide|highlight|on)/i.test(t) ? "seen" : /^(image|map)/i.test(t) ? "seen media" : /^(note|hold|voice|feel)/i.test(t) ? "dir" : /^(title|subtitle)/i.test(t) ? "title" : "heard";
   return `<div class="${k}"><b>${esc(m[0])}</b>${tags(esc(t.slice(m[0].length)))}</div>`;
 }
 const scriptBlock = lines => `<div class="ai-script">${lines.map(scriptLine).join("")}</div>`;

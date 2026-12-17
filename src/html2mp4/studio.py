@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, verify
+from html2mp4 import chat, ai, brandkit, cli, cloudvoice, elevenlabs, googlevoice, groqvoice, compose, config, design, direct, htmlimport, look, media, modulefile, music as music_beds, package, projects, report, review, script, tones, verify
 
 HOME = cli.CACHE / "studio"
 UPLOADS, PREVIEWS = HOME / "uploads", HOME / "previews"
@@ -847,6 +847,7 @@ def write_look(body: ScriptIn):
 class FormatIn(ScriptIn):
     mode: str = "format"                    # "format": the same words, in the Studio's lines; "write": a new script from notes
     project_id: str | None = None
+    wish: str = ""                        # direct: how it should feel, in the person's words
 
 
 format_jobs = {}
@@ -857,13 +858,18 @@ def write_format(body: FormatIn):
     """Turn text written elsewhere into a script, in the background; poll /api/write/format/{id}. Nothing is saved here: the page puts
     the result in the editor, where it can be undone."""
     from html2mp4 import importer
-    if body.mode not in ("format", "write"): raise HTTPException(400, "Unknown mode.")
+    if body.mode not in ("format", "write", "direct"): raise HTTPException(400, "Unknown mode.")
     if not config.api_key_status()["set"] and not (body.mode == "format" and importer.look(body.script)["free"]):
         raise HTTPException(400, "This needs an Anthropic API key. Add one in Settings.")
     p = projects.get(body.project_id) if body.project_id else None
     for k in [k for k, j in format_jobs.items() if time.time() - j["created"] > 3600]: format_jobs.pop(k, None)
     jid = uuid.uuid4().hex[:10]; job = format_jobs[jid] = {"id": jid, "status": "running", "letters": 0, "created": time.time()}
     def work():
+        try:
+            if body.mode == "direct": job.update(result=direct.direct(body.script, body.wish, p.get("tone") if p else None, progress=lambda n: job.update(letters=n)), status="done"); return
+        except ai.AIError as e: job.update(status="failed", error=str(e)); return
+        except script.ScriptError as e: job.update(status="failed", error=f"Fix this first: {e}"); return
+        except Exception as e: job.update(status="failed", error=f"Something went wrong ({type(e).__name__}). Your script hasn't been changed."); report.note_error("direct the narration", e, body.project_id, e); return  # noqa: BLE001
         try: job.update(result=importer.convert(body.script, body.mode, p.get("tone") if p else None, progress=lambda n: job.update(letters=n)), status="done")
         except ai.AIError as e: job.update(status="failed", error=str(e))
         except Exception as e: job.update(status="failed", error=f"Something went wrong ({type(e).__name__}). Your text hasn't been changed.")  # noqa: BLE001
@@ -883,6 +889,58 @@ def write_ai_guide(download: bool = False):
     from html2mp4 import importer
     return Response(importer.ai_guide(), media_type="text/markdown; charset=utf-8",
                     headers={"Content-Disposition": attachment("narrated-slides-script-guide.md")} if download else {})
+
+
+# ---------------------------------------------------------------- hear one slide in the real voices, before making the video
+
+hear_jobs: dict[str, dict] = {}
+
+
+class HearIn(BaseModel):
+    script: str
+    slide: str = "s0"
+
+
+def slide_scene(text, sid):
+    """The narration of one slide as it will be told (its feeling, marks and speakers), from the script as it is right now."""
+    m = parse_or_422(text); scenes = cli.load_scenes(compose.basic_module(m, config.brand()))
+    sc = next((s for s in scenes if s["id"] == sid), None)
+    if sc is None: raise HTTPException(404, "That slide has no narration.")
+    return sc, (m.title if sid == "s0" else m.slides[int(sid[1:]) - 1].title)
+
+
+@app.post("/api/write/hear")
+def hear_slide(body: HearIn):
+    """Voice one slide with the voices the video will use, pauses and all. The clips are kept, so the video uses them and nothing is paid twice."""
+    sc, title = slide_scene(body.script, body.slide); voice, pron, cache = config.narrator_voice(), config.glossary().get("pronunciations", {}), cli.CACHE / "tts"
+    todo = cli.pending([sc], voice, NARRATION_SPEED, cache, pron)
+    for k in [k for k, j in hear_jobs.items() if time.time() - j["created"] > 3600]: hear_jobs.pop(k, None)
+    jid = uuid.uuid4().hex[:10]; job = hear_jobs[jid] = {"id": jid, "status": "running", "title": title, "voice": package.voice_label(voice), "new": todo, "created": time.time(), "error": ""}
+    def work():
+        try:
+            audio = cli.synthesize([sc], voice, NARRATION_SPEED, cache, pronounce=pron); times = cli.word_times([sc], voice, NARRATION_SPEED, cache, pron)
+            _, clips, total = cli.build_timeline([sc], audio, [{}], cuts=cli.sentence_cuts([sc], audio, times, pron))
+            out = cli.np.zeros(int((clips[-1][0] + 0.6) * cli.TTS_SR) + len(clips[-1][1]), "float32")
+            for t, a, *_ in clips: i = int(t * cli.TTS_SR); out[i:i + len(a)] += a
+            PREVIEWS.mkdir(parents=True, exist_ok=True); wav, dst = PREVIEWS / f"hear-{jid}.wav", PREVIEWS / f"hear-{jid}.m4a"
+            cli.sf.write(wav, out, cli.TTS_SR); to_m4a(wav, dst); wav.unlink(); job.update(status="done", seconds=round(len(out) / cli.TTS_SR, 1))
+        except cloudvoice.VoiceServiceError as e: job.update(status="failed", error=str(e))
+        except Exception as e: job.update(status="failed", error=f"It couldn't be voiced ({type(e).__name__})."); report.note_error("hear a slide", e, exc=e)  # noqa: BLE001
+    threading.Thread(target=work, daemon=True).start()
+    return job
+
+
+@app.get("/api/write/hear/{jid}")
+def hear_status(jid: str):
+    if jid not in hear_jobs: raise HTTPException(404, "That preview is no longer available.")
+    return hear_jobs[jid]
+
+
+@app.get("/api/write/hear/{jid}/audio")
+def hear_audio(jid: str):
+    f = PREVIEWS / f"hear-{jid}.m4a"
+    if jid not in hear_jobs or not f.exists(): raise HTTPException(404, "That preview is no longer available.")
+    return FileResponse(f, media_type="audio/mp4")
 
 
 @app.post("/api/write/review")

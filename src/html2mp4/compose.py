@@ -835,7 +835,7 @@ def _refresh_delivery(page):
     if not data or not block or not script.TAG.search(data["script"]): return page
     try: new = re.search(r"var scenes = \[\n(.*?)\n\];", scenes_js(script.parse(data["script"])), re.S).group(1)
     except Exception: return page                                            # noqa: BLE001 — a script of another time: the page stays as it is
-    bare = lambda t: re.sub(r" dl:\{[^}]*\},", "", t)
+    bare = lambda t: re.sub(r' dl:\{[^}]*\},| feel:"(?:[^"\\]|\\.)*",', "", t)
     plain = lambda t: re.sub(r"\]+ ", "", bare(t))                             # ("[pause]] One" used to leave a "] " in the narration)
     if new == block.group(1) or plain(new) != plain(block.group(1)): return page
     return page[:block.start(1)] + new + page[block.end(1):]
@@ -912,12 +912,13 @@ def scenes_js(module):
     whos = ([module.intro_speakers] if module.intro else []) + [s.speakers for s in module.slides]
     dls = ([getattr(module, "intro_delivery", {})] if module.intro else []) + [getattr(s, "delivery", {}) for s in module.slides]
     voices = {k: _voice_of(k, v) for k, v in (module.voices or {}).items() if any(k in w for w in whos)}
-    def one(sid, c, h, w, d):
+    feels = ([""] if module.intro else []) + [getattr(s, "feel", "") for s in module.slides]; whole = getattr(module, "feel", "")
+    def one(sid, c, h, w, d, f):
         who = {str(i): x for i, x in enumerate(w) if x}
         dl = {str(i): x for i, x in (d or {}).items() if x}
-        return (f"  {{id:'{sid}', {f'hold:{h:g}, ' if h is not None else ''}{f'who:{json.dumps(who, ensure_ascii=False)}, ' if who else ''}"
+        return (f"  {{id:'{sid}', {f'hold:{h:g}, ' if h is not None else ''}{f'feel:{json.dumps(f or whole, ensure_ascii=False)}, ' if f or whole else ''}{f'who:{json.dumps(who, ensure_ascii=False)}, ' if who else ''}"
                 f"{f'dl:{json.dumps(dl)}, ' if dl else ''}chunks:{json.dumps(c, ensure_ascii=False)}}}")
-    body = ",\n".join(one(*x) for x in zip(ids, chunks, holds, whos, dls))
+    body = ",\n".join(one(*x) for x in zip(ids, chunks, holds, whos, dls, feels))
     sexes = {k: voice_sex(v) for k, v in voices.items()}
     head = (f"var voices = {json.dumps(voices, ensure_ascii=False)};\nvar voiceSex = {json.dumps(sexes, ensure_ascii=False)};\n") if voices else ""
     return (head + f"var scenes = [\n{body}\n];").replace("</", "<\\/")      # "</" escaped so it can't end the script block

@@ -93,6 +93,16 @@ def directions(tone=(), pace=1.0):
     return " ".join(f"[{t}]" for t in tags)
 
 
+def together(lines):
+    """Several sentences as one request: each with its directions where they change, so one feeling carries on instead of being announced at every
+    sentence. `lines`: [(_, _, directions, text)]."""
+    out, now = [], None
+    for _, _, lead, text in lines:
+        if lead and lead != now: out.append(lead)
+        now = lead; out.append(text)
+    return " ".join(out)
+
+
 def _say(text, voice):
     body = {"model": MODEL, "voice": voice, "input": text, "response_format": "wav"}
     for attempt in range(5):

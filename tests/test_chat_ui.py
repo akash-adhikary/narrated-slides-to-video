@@ -496,3 +496,16 @@ def test_report_a_problem_can_be_read_first_and_saves_one_file(bare):
     assert d.value.suggested_filename.startswith("Broken one problem report") and d.value.suggested_filename.endswith(".zip")
     bare.wait_for_function("() => document.querySelector('#rpState').textContent.includes('Saved')")
 
+
+
+def test_the_narration_is_directed_heard_and_undone(bare, monkeypatch):
+    from html2mp4 import direct
+    from test_direct import S, M
+    monkeypatch.setattr(direct, "direct", lambda text, wish="", tone=None, progress=None: {"script": M, "story": f"Warm, {wish}.", "marked": 3, "added": 3, "lines": 4, "slides": 2, "cost": 0.05, "back": 0})
+    seen = []; monkeypatch.setattr(studio, "slide_scene", lambda text, sid: seen.append(sid) or (_ for _ in ()).throw(studio.HTTPException(404, "That slide has no narration.")))
+    new_module(bare, "Directed"); bare.evaluate("t => { const b = document.querySelector('#wScript'); b.value = t; b.dispatchEvent(new Event('input', {bubbles: true})); }", S)
+    bare.wait_for_selector("#wDirect:not([disabled])"); bare.click("#wDirect"); bare.fill("#dirWish", "and kind"); bare.click("[data-f=direct]")
+    bare.wait_for_selector("#wFmt:has-text('Narration directed')"); assert "Warm, and kind." in bare.inner_text("#wFmt") and bare.evaluate("document.querySelector('#wScript').value") == M
+    assert bare.locator(".script-editor .ss").count() == 2
+    bare.evaluate("() => { const v = window.scriptEditor, t = v.state.doc.toString(); v.dispatch({selection: {anchor: t.indexOf('Facts')}}); }"); bare.click("#wHearBtn"); bare.wait_for_selector("#wHear .err"); assert seen == ["s2"]
+    bare.click("#wFmt [data-f=undo]"); assert bare.evaluate("document.querySelector('#wScript').value") == S

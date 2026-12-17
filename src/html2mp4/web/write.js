@@ -48,7 +48,7 @@ async function parseNow(){
 function updateButtons(){
   const ok = !!W.outline && !W.viewing, busy = W.busy;
   $("#wDesign").disabled = !ok || busy || !W.project || (W.designed && W.mode !== "basic" && box.value === W.saved) || (W.designed && W.mode === "basic" && !W.keySet);
-  $("#wReview").disabled = !ok || busy || !W.keySet;
+  $("#wReview").disabled = !ok || busy || !W.keySet; $("#wDirect").disabled = !ok || busy || !W.keySet; $("#wHearBtn").disabled = !ok;
   $("#wBasic").hidden = !!W.designed;
   $("#wDesignText").textContent = !W.designed ? "Design slides" : W.mode === "basic" ? "Design with Claude" : "Update slides";
   $("#wCostHint").innerHTML = !W.keySet ? `Designing needs an API key. <a href="#settings">Add one in Settings</a>.`

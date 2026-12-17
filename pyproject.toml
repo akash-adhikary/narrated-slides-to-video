@@ -1,6 +1,6 @@
 [project]
 name = "html2mp4"
-version = "0.5.0"
+version = "0.6.0"
 description = "Turn narrated HTML slide modules into finished training videos with voiceover, captions and music, locally."
 readme = "README.md"
 license = "MIT"

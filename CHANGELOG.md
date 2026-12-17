@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
+### Added
+- **Direct the narration.** Claude reads the whole script as one story and marks how to tell it: a feeling for the video and each slide (`Feel:`), pauses, pace, a stressed word (`*word*`) and the odd laugh where it fits. The marks go into the script, where they can be changed or undone; every line is compared with the original, so no word changes.
+- **`Feel:` lines.** The feeling of the whole video, or of one slide. Every line without a tone of its own is said that way.
+- **`*word*`** stresses a word, in every voice.
+- **Hear this slide**, in the video's own voices, before making the video. The recordings are reused.
+
+### Changed
+- **Groq reads a slide's short sentences together** where they fit in one request, so the thought carries across them instead of starting afresh at every full stop. It also uses fewer requests.
+
 ## [0.5.0] - 2026-12-17
 
 The highlights, in plain words, are in the Studio's **What's new** (src/html2mp4/whatsnew.json).

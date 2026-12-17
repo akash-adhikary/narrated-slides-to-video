@@ -56,6 +56,9 @@ Every line starts with one of these:
 
 ## Optional: how a line is said
 
+`Feel: warm` under the title is the feeling of the whole video, and under a `## ` heading of that slide. Start it with one of: excited, curious, warm, confident,
+proud, serious, calm, thoughtful, playful, reassuring, dramatic, upbeat, sincere. `*word*` in a `Say:` line stresses that word.
+
 Inside a `Say:` line, sparingly: `[pause]`, `[pause 2s]`, `[slow]`, `[excited]`, `[warm]`, `[curious]`, `[serious]`.
 
 ```

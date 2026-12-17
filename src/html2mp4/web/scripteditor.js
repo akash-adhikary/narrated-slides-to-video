@@ -12,7 +12,7 @@
 
   /* what each line is */
   const NAME = "[A-Z][A-Za-z0-9'’-]{1,19}";
-  const NOT_NAMES = new Set(["narrator", "narration", "scene", "note", "show", "say", "title", "subtitle", "hold", "image", "hide", "highlight", "visual", "voice", "on", "the", "we", "you", "it", "he", "she", "they", "this", "that", "here", "map", "screen"]);
+  const NOT_NAMES = new Set(["narrator", "narration", "scene", "note", "show", "say", "title", "subtitle", "hold", "feel", "image", "hide", "highlight", "visual", "voice", "on", "the", "we", "you", "it", "he", "she", "they", "this", "that", "here", "map", "screen"]);
   const ACT = new RegExp(`^(${NAME})(\\s+(?:say|speak|bubble|caption|animate|act|says|speaks|bubbles|captions|animates|acts|print|prints|write|writes|type|types|perform|performs)\\s*:|\\s*:\\s*(?:animate|animates|act|acts)\\b|\\s+(?:say|speak|bubble|caption|animate|act)\\b)`, "i");
   const RULES = [
     [/^\s*(title|subtitle)\s*:/i, "title"],
@@ -22,7 +22,7 @@
     [/^\s*(show now|hide|highlight)\s*:/i, "seen beat"],
     [/^\s*(\[\s*(pause|beat|short pause|long pause|breath)[^\[\]]*\]\s*)+$/i, "beat"],
     [/^\s*(note|visual|design)\s*:/i, "direction"],
-    [/^\s*(hold|voice)\s*:/i, "direction"],
+    [/^\s*(hold|voice|feel)\s*:/i, "direction"],
     [/^\s*\/\//, "direction comment"],
   ];
   const HEAD = /^(##\s|scene\s+\d+)/i;
@@ -35,6 +35,7 @@
     if(/^\s*[-•*]\s/.test(text)) return ["seen", 0];
     return ["heard", 0];
   }
+  const STRESS = /(?<![\w*])\*[^\s*](?:[^*]{0,60}[^\s*])?\*(?![\w*])/g, FEELS = ["excited", "curious", "warm", "confident", "proud", "serious", "calm", "thoughtful", "playful", "reassuring", "dramatic", "upbeat", "sincere", "cheerful", "surprised", "amazed", "gentle", "friendly"];
   const TAG = /\[\s*[^\[\]]{1,40}?\s*\]/g;
   function decorate(view){
     const b = new C.RangeSetBuilder();
@@ -44,7 +45,8 @@
         if(k) b.add(line.from, line.from, C.Decoration.line({class: "sl sl-" + k.split(" ").join(" sl-")}));
         const marks = [];
         if(key) marks.push([line.from, line.from + key, "sk"]);
-        if(k !== "direction" && !k.startsWith("direction")) for(const m of line.text.matchAll(TAG)) marks.push([line.from + m.index, line.from + m.index + m[0].length, "st"]);
+        if(k !== "direction" && !k.startsWith("direction")) { for(const m of line.text.matchAll(TAG)) marks.push([line.from + m.index, line.from + m.index + m[0].length, "st"]);
+          if(k === "heard" || k === "char") for(const m of line.text.matchAll(STRESS)) marks.push([line.from + m.index, line.from + m.index + m[0].length, "ss"]); }
         marks.sort((x, y) => x[0] - y[0]).forEach(([a, z, c]) => { if(z > a) b.add(a, z, C.Decoration.mark({class: c})); });
         pos = line.to + 1;
       }
@@ -79,7 +81,7 @@
     setTimeout(() => library = null, 60000); return library; }
   const KEYS = [["Say: ", "narration, read aloud"], ["Show: ", "exact on-screen text, · between points"], ["Show now: ", "make something appear right here"], ["Hide: ", "make it leave right here"], ["Highlight: ", "bring it forward right here"],
     ["[pause 2s]", "a silence right here"], ["Image: ", "a picture from the media library; add @ \"words\" to show it as they are said"],
-    ["Map: ", "places on a real map (→ for a route)"], ["Note: ", "a hint for the designer"], ["Hold: ", "seconds the slide stays up"], ["## ", "a new slide"],
+    ["Map: ", "places on a real map (→ for a route)"], ["Note: ", "a hint for the designer"], ["Feel: ", "the feeling this slide is told with, e.g. proud"], ["Hold: ", "seconds the slide stays up"], ["## ", "a new slide"],
     ["// ", "a comment"], ["Voice: ", "a character's voice: Name = voice"]];
   const MARKS = ["pause", "pause 2s", "beat", "long pause", "breath", "slow", "slower", "fast", "excited", "curious", "warm", "cheerful", "playful", "serious",
     "calm", "confident", "thoughtful", "surprised", "whispers", "laughs", "sighs", "enthusiastic", "dramatic", "reassuring", "proud", "sincere", "gentle", "upbeat"];
@@ -89,6 +91,8 @@
     if(tag) return {from: cx.pos - tag[1].length, options: MARKS.map(m => ({label: m, apply: m + "]", type: "keyword", detail: "delivery"}))};
     const img = before.match(/^\s*image\s*:\s*(.*)$/i);
     if(img){ const l = await lib(); return {from: cx.pos - img[1].length, options: l.images.map(n => ({label: n, type: "variable", detail: "media library"}))}; }
+    const feel = before.match(/^\s*feel\s*:\s*([a-z]*)$/i);
+    if(feel) return {from: cx.pos - feel[1].length, options: FEELS.map(f => ({label: f, type: "keyword", detail: "the voices act on this"}))};
     const beat = before.match(/^\s*(?:show now|hide|highlight)\s*:\s*(.*)$/i);
     if(beat){                                                           // what this slide already names, then the library's pictures
       const names = new Set(); let a = line.number, z = line.number;

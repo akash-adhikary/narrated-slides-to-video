@@ -102,6 +102,10 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
   words. "Say A, then show the chart, wait, then say B" is: `Say: A` / `Show now: the chart` / `[pause 1s]` / `Say: B`. To do something in the middle of a
   sentence, split it into two `Say:` lines. When one thing replaces another: `Hide:` the first, then `Show now:` the second. Moving these lines, or changing
   a pause, is free (no redesign); a new NAME means that slide is redesigned. Only use them when the order matters: normally things appear as they are said.
+- `Feel: proud` is the feeling a slide is told with (under its heading), or the whole video (under the title lines); every line without its own tone is said that way.
+  It starts with one of: excited, curious, warm, confident, proud, serious, calm, thoughtful, playful, reassuring, dramatic, upbeat, sincere, gentle. In a new script,
+  give the video and each slide one, as an arc that moves: neighbours close, one or two turns. `*word*` in a narration line stresses that word (at most one a line, where
+  the meaning lands). To direct a whole existing script, the person can press "Direct the narration" under it. None of this needs a redesign.
 - Delivery markers can go inside narration to direct the voice; they are never shown or read aloud and never need a redesign:
   `[pause]` or `[pause 1.5s]` (silence exactly where it is written: before the
   line, after it, or between two words or sentences inside it, as in `Ready? [pause 2s] Here we go.`; also `[beat]`, `[breath]` and

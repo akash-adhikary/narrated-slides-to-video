@@ -1,8 +1,17 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "date": "17 December 2026",
-  "headline": "Voices that sound human, a real script editor, Spotter on every slide, and videos you can share whole.",
+  "headline": "Narration told as one story, with feeling, and a way to hear it before you make the video.",
   "sections": [
+    {
+      "title": "Telling it with feeling",
+      "items": [
+        ["Direct the narration", "Claude reads your whole script as one story and marks how to tell it: a feeling for each slide, pauses, stress, a laugh where it fits. Your words never change."],
+        ["Feel: and *stress*", "Write Feel: proud under a heading, or put stars around a word that should land."],
+        ["Hear this slide", "Listen to a slide in the video's own voices before making the video. The recordings are reused."],
+        ["Smoother Groq voices", "Short sentences are read together, so the thought carries on instead of starting again at every full stop."]
+      ]
+    },
     {
       "title": "Voices and delivery",
       "items": [
