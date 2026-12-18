@@ -380,11 +380,13 @@ function h2mCamera(slide, beats, ci, done){
   if (key && key !== 'off') el = body.querySelector('[data-beat="' + key + '"].on');
   if (!el && !key) [].forEach.call(body.querySelectorAll('[data-focus].on'), function(e){
     if (+e.getAttribute('data-c') === ci && !e.hasAttribute('data-beat')) { el = e; late = (parseFloat(e.style.getPropertyValue('--d')) || 0) + 0.7; } });
+  if (!el && key && key !== 'off' && body.querySelector('[data-beat="' + key + '"]')) return;     // what comes next arrives on its word: stay on this shot until it does, then go straight there
   [].forEach.call(body.querySelectorAll('.h2m-focus'), function(e){ if (e !== el) e.classList.remove('h2m-focus'); });
-  if (body.__cam === el && body.__camAt === ci + '/' + key) return; body.__camAt = ci + '/' + key;
-  var was = body.__cam; body.__cam = el; slide.classList.toggle('h2m-zoomed', !!el);
-  if (was) {                                         // from wherever the camera is now, back to the whole slide
-    var from = getComputedStyle(body).transform; (body.__shots || []).forEach(function(a){ a.cancel(); }); body.__shots = [];
+  if (body.__cam === el && (el || body.__camAt === ci + '/' + key)) { body.__camAt = ci + '/' + key; return; }   // the same thing still looked at: its shot carries on (restarting it zoomed out and in again)
+  body.__camAt = ci + '/' + key;
+  var was = body.__cam, from = 'none'; body.__cam = el; slide.classList.toggle('h2m-zoomed', !!el);
+  if (was) {                                         // from wherever the camera is now: back to the whole slide, or straight on to the next thing
+    from = getComputedStyle(body).transform; (body.__shots || []).forEach(function(a){ a.cancel(); }); body.__shots = [];
     if (!el && from !== 'none') body.__shots.push(body.animate([{transform: from}, {transform: 'none'}], {duration: 850, easing: 'cubic-bezier(.5,0,.15,1)', fill: 'backwards'}));
   }
   if (!el) return;
@@ -396,7 +398,7 @@ function h2mCamera(slide, beats, ci, done){
   // in, a slow drift while it is looked at, and out again after CAM_HOLD seconds at most: a held shot that doesn't move looks frozen
   var IN = 0.95, OUT = 0.95, all = IN + CAM_HOLD + OUT, o = [0, IN / all, (IN + CAM_HOLD) / all, 1], t = {duration: all * 1000, delay: late * 1000, fill: 'backwards'}, ease = 'cubic-bezier(.5,0,.15,1)';
   el.classList.add('h2m-focus'); body.style.transformOrigin = '0 0'; body.__shots = body.__shots || [];
-  body.__shots.push(body.animate([{transform: 'none', offset: o[0], easing: ease}, {transform: at(1, -6), offset: o[1], easing: 'linear'}, {transform: at(1.075, 6), offset: o[2], easing: ease}, {transform: 'none', offset: o[3]}], t));
+  body.__shots.push(body.animate([{transform: from, offset: o[0], easing: ease}, {transform: at(1, -6), offset: o[1], easing: 'linear'}, {transform: at(1.075, 6), offset: o[2], easing: ease}, {transform: 'none', offset: o[3]}], t));
   var dim = function(e, low){ var full = getComputedStyle(e).opacity; body.__shots.push(e.animate([{opacity: full, offset: o[0]}, {opacity: low, offset: o[1]}, {opacity: low, offset: o[2]}, {opacity: full, offset: o[3]}], t)); };
   [].forEach.call(body.querySelectorAll('[data-c].on'), function(e){ if (e !== el && !e.contains(el) && !el.contains(e) && !(e.parentElement && e.parentElement.closest('[data-c].on') && !e.parentElement.closest('[data-c].on').contains(el))) dim(e, 0.1); });
   var foot = slide.querySelector('.slide-foot'); if (foot) dim(foot, 0);
@@ -588,7 +590,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function clipsStart(el){ clipsOf(el).forEach(function(v){ v.muted = true; try { v.currentTime = 0; } catch (e) {} if (playing) { var p = v.play(); if (p && p.catch) p.catch(function(){}); } }); }
   function clipsStop(el){ clipsOf(el).forEach(function(v){ v.pause(); }); }
   function clipsRun(on){ clipsOf(document.querySelector('#stage .slide.active')).forEach(function(v){ if (on) { var p = v.play(); if (p && p.catch) p.catch(function(){}); } else v.pause(); }); }
-  function reveal(e){ e.classList.add('on'); if (e.hasAttribute('data-who') || e.querySelector('[data-who]')) { h2mPresenter(scenes[shot[0]].id); h2mOnlyOne(document.getElementById(scenes[shot[0]].id)); } if (e.hasAttribute('data-focus')) shoot(shot[0], shot[1], shot[2]); var i = cued.indexOf(e); if (i >= 0) cued.splice(i, 1); }
+  function reveal(e){ e.classList.add('on'); if (e.hasAttribute('data-who') || e.querySelector('[data-who]')) { h2mPresenter(scenes[shot[0]].id); h2mOnlyOne(document.getElementById(scenes[shot[0]].id)); } if (e.hasAttribute('data-focus') || e.hasAttribute('data-beat')) shoot(shot[0], shot[1], shot[2]); /* (a thing the camera is told to look at may only arrive on its word) */ var i = cued.indexOf(e); if (i >= 0) cued.splice(i, 1); }
   function revealAll(){ cued.slice().forEach(reveal); }
   function ui(){
     var said = capName() + flat[pos][2]; cap.textContent = said; capbox.textContent = ccOn ? said : ''; capbox.hidden = !ccOn;
@@ -1244,7 +1246,7 @@ def check_detailed(html_text, module):
     for sid, s in zip(scene_ids(module)[1 if module.intro else 0:], module.slides):
         here = re.search(rf'<section class="slide[^"]*" id="{sid}">(.*?)</section>', html_text, re.S)
         for k, x in script.beat_names(s).items():
-            if here and f'data-beat="{k}"' not in here.group(1):
+            if here and not re.search(rf"""data-beat=["']{re.escape(k)}["']""", here.group(1)):          # (a designer may write either quote)
                 problems.append((sid, f"The script shows, hides or highlights “{x}” on slide {sid}, but nothing on the slide is marked for it: give that element data-beat=\"{k}\" (and a data-c)."))
     # a character that speaks or acts on a slide must be on it: otherwise it is heard over a slide without it, and its actions are skipped
     from html2mp4 import media
