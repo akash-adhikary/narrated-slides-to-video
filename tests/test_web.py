@@ -43,7 +43,7 @@ def test_what_is_kept_goes_into_the_library_with_its_source(site):
     box = web.Toolbox(); out, bad = box.run("keep_picture", {"url": site + "/big.png", "page": site + "/", "name": "Our office", "kind": "photo"})
     it = box.kept[0]; assert not bad and "Image: Our office" in out and it["source"] == site + "/" and it["description"].startswith("From the web:") and (it["w"], it["h"]) == (400, 300)
     svg = web.find(site + "/")[0]["url"]; out, bad = box.run("keep_picture", {"url": svg, "page": None, "name": "Acme logo", "kind": "logo"})
-    logo = box.kept[1]; assert not bad and logo["format"] == "svg" and 'fill="#ffffff"' in media.path(logo).read_text() and "currentColor" not in media.path(logo).read_text()
+    logo = box.kept[1]; assert not bad and logo["format"] == "svg" and logo["source"] == site + "/" and 'fill="#ffffff"' in media.path(logo).read_text() and "currentColor" not in media.path(logo).read_text()
     content, bad = box.run("look_at_picture", {"url": site + "/big.png"}); assert not bad and content[1]["type"] == "image"
     assert box.run("keep_picture", {"url": site + "/", "page": None, "name": "x", "kind": "photo"})[1] and box.run("find_pictures", {"page": "http://10.0.0.1/"}) == ("That address is on a private network, so it isn't fetched.", True)
 

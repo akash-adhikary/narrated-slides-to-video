@@ -826,6 +826,11 @@ def pause_cuts(text, at, a, words, pronounce=None):
             if n >= want * said - 0.5: guess = t; break
             n += len(w); start = t                                     # when the word before the pause starts
         low = max(start, out[-1][0] if out else 0) + 0.05
+        if breath and breath[0]:                                               # a breath: the voice may have paused already, a little either side of where
+            ahead = next((t for w, t in words if t > guess + 0.05), dur)         # the word times say (they can run early or late)
+            own = [(e - s, (s + e) / 2) for s, e in runs if e - s >= 0.03 and s < ahead and e > start + 0.05 and (s + e) / 2 > low and e < dur - 0.05]
+            if own and max(own)[0] >= secs - 0.08: continue                     # it did: nothing to add
+            if own: secs = round(secs - max(own)[0], 3); out.append((round(max(own)[1], 3), secs, k)); continue      # it nearly did: lengthen that pause
         near = [(min(e - s, 0.5) - 1.5 * max(0, s - guess, guess - e), (s + e) / 2) for s, e in runs
                 if max(0, s - guess, guess - e) < (0.15 if breath and breath[0] else 0.6) and e - s >= 0.03 and (s + e) / 2 > low and e < dur - 0.05]      # (a breath stays between its own two words)
         if near:

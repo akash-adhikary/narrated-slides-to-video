@@ -140,7 +140,7 @@ def keep(url, name, kind, page=None):
         data, src = _inline(url)
         try: it = media.add(data, "web.svg", name=str(name)[:60] or "From the web", kind=kind if kind in media.KINDS else None, description=f"From the web: drawn in {page or src}"[:400])
         except media.MediaError as e: raise WebError(str(e))
-        return media.get(it["id"])
+        _source(it["id"], page or src); return media.get(it["id"])
     clip = bool(re.search(r"\.(mp4|webm|mov|m4v)(\?|$)", urllib.parse.urlsplit(url).path, re.I))
     data, ctype, final = get(url, CLIP_MAX if clip else PICTURE_MAX)
     if ctype.startswith("text/html"): raise WebError("That address is a web page, not a picture: use find_pictures on it.")
@@ -149,9 +149,13 @@ def keep(url, name, kind, page=None):
     credit = f"From the web: {page or final}" + (f" (picture: {final})" if page and page != final else "")
     try: it = media.add(data, f"web{ext}", name=str(name)[:60] or "From the web", kind=kind if kind in media.KINDS else None, description=credit[:400])
     except media.MediaError as e: raise WebError(str(e))
+    _source(it["id"], page or final); return media.get(it["id"])
+
+
+def _source(iid, url):
+    """Where a picture came from, kept with it in the library (to credit it, or check it may be used)."""
     with media._lock:
-        items = media.listing(); x = next(i for i in items if i["id"] == it["id"]); x["source"] = (page or final)[:500]; media._save(items)
-    return media.get(it["id"])
+        items = media.listing(); x = next(i for i in items if i["id"] == iid); x["source"] = str(url)[:500]; media._save(items)
 
 
 def pathlib_suffix(url):
