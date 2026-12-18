@@ -35,6 +35,7 @@ All notable changes to this project are documented here. The format follows
 - **`Voice: Spotter = same, pitch +2, pace 1.1`** changes a character's own voice a little. The assistant uses it, instead of swapping the voice for another one.
 
 ### Fixed
+- **New pictures in a large library were invisible to the slide designer.** It saw only the first 40 items, so a logo or photo added later was left out and its name drawn instead. A picture the script names is now always given to it directly, the newest pictures are always listed, and a slide missing a picture its script asks for is sent back.
 - **A line breathes at its own punctuation.** Voices hardly stop at an “!”, “?” or “:” inside a line (“Hey you! Interview on the calendar?”); the Studio now adds a short breath there, topping up what the voice left. Groq and Google mostly pause there already and are left alone; the on-computer voice and ElevenLabs often run on and get the breath. Only the sound is cut, so nothing is voiced again, and existing modules get it too.
 - **Never two of the same character on screen at once.** The player and the video keep only the largest picture of a character, in existing modules too, and the checker sends back a slide designed with two.
 - **A character always stands on the right, looking into the slide.** On the left it had its back to the content. The corner companion moves over in existing modules too, the next time a video is made.

@@ -297,7 +297,11 @@ def _scenes_text(module, ids):
         if s.screen: lines.append(f"The author's description of what should be on screen: {s.screen}")
         if s.note: lines.append(f"Design note: {s.note}")
         if s.images:
-            lines.append("Show these images from the media library: " + ", ".join(s.images))
+            from html2mp4 import media
+            def picture(n):                                                # by its ID, whatever else is in the library: the designer must never have to guess one
+                it = media.get(n)
+                return f"“{n}” (ID `{it['id']}`, {it['kind']}, {it['w']}×{it['h']}, {'transparent background' if it['transparent'] else 'opaque'}" + (", a video clip" if it["format"] in media.VIDEO_FORMATS else "") + ")" if it else f"“{n}” (not in the library: leave it out)"
+            lines.append("Show these images from the media library, each with <img data-asset=\"ID\">: " + ", ".join(picture(n) for n in s.images))
             for name, cue in getattr(s, "image_cues", {}).items():
                 lines.append(f"The image “{name}” must appear exactly when the narrator says “{cue}”: give its element data-cue=\"{cue}\" (and data-c of the narration step that contains those words), so it is hidden until then.")
         for note in getattr(s, "map_notes", []): lines.append(note)
@@ -675,7 +679,7 @@ def _check(module, brand, slides, banned, motion="lively", script_text=None, glo
     page = compose.assemble(module, brand, [(slides[s]["layout"], slides[s]["html"]) for s in ids], "\n".join(slides[s]["css"] for s in ids),
                             motion=motion, project=project)
     for sid, msg in compose.check_detailed(page, module): issues.append(verify.Issue(sid, 0, "narration", "error", msg))
-    issues += _character_issues(module, slides)
+    issues += _character_issues(module, slides) + _picture_issues(module, slides)
     r = verify.inspect(page, module, banned, only=only)
     return page, issues + r["issues"], r["shots"]
 
@@ -691,6 +695,20 @@ def _printed(sentence, slide_words):
     if len(w) < 3: return False
     n = min(4, len(w)); grams = {tuple(slide_words[i:i + n]) for i in range(len(slide_words) - n + 1)}
     return any(tuple(w[i:i + n]) in grams for i in range(len(w) - n + 1))
+
+
+def _picture_issues(module, slides):
+    """A picture the script names (`Image:`) that its slide doesn't show: the slide has to be fixed, not the script."""
+    from html2mp4 import media
+    out = []
+    for sid, sl in zip(slide_ids(module), module.slides):
+        if sid not in slides: continue
+        there = set(media.asset_ids(slides[sid]["html"]))
+        for n in sl.images:
+            it = media.get(n)
+            if it and it["id"] not in there:
+                out.append(verify.Issue(sid, 0, "rule", "error", f"{sid}: the script asks for the picture “{n}”, but the slide doesn't show it. Show it with <img data-asset=\"{it['id']}\" alt=\"…\">" + (f" and data-cue=\"{sl.image_cues[n]}\"" if n in getattr(sl, "image_cues", {}) else "") + "."))
+    return out
 
 
 def _character_issues(module, slides):

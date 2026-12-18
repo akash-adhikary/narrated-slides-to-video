@@ -84,7 +84,7 @@ def test_the_designer_is_told_about_the_library_and_unknown_images_are_caught():
     it = media.add(png(), "Spotter.png"); media.update(it["id"], kind="mascot", description="Our mascot")
     assert "spotter: “Spotter” (mascot" in media.catalog_text() and "Our mascot" in media.catalog_text()
     m = script.parse("Title: T\n## A\nImage: Spotter\nSay: Hello there.\n")
-    assert m.slides[0].images == ["Spotter"] and "Show these images from the media library: Spotter" in design._scenes_text(m, ["s1"])
+    assert m.slides[0].images == ["Spotter"] and "Show these images from the media library, each with <img data-asset=\"ID\">: “Spotter” (ID `spotter`" in design._scenes_text(m, ["s1"])
     slides = {"s1": {"layout": "x", "summary": "x", "html": '<h2 class="t-heading" data-c="0">Hello</h2><img data-asset="ghost" alt="x">', "css": ""}}
     _, issues, _ = design._check(m, config.brand(), slides, [], "calm", None, {})
     assert any("isn't in the media library" in i.message for i in issues)

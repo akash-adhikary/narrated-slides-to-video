@@ -276,3 +276,18 @@ def test_changing_one_slide_sends_and_checks_only_that_slide_and_its_neighbours(
     ids = [f"s{i}" for i in range(1, 11)]
     assert design._with_neighbours(ids, ["s5"]) == ["s4", "s5", "s6"]
     assert design._with_neighbours(ids, ["s1"]) == ["s1", "s2"] and design._with_neighbours(ids, ["s10", "s2"]) == ["s1", "s2", "s3", "s9", "s10"]
+
+
+def test_a_picture_the_script_names_is_given_by_id_and_has_to_be_on_its_slide(monkeypatch):
+    import io
+    from PIL import Image
+    from html2mp4 import media
+    b = io.BytesIO(); Image.new("RGBA", (60, 30), (9, 9, 9, 99)).save(b, "PNG")
+    for k in range(50): media.add(b.getvalue(), f"{k}.png", name=f"Filler {k}")
+    logo = media.add(b.getvalue(), "c.png", name="Canva logo", kind="logo")
+    assert "Canva logo" in media.catalog_text()                                         # the newest are seen, however full the library is
+    m = script.parse("Title: T\n## A\nImage: Canva logo\nSay: One here.\n")
+    assert f"“Canva logo” (ID `{logo['id']}`, logo, 60×30, transparent background)" in design._scenes_text(m, ["s1"])
+    fake = FakeClaude(); monkeypatch.setattr(ai, "structured", fake)
+    r = design.design(m, brand(), polish=False)
+    assert any("asks for the picture “Canva logo”" in x["text"] for x in fake.of("fix")) or any(i.message.startswith("s1: the script asks for the picture") for i in r["issues"])

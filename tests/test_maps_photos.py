@@ -83,7 +83,7 @@ def test_the_designer_gets_the_map_and_the_snapshot_rules(offline, tmp_path, mon
     monkeypatch.setattr(design, "_brand_text", stop)
     with pytest.raises(Stop): design.design(m, {}, glossary={"banned": [], "pronunciations": {}, "approved": []})
     assert seen["images"] == ["Map: Bangalore, India"]
-    assert "Show these images from the media library: Map: Bangalore, India" in design._scenes_text(m, ["s1"]) if hasattr(design, "_scenes_text") else True
+    assert "Show these images from the media library, each with <img data-asset=\"ID\">: “Map: Bangalore, India” (ID" in design._scenes_text(m, ["s1"]) if hasattr(design, "_scenes_text") else True
     rules = design.SYSTEM if hasattr(design, "SYSTEM") else open(design.__file__).read()
     assert "real snapshots" in rules and "never lay one in a rounded glossy card" in rules and "never draw your own pins" in rules
 
