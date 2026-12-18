@@ -836,8 +836,10 @@ def catalog_text(items=None, limit=40):
     """The library as the slide designer and the assistant see it."""
     items = listing() if items is None else items
     if not items: return ""
+    items = [i for i in items if not i.get("action_of")]                          # (a character's action clips go with the character)
     packed, items = [i for i in items if i.get("pack")], [i for i in items if not i.get("pack")]; rows = []
-    for i in items[:limit]:
+    if len(items) > limit: items = items[:limit // 2] + items[-(limit - limit // 2):]       # the first ones (characters, brand) and the newest
+    for i in items:
         bits = [i["kind"], f"{i['w']}×{i['h']}", "transparent background" if i["transparent"] else "opaque",
                 {"talk": "animated: talks while the narrator speaks", "loop": "animated: loops",
                  "character": "animated character: always moving, and talks while the narrator speaks"}.get((i.get("animated") or {}).get("mode"), "")]

@@ -19,13 +19,33 @@ def site(monkeypatch):
             self.send_response(200); self.send_header("Content-Type", kind); self.end_headers(); self.wfile.write(body)
         def log_message(self, *a): pass
     s = http.server.HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=s.serve_forever, daemon=True).start()
-    real = web._public; monkeypatch.setattr(web, "_public", lambda host: None if host == "127.0.0.1" else real(host))   # (this test's own little site is on this computer)
+    real = web._public; monkeypatch.setattr(web, "_public", lambda host: host if host == "127.0.0.1" else real(host))   # (this test's own little site is on this computer)
     yield f"http://127.0.0.1:{s.server_port}"; s.shutdown()
 
 
 def test_nothing_private_is_fetched():
     for url in ("http://127.0.0.1/", "http://localhost:8765/", "http://169.254.169.254/latest/meta-data/", "http://10.1.2.3/", "http://[::1]/", "file:///etc/passwd", "ftp://example.com/", "http://a:b@example.com/"):
         with pytest.raises(web.WebError): web.get(url, 100)
+
+
+def test_the_web_fetches_only_the_address_it_checked(monkeypatch):
+    """A name that resolves to a public address when it is checked, and to this server's own network a moment later, is never connected to the second
+    (from the deployment session's check of the live server)."""
+    import ipaddress
+    answers = iter(["93.184.215.14", "127.0.0.1", "127.0.0.1", "127.0.0.1"]); asked = []
+    monkeypatch.setattr(web.socket, "getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", (next(answers), 0))])
+    monkeypatch.setattr(web.socket, "create_connection", lambda addr, *a, **k: asked.append(addr[0]) or (_ for _ in ()).throw(OSError("stop")))
+    with pytest.raises(web.WebError): web.get("http://rebind.example/x.png", 1000)
+    assert all(ipaddress.ip_address(a).is_global for a in asked)                               # only ever an address that was checked: here it refuses before connecting
+
+
+def test_a_library_file_opened_by_itself_cannot_run_a_script():
+    from fastapi.testclient import TestClient
+    from html2mp4 import studio
+    it = media.add(b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>', "a.svg", name="Square")
+    for kind in ("file", "preview"):
+        h = TestClient(studio.app).get(f"/api/media/{it['id']}/{kind}").headers
+        assert h["content-security-policy"].startswith("sandbox; default-src 'none'") and h["x-content-type-options"] == "nosniff"
 
 
 def test_a_redirect_to_a_private_address_is_refused(site):
