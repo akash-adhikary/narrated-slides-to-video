@@ -35,6 +35,7 @@ All notable changes to this project are documented here. The format follows
 - **`Voice: Spotter = same, pitch +2, pace 1.1`** changes a character's own voice a little. The assistant uses it, instead of swapping the voice for another one.
 
 ### Fixed
+- **A line breathes at its own punctuation.** Voices hardly stop at an “!”, “?” or “:” inside a line (“Hey you! Interview on the calendar?”); the Studio now adds a short breath there, topping up what the voice left. Only the sound is cut, so nothing is voiced again, and existing modules get it too.
 - **Never two of the same character on screen at once.** The player and the video keep only the largest picture of a character, in existing modules too, and the checker sends back a slide designed with two.
 - **A character always stands on the right, looking into the slide.** On the left it had its back to the content. The corner companion moves over in existing modules too, the next time a video is made.
 - **The camera never freezes on a shot:** it drifts slowly while it is looked at, and is back on the whole slide after about five seconds, however long the sentence.

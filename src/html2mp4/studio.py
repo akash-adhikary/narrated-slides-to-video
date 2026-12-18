@@ -1839,7 +1839,7 @@ def narration_saved(files): return all(f.exists() and f.with_suffix(".json").exi
 
 def narration_cuts(scenes, files, times, pron):
     """Where the player holds a sentence for a pause written inside it: [[ [[seconds into the clip, pause], ...] per sentence ] per slide]."""
-    audio = [[cli.sf.read(f, dtype="float32")[0] if cli.delivery_of(sc, ci).get("at") else None for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
+    audio = [[cli.sf.read(f, dtype="float32")[0] if cli.pauses(sc, ci) else None for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
     cuts = cli.sentence_cuts(scenes, audio, times, pron)
     return [[[[at, secs] for at, secs, _ in cuts.get((si, ci), ())] for ci in range(len(row))] for si, row in enumerate(files)]
 

@@ -92,8 +92,8 @@ def timeline(module, only=None):
     cuts = {}
     for si, sc in enumerate(scenes):                                         # pauses inside a line: cut in proportion to the words before them
         for ci, text in enumerate(sc["chunks"]):
-            at = cli.delivery_of(sc, ci).get("at")
-            if at: cuts[(si, ci)] = [(len(audio[si][ci]) / cli.TTS_SR * k / max(1, len(text.split())), s, k) for k, s in at]
+            at = cli.pauses(sc, ci)                                          # (a breath is mostly what the voice leaves anyway: half of it, as an estimate)
+            if at: cuts[(si, ci)] = [(len(audio[si][ci]) / cli.TTS_SR * k / max(1, len(text.split())), s * (.5 if b else 1), k) for k, s, b in at]
     acts = []; events, clips, total = cli.build_timeline(scenes, audio, [{} for _ in scenes], config.hold_seconds(), acts_out=acts, cuts=cuts)
     rows = []
     for k, (t, a, text, who) in enumerate(clips): rows.append((t, 1, f"{who or 'narrator'} says “{text}” (until {t + len(a) / cli.TTS_SR:.1f})", None))

@@ -56,7 +56,7 @@ def test_what_is_in_front_of_the_person_goes_with_the_message(helper):
     def call(system, content, schema, **k): seen.update(k); return {"reply": "ok", "script": None, "edits": [], "summary": [], "visual_requests": [], "suggestions": [], "image_ops": []}, types.SimpleNamespace(input_tokens=1, output_tokens=1)
     chat.turn([{"role": "user", "content": "this is too small"}], S, True, {}, call=call, helper=helper, viewing={"slide": "s1", "step": 1})
     blocks = seen["messages"][-1]["content"]
-    assert "in front of them" in blocks[0]["text"] and any(b["type"] == "image" for b in blocks) and [t["name"] for t in seen["tools"]] == ["look_at_slide", "check_timing"]
+    assert "in front of them" in blocks[0]["text"] and any(b["type"] == "image" for b in blocks) and [t["name"] for t in seen["tools"]][:2] == ["look_at_slide", "check_timing"] and "web_search" in [t["name"] for t in seen["tools"]]
 
 
 def test_a_change_that_is_not_there_yet_gets_one_more_go(tmp_path, monkeypatch):

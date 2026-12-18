@@ -39,7 +39,7 @@ def structured(system, content, schema, effort="medium", max_tokens=32000, on_te
         for left in range(rounds or TOOL_ROUNDS, -1, -1):
             msg = _request(system, msgs, schema, effort, max_tokens, on_text, on_thinking, {"tools": tools, "tool_choice": {"type": "auto" if left else "none"}})
             total = _add(total, msg.usage); calls = [b for b in msg.content if b.type == "tool_use"]
-            if msg.stop_reason == "pause_turn":                                    # a long web search: send it back as it is, and it carries on
+            if getattr(msg, "stop_reason", None) == "pause_turn":                                    # a long web search: send it back as it is, and it carries on
                 msgs += [{"role": "assistant", "content": msg.content}]; continue
             if not calls: return _answer(msg), total
             results = []
