@@ -78,7 +78,7 @@ def find(page):
         if not src or src.startswith("data:") or len(out) >= 60: return
         full = urllib.parse.urljoin(final, src)
         if full in seen:                                                         # the same picture again: its own description beats "the page's preview picture"
-            x = next(x for x in out if x["url"] == full); x["alt"] = html.unescape(alt)[:120] or x["alt"]; x["w"], x["h"] = int(w or 0) or x["w"], int(h or 0) or x["h"]; return
+            x = next(x for x in out if x["url"] == full); x["alt"] = (html.unescape(alt)[:120] or x["alt"]) if x["alt"] in ("", "the page's preview picture") else x["alt"]; x["w"], x["h"] = max(int(w or 0), x["w"]), max(int(h or 0), x["h"]); return
         if not full.startswith(("http://", "https://")): return
         seen.add(full); out.append({"url": full, "kind": what + (" (a logo, by its name)" if re.search(r"logo", urllib.parse.urlsplit(full).path, re.I) else ""), "alt": html.unescape(alt)[:120], "w": int(w or 0), "h": int(h or 0)})
     attr = lambda tag, n: (re.search(rf'\s{n}\s*=\s*"([^"]*)"', tag) or re.search(rf"\s{n}\s*=\s*'([^']*)'", tag) or [None, ""])[1]
