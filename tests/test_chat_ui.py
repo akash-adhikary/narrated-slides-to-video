@@ -11,7 +11,7 @@ DRAFT = "Title: Onboarding Basics\nSubtitle: Week one\nSay: Welcome aboard.\n\n#
 class U: input_tokens, output_tokens = 2000, 400
 
 
-def fake(system, content, schema, effort="low", max_tokens=0, on_text=None, on_thinking=None, messages=None, tools=None, run_tool=None):
+def fake(system, content, schema, effort="low", max_tokens=0, on_text=None, on_thinking=None, messages=None, tools=None, run_tool=None, rounds=None):
     last = messages[-1]["content"]; last = last if isinstance(last, str) else last[-1]["text"]            # (pictures of the slide may come first)
     if "boom" in last: raise ai.AIError("Anthropic's rate limit was reached. Wait a minute and try again.")
     said, has_slides = last.split("The person says:")[-1], "\n## " in last           # a new module's script is only its title line

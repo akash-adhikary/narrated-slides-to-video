@@ -1129,16 +1129,17 @@ def run_image_ops(job, ops):
 
 def run_chat(job, body, designed, slides, module=None):
     turn = {"at": time.time(), "said": str(body.messages[-1].get("content", "")), "script": body.script, "pictures": body.attachments}
-    helper = None
+    helper = None; res_media = []
     try:
         p = projects.get(body.project_id) if body.project_id and designed else None
         helper = look.Helper(body.script, projects.version_html(p["id"], p["current"]) if p else None, p["script"] if p else None,
                              on_stage=lambda st: job.update(stage=st)) if body.script.strip() else None
-        res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module, helper=helper, viewing=body.viewing, documents=documents.for_assistant(body.documents),
+        res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), on_web=lambda items: res_media.extend(items), module=module, helper=helper, viewing=body.viewing, documents=documents.for_assistant(body.documents),
                         library=media.catalog_text(), images=chat_images(body), on_stage=lambda st: job.update(stage="Writing the changes into your script…", writing=True))
+        if res_media: res["media"] = [{"op": "web", "item": media_view(it)} for it in res_media]
         if res.get("image_ops"):
             job.update(reply=res["reply"], stage="Editing images…")
-            res["media"], c = run_image_ops(job, res["image_ops"]); res["cost"] = round(res["cost"] + c, 4)
+            done, c = run_image_ops(job, res["image_ops"]); res["media"] = res.get("media", []) + done; res["cost"] = round(res["cost"] + c, 4)
         if p and (res.get("script") or res.get("visual_requests")):           # what pressing Apply will really redesign, whatever the reply says
             try: res["redesigns"] = redesigned_by(p["script"], res.get("script") or body.script, res.get("visual_requests") or [])
             except script.ScriptError: pass

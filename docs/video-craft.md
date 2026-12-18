@@ -95,6 +95,17 @@ Both are under **Slides** in the review, for the slide that is showing.
 - **Lock** keeps a slide exactly as it is. A script edit, a request or an improvement that would redesign a locked slide is refused and says which
   slide, so nothing is half done. Unlock it to change it.
 
+## Pictures from the web
+
+Ask the assistant: "find the official logo of Acme and put it on the customers slide", "a photo of downtown Mountain View", "the chart from this page:
+https://…". It searches the web, reads the pages, looks at the pictures it finds, keeps the best one in your media library and adds it to the script.
+
+- Every picture it keeps records where it came from (in its description), so you can credit it or check you may use it. Logos and photos belong to someone.
+- It finds logos drawn inside a web page as well as picture files: those stay sharp at any size.
+- Clips: only a direct MP4 or WebM file. YouTube and similar can't be downloaded; it says so.
+- It never fetches anything on a private network, so it can't be used to reach this computer or the server's own systems.
+- Cost: a search is a cent, and a message that uses the web is usually $0.20 to $0.40 in all.
+
 ## Illustrations
 
 **Settings > Media library > Draw an illustration**: say what to draw ("a shield with a tick, for trust") and Claude draws it in your brand's colours,

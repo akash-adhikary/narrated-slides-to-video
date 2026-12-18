@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **The assistant can use the web.** Ask it for a picture, a logo, a short clip or a fact, and it searches, reads pages, looks at the pictures it finds and keeps the right one in your media library, with where it came from. It finds logos drawn in a page (the sharp kind) as well as pictures, and says what it kept and where from. Nothing on a private network is fetched. A web search costs a cent; a message that uses the web usually $0.20 to $0.40 in all.
 - **Make a copy** of a module (Write > Your modules): its script, slides and every version, to try something without touching the original.
 - **Your modules** shows the newest six, with **View more** and a search by name or title.
 - **`Presenter: Spotter`** at the top of a script makes a character the host of the whole video: large in the bottom-right corner of every slide (`small`, `medium`, `large`), talking on its lines and reacting to each slide's mood, with its laugh, its thinking face or a nod. Nothing waits for a reaction.
