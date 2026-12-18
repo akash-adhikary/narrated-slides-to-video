@@ -24,20 +24,23 @@ def client(timeout=600):
         raise AIError("No Anthropic API key is set. Add one in Settings.")
 
 
-def structured(system, content, schema, effort="medium", max_tokens=32000, on_text=None, on_thinking=None, messages=None, tools=None, run_tool=None):
+def structured(system, content, schema, effort="medium", max_tokens=32000, on_text=None, on_thinking=None, messages=None, tools=None, run_tool=None, rounds=None):
     """One request whose answer must match `schema`. Returns (data, usage).
 
     `on_text(text_so_far)` is called as the answer streams in, and `on_thinking(summary_so_far)` as Claude's thinking summary does
     (the summary is what Anthropic exposes of its reasoning; it is billed the same whether or not it is shown).
     `messages` replaces `content` for a multi-turn conversation. With `tools`, Claude may call them before it answers: each call goes to
-    `run_tool(name, input)`, which returns (content, is_error); the usage returned is the sum of every request."""
+    `run_tool(name, input)`, which returns (content, is_error); the usage returned is the sum of every request. Tools Anthropic runs itself (web search
+    and web fetch) need nothing here: their results are already in Claude's answer, and a turn they pause is simply carried on."""
     if tools:
         msgs, total = list(messages or [{"role": "user", "content": content}]), None
         last = msgs[-1]["content"]; last = [{"type": "text", "text": last}] if isinstance(last, str) else list(last)
         msgs[-1] = {**msgs[-1], "content": [*last[:-1], {**last[-1], "cache_control": {"type": "ephemeral"}}]}                  # the rounds after the first reuse it
-        for left in range(TOOL_ROUNDS, -1, -1):
+        for left in range(rounds or TOOL_ROUNDS, -1, -1):
             msg = _request(system, msgs, schema, effort, max_tokens, on_text, on_thinking, {"tools": tools, "tool_choice": {"type": "auto" if left else "none"}})
             total = _add(total, msg.usage); calls = [b for b in msg.content if b.type == "tool_use"]
+            if getattr(msg, "stop_reason", None) == "pause_turn":                                    # a long web search: send it back as it is, and it carries on
+                msgs += [{"role": "assistant", "content": msg.content}]; continue
             if not calls: return _answer(msg), total
             results = []
             for b in calls:
@@ -54,7 +57,14 @@ TOOL_ROUNDS = 6
 def _add(a, b):
     import types
     keys = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-    return types.SimpleNamespace(**{k: (getattr(a, k, 0) or 0) + (getattr(b, k, 0) or 0) for k in keys})
+    out = types.SimpleNamespace(**{k: (getattr(a, k, 0) or 0) + (getattr(b, k, 0) or 0) for k in keys}); out.searches = searches(a) + searches(b); return out
+
+
+def searches(usage):
+    """Web searches a request made (they cost extra: $10 for 1,000)."""
+    if usage is None: return 0
+    if hasattr(usage, "searches"): return usage.searches
+    s = getattr(usage, "server_tool_use", None); return int(getattr(s, "web_search_requests", 0) or 0) if s else 0
 
 
 def _answer(msg):
@@ -107,4 +117,4 @@ def _request(system, messages, schema, effort, max_tokens, on_text=None, on_thin
 def cost(usage):
     """Approximate US$ for one call at Claude Opus 5.5 list prices ($4 in / $20 out per million tokens; cache reads $0.20)."""
     return (usage.input_tokens * 4 + (getattr(usage, "cache_creation_input_tokens", 0) or 0) * 5
-            + (getattr(usage, "cache_read_input_tokens", 0) or 0) * 0.2 + usage.output_tokens * 20) / 1e6
+            + (getattr(usage, "cache_read_input_tokens", 0) or 0) * 0.2 + usage.output_tokens * 20) / 1e6 + searches(usage) * 0.01

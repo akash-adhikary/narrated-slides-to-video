@@ -83,8 +83,8 @@ def pacing(module, page=None):
             for w in ws: ts.append([w, round(secs * at / letters, 2)]); at += len(w) + 1
             row.append(cli.np.zeros(n, "float32")); said.append(ts)
         audio.append(row); words.append(said)
-    cuts = {(si, ci): [(len(audio[si][ci]) / cli.TTS_SR * k / max(1, len(t.split())), s, k) for k, s in cli.delivery_of(sc, ci).get("at")]
-            for si, sc in enumerate(scenes) for ci, t in enumerate(sc["chunks"]) if cli.delivery_of(sc, ci).get("at")}
+    cuts = {(si, ci): [(len(audio[si][ci]) / cli.TTS_SR * k / max(1, len(t.split())), s, k) for k, s, _ in cli.pauses(sc, ci)]
+            for si, sc in enumerate(scenes) for ci, t in enumerate(sc["chunks"]) if cli.pauses(sc, ci)}
     events, clips, total = cli.build_timeline(scenes, audio, [{} for _ in scenes], config.hold_seconds(), cuts=cuts)
     return scenes, events, clips, words, total
 

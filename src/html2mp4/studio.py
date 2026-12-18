@@ -1293,16 +1293,17 @@ def run_image_ops(job, ops):
 
 def run_chat(job, body, designed, slides, module=None):
     turn = {"at": time.time(), "said": str(body.messages[-1].get("content", "")), "script": body.script, "pictures": body.attachments}
-    helper = None
+    helper = None; res_media = []
     try:
         p = projects.get(body.project_id) if body.project_id and designed else None
         helper = look.Helper(body.script, projects.version_html(p["id"], p["current"]) if p else None, p["script"] if p else None,
                              on_stage=lambda st: job.update(stage=st)) if body.script.strip() else None
-        res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), module=module, helper=helper, viewing=body.viewing, documents=documents.for_assistant(body.documents),
+        res = chat.turn(body.messages, body.script, designed, slides, on_reply=lambda t: job.update(reply=t), on_web=lambda items: res_media.extend(items), module=module, helper=helper, viewing=body.viewing, documents=documents.for_assistant(body.documents),
                         library=media.catalog_text(), images=chat_images(body), on_stage=lambda st: job.update(stage="Writing the changes into your script…", writing=True))
+        if res_media: res["media"] = [{"op": "web", "item": media_view(it)} for it in res_media]
         if res.get("image_ops"):
             job.update(reply=res["reply"], stage="Editing images…")
-            res["media"], c = run_image_ops(job, res["image_ops"]); res["cost"] = round(res["cost"] + c, 4)
+            done, c = run_image_ops(job, res["image_ops"]); res["media"] = res.get("media", []) + done; res["cost"] = round(res["cost"] + c, 4)
         if p and (res.get("script") or res.get("visual_requests")):           # what pressing Apply will really redesign, whatever the reply says
             try: res["redesigns"] = redesigned_by(p["script"], res.get("script") or body.script, res.get("visual_requests") or [])
             except script.ScriptError: pass
@@ -1831,10 +1832,14 @@ def import_character(file: UploadFile = File(...)):
     return {"item": media_view(it), "notes": notes}
 
 
+FILE_SAFETY = {"Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; media-src 'self'",
+               "X-Content-Type-Options": "nosniff"}      # a library file opened by itself (an SVG from the web, say) can never run a script as the person
+
+
 @app.get("/api/media/{iid}/file")
 def media_file(iid: str):
     it = _item(iid)
-    return FileResponse(media.path(it), media_type=media.MIME[it["format"]], headers={"Cache-Control": "no-store"})
+    return FileResponse(media.path(it), media_type=media.MIME[it["format"]], headers={"Cache-Control": "no-store", **FILE_SAFETY})
 
 
 @app.get("/api/media/{iid}/preview")
@@ -1843,7 +1848,7 @@ def media_preview(iid: str):
     it = _item(iid)
     try: data, mime = media.preview(it, 480 if not it.get("animated") else 420)    # a clip's still is its poster frame
     except media.MediaError as e: raise HTTPException(400, str(e))
-    return Response(data, media_type=mime, headers={"Cache-Control": "no-store"})
+    return Response(data, media_type=mime, headers={"Cache-Control": "no-store", **FILE_SAFETY})
 
 
 @app.get("/api/media/{iid}/download")
@@ -2002,7 +2007,7 @@ def narration_saved(files): return all(f.exists() and f.with_suffix(".json").exi
 
 def narration_cuts(scenes, files, times, pron):
     """Where the player holds a sentence for a pause written inside it: [[ [[seconds into the clip, pause], ...] per sentence ] per slide]."""
-    audio = [[cli.sf.read(f, dtype="float32")[0] if cli.delivery_of(sc, ci).get("at") else None for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
+    audio = [[cli.sf.read(f, dtype="float32")[0] if cli.pauses(sc, ci) else None for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
     cuts = cli.sentence_cuts(scenes, audio, times, pron)
     return [[[[at, secs] for at, secs, _ in cuts.get((si, ci), ())] for ci in range(len(row))] for si, row in enumerate(files)]
 

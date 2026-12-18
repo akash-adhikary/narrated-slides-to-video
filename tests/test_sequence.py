@@ -136,3 +136,26 @@ def test_what_applying_redesigns_is_worked_out_from_the_script():
     assert studio.redesigned_by(a, a.replace("Show now: the map\nSay: Two.", "Say: Two.\nShow now: the map"), []) == []      # moved: free
     assert studio.redesigned_by(a, a.replace("Say: Three.", "Say: Three.\nShow now: a quote"), []) == ["s2"]                 # a new name isn't
     assert studio.redesigned_by(a, a, [{"slides": ["s1"], "request": "x"}]) == ["s1"] and studio.redesigned_by(a, a, [{"slides": [], "request": "x"}]) is None
+
+
+def test_a_line_breathes_at_its_own_punctuation_without_being_voiced_again():
+    """“Hey you! Interview on the calendar?” A reader stops at the “!”; a voice hardly does. The sound gets the breath; the words sent to the voice don't change."""
+    from html2mp4 import cli
+    import numpy as np
+    assert cli.breaths("Hey you! Interview on the calendar? Thought so.") == [(2, 0.45, True), (6, 0.45, True)]
+    assert cli.breaths("Step one: know the role, e.g. the job. At 3:30 it was 2.5 times.") == [(2, 0.32, True), (8, 0.4, True)]
+    sc = {"chunks": ["Hey you! Interview on the calendar? Thought so."], "delivery": {0: {"at": [(6, 0.6)]}}}
+    assert cli.pauses(sc, 0) == [(2, 0.45, True), (6, 0.6, False)] and cli.voiced(sc, 0, "af_heart") == sc["chunks"][0].replace("Thought", cli.PART + "Thought")
+    sr = cli.TTS_SR; a = np.concatenate([np.full(int(sr * .4), .3, "float32"), np.zeros(int(sr * .02), "float32"), np.full(int(sr * .5), .3, "float32"), np.zeros(int(sr * .3), "float32"), np.full(int(sr * .4), .3, "float32")])
+    words = [["hey", 0], ["you", .2], ["interview", .42], ["on", .6], ["the", .7], ["calendar", .8], ["thought", 1.22], ["so", 1.4]]
+    got = cli.pause_cuts(sc["chunks"][0], cli.pauses(sc, 0), a, words)
+    assert [k for *_, k in got] == [2, 6] and 0.38 < got[0][1] <= 0.45 and got[1][1] == 0.6           # topped up where the voice ran on; a written pause is kept as it is
+
+
+def test_a_breath_never_doubles_a_pause_the_voice_already_made_near_it():
+    """Word times can run early (Groq's do): a pause the voice made just after where they say must still be found, and nothing added."""
+    from html2mp4 import cli
+    import numpy as np
+    sr = cli.TTS_SR; a = np.concatenate([np.full(int(sr * .6), .3, "float32"), np.zeros(int(sr * .4), "float32"), np.full(int(sr * .6), .3, "float32")])
+    text = "Hey you! Interview now."; words = [["hey", 0], ["you", .3], ["interview", .6], ["now", 1.3]]      # (interview really starts at 1.0)
+    assert cli.pause_cuts(text, cli.pauses({"chunks": [text]}, 0), a, words) == []

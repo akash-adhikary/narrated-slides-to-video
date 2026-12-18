@@ -762,6 +762,31 @@ def _acts_before(sc, ci, present, si):
 def delivery_of(sc, ci): return (sc.get("delivery") or {}).get(ci) or {}
 
 
+# Inside a line, a voice hardly stops at "!", "?" or ":" ("Hey you! Interview on the calendar?"), though a person reading it would. So after each of
+# these, the line gets a short breath of its own: what the voice already left there is topped up to this much (seconds). Only the sound is cut: the
+# words sent to the voice don't change, so nothing is voiced again. A [pause] written at the same place is used instead.
+BREATHS = (("!", 0.45), ("?", 0.45), ("…", 0.45), ("...", 0.45), (".", 0.4), (":", 0.32), (";", 0.3), ("—", 0.3), ("–", 0.3))
+NOT_ENDS = {a.lower() for a in __import__("html2mp4.script", fromlist=["x"]).ABBREVIATIONS}
+
+
+def breaths(text):
+    """[(words said before it, seconds, True)] for the punctuation inside a line that a reader would stop at."""
+    words, out = text.split(), []
+    for k, w in enumerate(words[:-1], 1):
+        bare = re.sub(r"[\"”’')\]]+$", "", w)
+        if bare.lower() in NOT_ENDS or re.fullmatch(r"[\d.,:]+", bare): continue                    # "e.g.", "3:30", "2.5"
+        secs = next((s for p, s in BREATHS if bare.endswith(p)), 0)
+        if secs: out.append((k, secs, True))
+    return out
+
+
+def pauses(sc, ci):
+    """The pauses inside sentence `ci`: the ones written in the script, and a breath at each stop that has none ((words before it, seconds, a breath?))."""
+    written = [(k, s, False) for k, s in delivery_of(sc, ci).get("at") or ()]
+    taken = {k for k, *_ in written}
+    return sorted(written + [b for b in breaths(sc["chunks"][ci]) if b[0] not in taken])
+
+
 def gap_after(sc, ci):
     """The silence after sentence `ci` of a scene. It follows the writing, like a person reading aloud: longer after a question, a
     trailing thought or an exclamation. A [pause] in the script sets its own length. (The page's player uses the same rule.)"""
@@ -793,7 +818,7 @@ def pause_cuts(text, at, a, words, pronounce=None):
         while j < len(quiet) and quiet[j]: j += 1
         if j > i: runs.append((i * 0.01, j * 0.01))
         i = j + 1
-    for k, secs in at:
+    for k, secs, *breath in at:
         if not 0 < k < len(shown) or not secs: continue
         want = letters(" ".join(shown[:k])) / max(1, total)
         n, guess = 0, want * dur
@@ -801,9 +826,18 @@ def pause_cuts(text, at, a, words, pronounce=None):
             if n >= want * said - 0.5: guess = t; break
             n += len(w); start = t                                     # when the word before the pause starts
         low = max(start, out[-1][0] if out else 0) + 0.05
+        if breath and breath[0]:                                               # a breath: the voice may have paused already, a little either side of where
+            ahead = next((t for w, t in words if t > guess + 0.05), dur)         # the word times say (they can run early or late)
+            own = [(e - s, (s + e) / 2) for s, e in runs if e - s >= 0.03 and s < ahead and e > start + 0.05 and (s + e) / 2 > low and e < dur - 0.05]
+            if own and max(own)[0] >= secs - 0.08: continue                     # it did: nothing to add
+            if own: secs = round(secs - max(own)[0], 3); out.append((round(max(own)[1], 3), secs, k)); continue      # it nearly did: lengthen that pause
         near = [(min(e - s, 0.5) - 1.5 * max(0, s - guess, guess - e), (s + e) / 2) for s, e in runs
-                if max(0, s - guess, guess - e) < 0.6 and e - s >= 0.03 and (s + e) / 2 > low and e < dur - 0.05]
-        if near: cut = max(near)[1]
+                if max(0, s - guess, guess - e) < (0.15 if breath and breath[0] else 0.6) and e - s >= 0.03 and (s + e) / 2 > low and e < dur - 0.05]      # (a breath stays between its own two words)
+        if near:
+            best = max(near); cut = best[1]
+            if breath and breath[0]:                                           # a breath tops up what the voice left: it never doubles a real pause
+                gap = next(e - s for s, e in runs if (s + e) / 2 == cut); secs = round(secs - gap, 3)
+                if secs < 0.08: continue
         else:                                                          # no silence there: the quietest moment just before the word
             lo, hi = int(max(low, guess - 0.15) * 100), int(min(dur - 0.05, guess + 0.05) * 100)
             if hi <= lo: continue
@@ -814,8 +848,8 @@ def pause_cuts(text, at, a, words, pronounce=None):
 
 def sentence_cuts(scenes, audio, times, pronounce=None):
     """pause_cuts for every sentence that has a pause inside it: {(scene, sentence): [...]}"""
-    return {(si, ci): pause_cuts(text, delivery_of(sc, ci)["at"], audio[si][ci], ((times or [[]] * len(scenes))[si] or [[]] * len(sc["chunks"]))[ci], pronounce)
-            for si, sc in enumerate(scenes) for ci, text in enumerate(sc["chunks"]) if delivery_of(sc, ci).get("at")}
+    return {(si, ci): pause_cuts(text, pauses(sc, ci), audio[si][ci], ((times or [[]] * len(scenes))[si] or [[]] * len(sc["chunks"]))[ci], pronounce)
+            for si, sc in enumerate(scenes) for ci, text in enumerate(sc["chunks"]) if pauses(sc, ci)}
 
 
 def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, cuts=None):

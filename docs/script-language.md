@@ -140,6 +140,7 @@ redesigns a slide.
 
 | Marker | Effect |
 | --- | --- |
+| (nothing) | After `!` `?` `.` `:` `;` `—` inside a line, the Studio adds a short breath by itself (about half a second after `!` and `?`, a third after `:`), topping up what the voice leaves there. Write `[pause 0s]` there to stop it. |
 | `[pause]` | One second of silence, exactly where it is written: before a line, after it, or inside it (`Ready? [pause] Here we go.`). |
 | `[pause 2s]`, `[pause 0.5s]` | A silence of that length (up to 10 seconds). |
 | `[beat]`, `[short pause]` | About 0.6 seconds. |

@@ -302,3 +302,34 @@ def test_characters_are_recognised_from_their_owners_library_wherever_a_page_is_
     assert alice.get(f"/api/projects/{pid}/watch").status_code == 200 and mark in seen[0]
     up = alice.post(f"/api/projects/{pid}/to-video", json={}, headers=H).json()["upload_id"]
     assert any(mark in f.read_text() for f in (root / "users" / str(people["alice"][1]["id"]) / "uploads" / up).glob("*.html"))
+
+
+def test_the_web_fetches_only_the_address_it_checked(monkeypatch):
+    """A name that resolves to a public address when checked and to this server's own network a moment later is never connected to the second."""
+    from html2mp4 import web
+    answers = iter(["93.184.215.14", "127.0.0.1", "127.0.0.1", "127.0.0.1"]); asked = []
+    monkeypatch.setattr(web.socket, "getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", (next(answers), 0))])
+    monkeypatch.setattr(web.socket, "create_connection", lambda addr, *a, **k: asked.append(addr[0]) or (_ for _ in ()).throw(OSError("stop")))
+    with pytest.raises(web.WebError): web.get("http://rebind.example/x.png", 1000)
+    import ipaddress; assert all(ipaddress.ip_address(a).is_global for a in asked)           # only ever a checked public address, never the name looked up again
+    for bad in ("http://127.0.0.1:8765/api/health", "http://169.254.169.254/latest/meta-data/", "http://10.0.0.5/", "http://172.17.0.1/", "http://[::1]/", "http://user:pw@example.com/", "file:///etc/passwd"):
+        monkeypatch.setattr(web.socket, "getaddrinfo", socket_getaddrinfo)
+        with pytest.raises(web.WebError): web.get(bad, 1000)
+
+
+import socket as _socket
+socket_getaddrinfo = _socket.getaddrinfo
+
+
+def test_a_web_picture_is_kept_in_the_persons_own_library_and_its_file_cannot_run_scripts(two, monkeypatch):
+    from html2mp4 import web
+    (people, root) = two; alice, bob = people["alice"][0], people["bob"][0]
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>alert(1)</script><rect width="10" height="10"/></svg>'
+    monkeypatch.setattr(web, "get", lambda url, limit: (svg, "image/svg+xml", url))
+    with workspace.using(workspace.for_user(people["alice"][1])), pytest.raises(web.WebError): web.keep("https://example.com/bad.svg", "Bad", "logo")       # a script: refused
+    svg = svg.replace(b"<script>alert(1)</script>", b"")
+    with workspace.using(workspace.for_user(people["alice"][1])): it = web.keep("https://example.com/logo.svg", "Example logo", "logo", "https://example.com/")
+    assert (root / "users" / str(people["alice"][1]["id"]) / "media" / it["file"]).exists() and bob.get("/api/media").json()["items"] == []
+    r = alice.get(f"/api/media/{it['id']}/file"); assert r.status_code == 200 and "sandbox" in r.headers["content-security-policy"] and r.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in alice.get(f"/api/media/{it['id']}/preview").headers.get("content-security-policy", "")
+    assert bob.get(f"/api/media/{it['id']}/file").status_code == 404

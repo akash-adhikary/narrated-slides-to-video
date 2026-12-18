@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **The assistant can use the web.** Ask it for a picture, a logo, a short clip or a fact, and it searches, reads pages, looks at the pictures it finds and keeps the right one in your media library, with where it came from. It finds logos drawn in a page (the sharp kind) as well as pictures, and says what it kept and where from. Nothing on a private network is fetched. A web search costs a cent; a message that uses the web usually $0.20 to $0.40 in all.
 - **Make a copy** of a module (Write > Your modules): its script, slides and every version, to try something without touching the original.
 - **Your modules** shows the newest six, with **View more** and a search by name or title.
 - **`Presenter: Spotter`** at the top of a script makes a character the host of the whole video: large in the bottom-right corner of every slide (`small`, `medium`, `large`), talking on its lines and reacting to each slide's mood, with its laugh, its thinking face or a nod. Nothing waits for a reaction.
@@ -34,6 +35,7 @@ All notable changes to this project are documented here. The format follows
 - **`Voice: Spotter = same, pitch +2, pace 1.1`** changes a character's own voice a little. The assistant uses it, instead of swapping the voice for another one.
 
 ### Fixed
+- **A line breathes at its own punctuation.** Voices hardly stop at an “!”, “?” or “:” inside a line (“Hey you! Interview on the calendar?”); the Studio now adds a short breath there, topping up what the voice left. Groq and Google mostly pause there already and are left alone; the on-computer voice and ElevenLabs often run on and get the breath. Only the sound is cut, so nothing is voiced again, and existing modules get it too.
 - **Never two of the same character on screen at once.** The player and the video keep only the largest picture of a character, in existing modules too, and the checker sends back a slide designed with two.
 - **A character always stands on the right, looking into the slide.** On the left it had its back to the content. The corner companion moves over in existing modules too, the next time a video is made.
 - **The camera never freezes on a shot:** it drifts slowly while it is looked at, and is back on the whole slide after about five seconds, however long the sentence.
