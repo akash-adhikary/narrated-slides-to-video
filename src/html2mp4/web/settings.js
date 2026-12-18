@@ -6,13 +6,20 @@ const PRESETS = {
 const settings = {brand: null, saveTimer: null};
 
 /* ---------- API key ---------- */
+function savedKey(k){                       // a key's status in the hosted Studio, where nothing of the team's keys is shown
+  if(k.source === "yours") return `Your own key <code>${esc(k.masked)}</code> · used only for your work`;
+  if(k.source === "team") return "Using the team's key, which is never shown. Paste your own below to use that instead, for your work only.";
+  if(k.source === "settings" && !k.masked) return "A team key is saved. It's never shown, even here.";
+  if(k.source === "environment" && !k.masked) return "Set on the server. It's never shown.";
+  return "";
+}
 function showKey(k){
   const el = $("#keyStatus");
   el.className = "key-status" + (k.set ? " ok" : "");
   el.innerHTML = !k.set ? "No key yet. Paste one below to design slides from scripts."
-    : k.source === "settings" ? `Saved key <code>${esc(k.masked)}</code>`
-    : `Using <code>ANTHROPIC_API_KEY</code> from this computer's environment (<code>${esc(k.masked)}</code>). A key saved here takes priority.`;
-  $("#keyRemove").hidden = !(k.set && k.source === "settings");
+    : savedKey(k) || (k.source === "settings" ? `Saved key <code>${esc(k.masked)}</code>`
+    : `Using <code>ANTHROPIC_API_KEY</code> from this computer's environment (<code>${esc(k.masked)}</code>). A key saved here takes priority.`);
+  $("#keyRemove").hidden = !(k.set && ["settings", "yours"].includes(k.source));
 }
 $("#keyForm").addEventListener("submit", async e => {
   e.preventDefault();
@@ -276,9 +283,9 @@ function showVoice(v){
   const k = v.elevenlabs_key, el = $("#elKeyStatus");
   el.className = "key-status" + (k.set ? " ok" : "");
   el.innerHTML = !k.set ? "No ElevenLabs key yet. Paste one below for the most natural voices. Until then the voice on this computer is used."
-    : k.source === "settings" ? `Saved key <code>${esc(k.masked)}</code>`
-    : `Using <code>ELEVENLABS_API_KEY</code> from this computer's environment (<code>${esc(k.masked)}</code>).`;
-  $("#elKeyRemove").hidden = !(k.set && k.source === "settings");
+    : savedKey(k) || (k.source === "settings" ? `Saved key <code>${esc(k.masked)}</code>`
+    : `Using <code>ELEVENLABS_API_KEY</code> from this computer's environment (<code>${esc(k.masked)}</code>).`);
+  $("#elKeyRemove").hidden = !(k.set && ["settings", "yours"].includes(k.source));
   $("#elKeyTest").hidden = !k.set;
   const sel = $("#nvSelect"); sel.innerHTML = "";
   const groups = {};
@@ -302,9 +309,9 @@ function showVoice(v){
   const g = v.google_key, gs = $("#ggKeyStatus");
   gs.className = "key-status" + (g.set ? " ok" : "");
   gs.innerHTML = !g.set ? "No Google key yet. Paste one below to use Google's Gemini voices."
-    : g.source === "settings" ? `Saved key <code>${esc(g.masked)}</code>`
-    : `Using <code>GEMINI_API_KEY</code> from this computer's environment (<code>${esc(g.masked)}</code>).`;
-  $("#ggKeyRemove").hidden = !(g.set && g.source === "settings");
+    : savedKey(g) || (g.source === "settings" ? `Saved key <code>${esc(g.masked)}</code>`
+    : `Using <code>GEMINI_API_KEY</code> from this computer's environment (<code>${esc(g.masked)}</code>).`);
+  $("#ggKeyRemove").hidden = !(g.set && ["settings", "yours"].includes(g.source));
   $("#ggKeyTest").hidden = !g.set;
   const gseg = $("#ggModel"); gseg.innerHTML = "";
   v.google_models.forEach(m => { const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = m.id;
@@ -315,18 +322,18 @@ function showVoice(v){
   if (v.narrator.startsWith("gg:")) $("#nvNote").textContent = "A Google (Gemini) voice: natural and directable. Each sentence is voiced once, then kept.";
   const gf = v.google_fallback, any = gf.keys.some(k => k.set);
   $("#gfKeys").innerHTML = gf.keys.map((k, i) => `<div class="gf-slot" data-slot="${i}"><b>${i + 1}</b>` + (k.set
-    ? `<span class="key-status ok">Saved key <code>${esc(k.masked)}</code> · billing on</span><button class="link" type="button" data-gf="test">Test</button><button class="link" type="button" data-gf="remove">Remove</button>`
+    ? `<span class="key-status ok">Saved key${k.masked ? ` <code>${esc(k.masked)}</code>` : ""} · billing on</span><button class="link" type="button" data-gf="test">Test</button><button class="link" type="button" data-gf="remove">Remove</button>`
     : `<form class="key-form" autocomplete="off"><input type="password" placeholder="${i ? "Second fallback key" : "First fallback key"} (AIza… or AQ.…)" spellcheck="false" aria-label="Google fallback key ${i + 1}"><button class="btn sm" type="submit">Save and verify</button></form>`) + `<small class="gf-err" role="alert" hidden></small></div>`).join("");
   $("#gfActions").hidden = !any; $("#gfLimit").value = gf.limit; $("#gfSpent").textContent = `About $${gf.spent.toFixed(2)} used this month.`;
   const q = v.groq_key, qs = $("#gqKeyStatus");
   qs.className = "key-status" + (q.set ? " ok" : "");
   qs.innerHTML = !q.set ? "No Groq key yet. Paste one below to use Groq's Orpheus voices."
-    : q.source === "settings" ? `Saved key <code>${esc(q.masked)}</code>`
-    : `Using <code>GROQ_API_KEY</code> from this computer's environment (<code>${esc(q.masked)}</code>).`;
-  $("#gqKeyRemove").hidden = !(q.set && q.source === "settings");
+    : savedKey(q) || (q.source === "settings" ? `Saved key <code>${esc(q.masked)}</code>`
+    : `Using <code>GROQ_API_KEY</code> from this computer's environment (<code>${esc(q.masked)}</code>).`);
+  $("#gqKeyRemove").hidden = !(q.set && ["settings", "yours"].includes(q.source));
   $("#gqKeyTest").hidden = !q.set;
   const gb = v.groq_backup; $("#gbKeyStatus").className = "key-status" + (gb.set ? " ok" : "");
-  $("#gbKeyStatus").innerHTML = gb.set ? `Saved key <code>${esc(gb.masked)}</code> · about $${gb.spent.toFixed(2)} of $${gb.limit.toFixed(2)} used this month` : "No backup key. When Groq's allowance runs out, another voice takes over.";
+  $("#gbKeyStatus").innerHTML = gb.set ? `Saved key${gb.masked ? ` <code>${esc(gb.masked)}</code>` : ""} · about $${gb.spent.toFixed(2)} of $${gb.limit.toFixed(2)} used this month` : "No backup key. When Groq's allowance runs out, another voice takes over.";
   $("#gbActions").hidden = !gb.set; $("#gbLimit").value = gb.limit;
   if (v.narrator.startsWith("gq:")) $("#nvNote").textContent = "A Groq (Orpheus) voice: expressive, acts on tone markers. Each sentence is voiced once, then kept.";
   $("#voiceOrder").hidden = [k.set, g.set, q.set].filter(Boolean).length < 2;
@@ -478,7 +485,7 @@ $("#houseStyle").addEventListener("change", async e => {
 });
 
 const loadWithGloss = pageHooks.settings;
-pageHooks.settings = async () => { await loadWithGloss(); const s = await api("/api/settings"); showQuality(s.design_quality); showMotion(s.motion || "lively"); showTransition(s.transition || "push"); showBackground(s.background || "living"); showHold(s.hold || "standard"); showVoice(s.voice); showTone(s.tone); };
+pageHooks.settings = async () => { await loadWithGloss(); const s = await api("/api/settings"); showQuality(s.design_quality); showMotion(s.motion || "lively"); showTransition(s.transition || "push"); showBackground(s.background || "living"); showHold(s.hold || "standard"); showVoice(s.voice); showTone(s.tone); if(window.showScope) showScope(s); };
 
 // Usage: what each AI service has left (Groq and ElevenLabs say; Google and Claude are counted by the Studio)
 async function showUsage(){

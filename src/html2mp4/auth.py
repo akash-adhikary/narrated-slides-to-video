@@ -215,8 +215,19 @@ def change_password(uid, current, new, keep_token=None):
 
 # ---------------------------------------------------------------- the gate
 
-def admin_only(path, method):
-    return path == "/admin" or path.startswith("/api/admin/") or (path.startswith("/api/settings") and method not in SAFE)
+SCOPE_HEADER = "X-Settings-Scope"          # "team": an admin changing the team's defaults instead of their own settings
+TEAM_PATHS = ("/api/settings/groq-backup", "/api/settings/google-fallback", "/api/brandkit/")      # the team's own: backup keys that spend its money, the brand kit's files
+
+
+def team_path(path): return path.startswith(TEAM_PATHS)
+
+
+def admin_only(path, method, headers=None):
+    """Only admins: the admin pages, the team's defaults (asked for with SCOPE_HEADER, or changes to the team's own settings). Everyone may
+    change their own settings, which apply only to them."""
+    if path == "/admin" or path.startswith("/api/admin/"): return True
+    if (headers or {}).get(SCOPE_HEADER, "").strip().lower() == "team": return True
+    return team_path(path) and method not in SAFE
 
 
 def gate(path, method, token, headers):
@@ -226,5 +237,5 @@ def gate(path, method, token, headers):
     user = session_user(token)
     if not user: return 401, "Sign in to use the Studio."
     if user["must_change"] and path not in CHANGE_PATHS: return 403, "Choose a new password first."
-    if admin_only(path, method) and not user["is_admin"]: return 403, "Only an admin can do that."
+    if admin_only(path, method, headers) and not user["is_admin"]: return 403, "Only an admin can do that."
     return None, user

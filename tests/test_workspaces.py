@@ -270,11 +270,12 @@ def test_a_drawn_illustration_lands_in_the_persons_own_library(two, monkeypatch)
     assert alice.get(f"/api/media/{iid}/file").status_code == 200 and bob.get(f"/api/media/{iid}/file").status_code == 404
 
 
-def test_only_an_admin_changes_the_background_and_the_transition(two):
+def test_only_an_admin_changes_the_teams_background_and_transition(two):
     (people, _) = two; auth.update_user(people["alice"][1]["id"], None, is_admin=True) ; alice, bob = people["alice"][0], people["bob"][0]
     for name, value in (("background", "still"), ("transition", "fade"), ("motion", "calm")):
-        assert bob.put(f"/api/settings/{name}", json={"value": value}, headers=H).status_code == 403
-        assert alice.put(f"/api/settings/{name}", json={"value": value}, headers=H).status_code == 200
+        assert bob.put(f"/api/settings/{name}", json={"value": value}, headers={**H, "X-Settings-Scope": "team"}).status_code == 403
+        assert alice.put(f"/api/settings/{name}", json={"value": value}, headers={**H, "X-Settings-Scope": "team"}).status_code == 200
+        assert bob.put(f"/api/settings/{name}", json={"value": value}, headers=H).status_code == 200          # his own
 
 
 def test_slides_designed_side_by_side_use_their_owners_library(tmp_path):
@@ -333,3 +334,104 @@ def test_a_web_picture_is_kept_in_the_persons_own_library_and_its_file_cannot_ru
     r = alice.get(f"/api/media/{it['id']}/file"); assert r.status_code == 200 and "sandbox" in r.headers["content-security-policy"] and r.headers["x-content-type-options"] == "nosniff"
     assert "sandbox" in alice.get(f"/api/media/{it['id']}/preview").headers.get("content-security-policy", "")
     assert bob.get(f"/api/media/{it['id']}/file").status_code == 404
+
+
+# ---------------------------------------------------------------- Phase 4: your settings over the team's, keys encrypted and never shown
+
+TEAM_KEY, OWN_KEY = "sk-ant-team-" + "T7x" * 12, "sk-ant-mine-" + "M4y" * 12
+TEAM = {"X-Studio-Request": "1", "X-Settings-Scope": "team"}
+
+
+def admin_and_member(two):
+    (people, root) = two; auth.update_user(people["bob"][1]["id"], None, is_admin=True)
+    return people["bob"][0], people["alice"][0], people, root
+
+
+def test_keys_are_stored_encrypted_and_no_part_of_a_team_key_is_ever_sent(two, monkeypatch):
+    admin, member, people, root = admin_and_member(two)
+    monkeypatch.setattr(studio, "verify_key", lambda key: None)
+    assert admin.put("/api/settings/api-key", json={"key": TEAM_KEY}, headers=TEAM).status_code == 200
+    assert "enc:" in config.SETTINGS_FILE.read_text() and "T7x" not in config.SETTINGS_FILE.read_text()       # encrypted on disk
+    assert config.api_key() == TEAM_KEY                                                                      # and read back
+    for c, h in ((member, {}), (admin, {}), (admin, {"X-Settings-Scope": "team"})):
+        r = c.get("/api/settings", headers=h); assert r.status_code == 200
+        assert "T7x" not in r.text and TEAM_KEY[-4:] not in r.text and TEAM_KEY[:12] not in r.text, h
+        assert r.json()["api_key"]["set"] and r.json()["api_key"]["masked"] is None
+    assert member.get("/api/settings").json()["api_key"]["source"] == "team"
+
+
+def test_your_own_key_is_yours_alone(two, monkeypatch):
+    admin, member, people, root = admin_and_member(two)
+    monkeypatch.setattr(studio, "verify_key", lambda key: None)
+    admin.put("/api/settings/api-key", json={"key": TEAM_KEY}, headers=TEAM)
+    r = member.put("/api/settings/api-key", json={"key": OWN_KEY}, headers=H); assert r.status_code == 200 and r.json()["source"] == "yours"
+    own = root / "users" / str(people["alice"][1]["id"]) / "settings.json"
+    assert own.exists() and "M4y" not in own.read_text() and oct(own.stat().st_mode)[-3:] == "600"
+    with workspace.using(workspace.for_user(people["alice"][1])): assert config.api_key() == OWN_KEY
+    with workspace.using(workspace.for_user(people["bob"][1])): assert config.api_key() == TEAM_KEY
+    assert config.api_key() == TEAM_KEY                                                                      # work that belongs to nobody
+    seen = []
+    with workspace.using(workspace.for_user(people["alice"][1])): workspace.thread(lambda: seen.append(config.api_key())).join()
+    assert seen == [OWN_KEY]                                                                                 # background work uses its owner's
+    assert "M4y" not in admin.get("/api/settings").text and "M4y" not in admin.get("/api/settings", headers={"X-Settings-Scope": "team"}).text
+    assert member.delete("/api/settings/api-key", headers=H).status_code == 200
+    with workspace.using(workspace.for_user(people["alice"][1])): assert config.api_key() == TEAM_KEY      # back to the team's
+    assert config.api_key() == TEAM_KEY                                                                      # which a member can't remove
+
+
+def test_your_settings_are_yours_and_the_team_defaults_are_an_admins(two):
+    admin, member, people, root = admin_and_member(two)
+    assert member.put("/api/settings/motion", json={"value": "calm"}, headers=H).status_code == 200
+    assert member.get("/api/settings").json()["motion"] == "calm" and member.get("/api/settings").json()["overridden"] == ["motion"]
+    assert admin.get("/api/settings").json()["motion"] == "lively" and config.motion() == "lively"          # nobody else's changed
+    assert member.put("/api/settings/hold", json={"value": "relaxed"}, headers=TEAM).status_code == 403   # a member can't touch the team's
+    assert member.get("/api/settings", headers={"X-Settings-Scope": "team"}).status_code == 403
+    assert admin.put("/api/settings/hold", json={"value": "relaxed"}, headers=TEAM).status_code == 200
+    assert admin.put("/api/settings/motion", json={"value": "calm"}, headers=TEAM).status_code == 200
+    assert member.get("/api/settings").json()["hold"] == "relaxed"                                           # follows the team where unchanged
+    assert admin.get("/api/settings").json()["motion"] == "calm" and admin.get("/api/settings", headers={"X-Settings-Scope": "team"}).json()["scope"] == "team"
+    assert admin.put("/api/settings/motion", json={"value": "lively"}, headers=TEAM).status_code == 200
+    assert member.get("/api/settings").json()["motion"] == "calm"                                            # their own choice stays theirs
+    r = member.post("/api/settings/reset", json={}, headers=H).json(); assert r["motion"] == "lively" and r["overridden"] == []
+    assert admin.post("/api/settings/reset", json={}, headers=TEAM).status_code == 400
+
+
+def test_a_member_changes_their_own_brand_and_resets_it_to_the_teams(two):
+    admin, member, people, root = admin_and_member(two)
+    assert admin.put("/api/settings/brand", json={"accent": "#112233"}, headers=TEAM).status_code == 200
+    assert member.put("/api/settings/brand", json={"accent": "#445566"}, headers=H).status_code == 200
+    assert member.get("/api/settings").json()["brand"]["accent"] == "#445566" and admin.get("/api/settings").json()["brand"]["accent"] == "#112233"
+    (config.CONFIG_DIR / "reference.html").write_text("<p>the team's brand kit</p>")
+    assert member.post("/api/settings/brand/reset", json={}, headers=H).status_code == 200
+    assert member.get("/api/settings").json()["brand"]["accent"] == "#112233" and (config.CONFIG_DIR / "reference.html").exists()
+    for method, path in (("POST", "/api/brandkit/apply"), ("POST", "/api/brandkit/remove"), ("POST", "/api/brandkit/analyze")):
+        assert member.request(method, path, json={}, headers=H).status_code == 403, path
+
+
+def test_the_teams_own_settings_cant_be_overridden_by_a_person(two):
+    admin, member, people, root = admin_and_member(two)
+    config.set_groq_backup("gsk_" + "b9" * 24, 3)
+    own = root / "users" / str(people["alice"][1]["id"]) / "settings.json"; own.parent.mkdir(parents=True, exist_ok=True)
+    own.write_text('{"groq_backup_limit": 900, "google_fallback_keys": ["AIza' + "z" * 35 + '"]}')
+    with workspace.using(workspace.for_user(people["alice"][1])):
+        assert config.groq_backup()["limit"] == 3 and config.google_fallback_keys() == [None, None]
+
+
+def test_plain_keys_are_encrypted_at_start_and_a_wrong_secret_reads_as_no_key(two, monkeypatch):
+    admin, member, people, root = admin_and_member(two)
+    import json as _json
+    config.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    config.SETTINGS_FILE.write_text(_json.dumps({"anthropic_api_key": TEAM_KEY, "groq_backup_key": "gsk_" + "q" * 48, "google_fallback_keys": ["AIza" + "w" * 35, None]}))
+    own = root / "users" / str(people["alice"][1]["id"]) / "settings.json"; own.parent.mkdir(parents=True, exist_ok=True); own.write_text(_json.dumps({"groq_api_key": "gsk_" + "p" * 48}))
+    assert config.seal_all() == 2 and config.seal_all() == 0
+    for f in (config.SETTINGS_FILE, own): assert not any(x in f.read_text() for x in ("T7x", "q" * 20, "w" * 20, "p" * 20)), f
+    assert config.api_key() == TEAM_KEY and config.google_fallback_keys()[0] == "AIza" + "w" * 35
+    monkeypatch.setenv("SECRET_KEY", "a different secret")
+    assert config.api_key() is None and config.google_fallback_keys() == [None, None]
+
+
+def test_on_a_laptop_settings_are_one_plain_file_as_before(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path); monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "settings.json"); monkeypatch.delenv("HTML2MP4_LOGIN", raising=False)
+    config.set_api_key(OWN_KEY); config.set_motion("calm")
+    assert OWN_KEY in (tmp_path / "settings.json").read_text() and config.api_key_status()["masked"].startswith("sk-ant-")
+    assert config.seal_all() == 0 and not (tmp_path / "secret.key").exists()

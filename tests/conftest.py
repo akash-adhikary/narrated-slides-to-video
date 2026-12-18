@@ -37,7 +37,7 @@ def _no_real_voice_keys(monkeypatch):
             data = {**data, **kept}
         save(data)
     monkeypatch.setattr(config, "save", keeping_keys)
-    for k in ("ELEVENLABS_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"): monkeypatch.delenv(k, raising=False)
+    for k in ("ELEVENLABS_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "ANTHROPIC_API_KEY", "SECRET_KEY"): monkeypatch.delenv(k, raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -99,10 +99,11 @@ def test_an_admin_adds_people_who_choose_their_own_password(env):
     stella = signed_in("stella.carvalho", temp, "stellas-own-pass-1")
     assert stella.get("/api/options").status_code == 200 and stella.get("/api/projects").status_code == 200
     assert stella.get("/api/admin/users").status_code == 403 and stella.get("/admin").headers["location"] == "/"
-    for path in ("/api/settings/api-key", "/api/settings/elevenlabs-key", "/api/settings/groq-key", "/api/settings/google-key"):
-        assert stella.put(path, json={"key": "x" * 40}, headers=H).status_code == 403             # the team's keys are the admin's
-    assert stella.put("/api/settings/hold", json={"value": "relaxed"}, headers=H).status_code == 403  # settings are shared: admins only
-    assert stella.get("/api/settings").status_code == 200                                           # but can be seen
+    for path in ("/api/settings/groq-backup", "/api/settings/google-fallback"):
+        assert stella.put(path, json={"limit": 900}, headers=H).status_code == 403                 # the team's backup keys are the admin's
+    assert stella.put("/api/settings/hold", json={"value": "relaxed"}, headers={**H, "X-Settings-Scope": "team"}).status_code == 403   # and so are the team's defaults
+    assert stella.put("/api/settings/hold", json={"value": "relaxed"}, headers=H).status_code == 200  # her own settings are hers
+    assert stella.get("/api/settings").json()["hold"] == "relaxed" and admin.get("/api/settings").json()["hold"] == "standard"
     users = admin.get("/api/admin/users").json()["users"]
     assert [u["username"] for u in users] == ["akash", "stella.carvalho"] and all("password" not in u for u in users)
     new = admin.post(f"/api/admin/users/{sid}/reset", headers=H).json()["temporary_password"]

@@ -3,7 +3,7 @@
 Settings live in ~/.config/html2mp4/settings.json (override with HTML2MP4_CONFIG), not in the cache, so clearing the
 cache never loses them. The file is written with owner-only permissions because it can hold an API key.
 """
-import json, os, pathlib, re
+import contextvars, json, os, pathlib, re
 
 CONFIG_DIR = pathlib.Path(os.environ.get("HTML2MP4_CONFIG", pathlib.Path.home() / ".config" / "html2mp4"))
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
@@ -55,23 +55,182 @@ KIT_FIELDS = ("palette", "rules", "kit_name", "reference", "logo", "logo_on_dark
 LOGO_MAX_BYTES = 512 * 1024
 
 
+# ---------------------------------------------------------------- layers: yours, the team's, built in
+# On a laptop there is one settings file (SETTINGS_FILE) and nothing below changes anything. In the hosted Studio (sign-in on), the
+# settings file holds the TEAM's defaults (only admins change them), and each person has their own overrides in their workspace
+# (/data/users/<id>/settings.json): what they read is theirs over the team's over the built-in defaults, and what they change goes
+# into their own file only. An admin edits the team's defaults by working in the "team" scope. API keys are stored encrypted with
+# SECRET_KEY, and a key from the team (or from the server's environment) is never shown to anyone, in any form.
+
+KEY_FIELDS = ("anthropic_api_key", "elevenlabs_api_key", "google_api_key", "groq_api_key", "groq_backup_key")
+KEY_LISTS = ("google_fallback_keys",)                                      # lists of keys (empty slots are None)
+TEAM_ONLY = ("groq_backup_key", "groq_backup_limit", "google_fallback_keys", "google_fallback_limit")   # spend the team's money: only the team's defaults hold them
+_scope = contextvars.ContextVar("html2mp4_settings_scope", default="mine")
+
+
+def use_scope(scope):
+    """'team' while an admin edits the team's defaults; 'mine' otherwise. Returns a token for reset_scope()."""
+    return _scope.set("team" if scope == "team" else "mine")
+
+
+def reset_scope(token): _scope.reset(token)
+
+
+def scope(): return _scope.get()
+
+
+def _hosted(): return os.environ.get("HTML2MP4_LOGIN", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _user_file():
+    """This person's own settings file, in the hosted Studio; None on a laptop (or for work that belongs to nobody)."""
+    from html2mp4 import workspace
+    ws = workspace.current()
+    return pathlib.Path(ws["root"]) / "settings.json" if ws else None
+
+
+def _fernet():
+    """The cipher for API keys in the hosted Studio, from SECRET_KEY (or a key made once and kept in the config folder)."""
+    import base64, hashlib, secrets
+    from cryptography.fernet import Fernet
+    secret = os.environ.get("SECRET_KEY", "")
+    if not secret:
+        f = CONFIG_DIR / "secret.key"
+        if not f.exists():
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as out: out.write(secrets.token_urlsafe(48))
+        secret = f.read_text().strip()
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(b"html2mp4 settings keys\0" + secret.encode()).digest()))
+
+
+def _seal(data):
+    """Keys encrypted for storage (hosted Studio only; a laptop keeps its file as it always has)."""
+    if not _hosted(): return data
+    out, f = dict(data), None
+    def seal(v):
+        nonlocal f; f = f or _fernet()
+        return v if not v or str(v).startswith("enc:") else "enc:" + f.encrypt(str(v).encode()).decode()
+    for k in KEY_FIELDS:
+        if out.get(k): out[k] = seal(out[k])
+    for k in KEY_LISTS:
+        if isinstance(out.get(k), list): out[k] = [seal(v) if v else None for v in out[k]]
+    return out
+
+
+def _open(data):
+    out = dict(data)
+    def unseal(v):
+        if not (isinstance(v, str) and v.startswith("enc:")): return v
+        try: return _fernet().decrypt(v[4:].encode()).decode()
+        except Exception: return None                    # noqa: BLE001 — made with another SECRET_KEY: as if not set
+    for k in KEY_FIELDS:
+        if k in out:
+            out[k] = unseal(out[k])
+            if out[k] is None: out.pop(k)
+    for k in KEY_LISTS:
+        if isinstance(out.get(k), list): out[k] = [unseal(v) for v in out[k]]
+    return out
+
+
+def _read(path):
+    try: return _open(json.loads(path.read_text()))
+    except (FileNotFoundError, ValueError, TypeError): return {}
+
+
+def _write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(_seal(data), f, indent=1)
+    os.replace(tmp, path)
+
+
+def team_settings(): return _read(SETTINGS_FILE)
+
+
+def own_settings():
+    """This person's own overrides (hosted Studio), {} otherwise."""
+    f = _user_file()
+    return _read(f) if f else {}
+
+
 def load():
-    try:
-        data = json.loads(SETTINGS_FILE.read_text())
-    except (FileNotFoundError, ValueError):
-        data = {}
-    if "brand" not in data: install_default_fonts()
-    data["brand"] = {**default_brand(), **data["brand"]} if "brand" in data else default_brand()
+    team = _read(SETTINGS_FILE)
+    mine = own_settings() if scope() != "team" else {}
+    data = {**team, **{k: v for k, v in mine.items() if k != "brand" and k not in TEAM_ONLY}}
+    if "brand" not in data and "brand" not in mine: install_default_fonts()
+    data["brand"] = {**default_brand(), **team.get("brand", {}), **mine.get("brand", {})}
     return data
 
 
 def save(data):
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = SETTINGS_FILE.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f, indent=1)
-    os.replace(tmp, SETTINGS_FILE)
+    """Write settings: on a laptop (or in the team scope) the settings file; in the hosted Studio, only what differs from the team's."""
+    f = _user_file()
+    if not f or scope() == "team":
+        _write(SETTINGS_FILE, data); return
+    team = load_team_effective()
+    mine = {k: v for k, v in data.items() if k != "brand" and k not in TEAM_ONLY and team.get(k) != v}
+    brand = {k: v for k, v in (data.get("brand") or {}).items() if team["brand"].get(k) != v}
+    if brand: mine["brand"] = brand
+    _write(f, mine)
+
+
+def load_team_effective():
+    team = _read(SETTINGS_FILE)
+    team["brand"] = {**default_brand(), **team.get("brand", {})}
+    return team
+
+
+def seal_all():
+    """Encrypt any key still stored as plain text (the team's settings and everyone's own), once, at start-up in the hosted Studio."""
+    from html2mp4 import workspace
+    if not _hosted(): return 0
+    n = 0
+    for f in [SETTINGS_FILE, *workspace.users_root().glob("*/settings.json")]:
+        try: raw = json.loads(f.read_text())
+        except (FileNotFoundError, ValueError): continue
+        if _seal(raw) != raw: _write(f, _open(raw)); n += 1
+    return n
+
+
+def reset_own_settings(keep_keys=True):
+    """Back to the team's defaults: this person's overrides go (their own API keys stay, unless keep_keys is False)."""
+    f = _user_file()
+    if not f: return
+    kept = {k: v for k, v in own_settings().items() if keep_keys and k in KEY_FIELDS}
+    if kept: _write(f, kept)
+    else: f.unlink(missing_ok=True)
+
+
+def overridden():
+    """The settings this person has changed from the team's defaults (names), in the hosted Studio."""
+    mine = own_settings()
+    return sorted([k for k in mine if k != "brand"] + (["brand"] if mine.get("brand") else []))
+
+
+def _key_status(field, envs, head=4):
+    """Whether a key is set and where it comes from, for Settings. On a laptop: "settings" or "environment", with a masked key.
+    In the hosted Studio: "yours" (masked, it's your own), or "team" (the team's or the server's: nothing of it is shown, except to an
+    admin editing the team's defaults)."""
+    env = next((os.environ.get(e) for e in envs if os.environ.get(e)), None)
+    mask = lambda k: f"{k[:head]}…{k[-4:]}" if len(k) > head + 10 else "set"
+    if not _hosted():
+        saved = load().get(field)
+        key, source = (saved, "settings") if saved else (env, "environment")
+        if not key: return {"set": False, "source": None, "masked": None}
+        return {"set": True, "source": source, "masked": mask(key)}
+    team_key = _read(SETTINGS_FILE).get(field) or env
+    if scope() == "team":
+        saved = _read(SETTINGS_FILE).get(field)
+        if saved: return {"set": True, "source": "settings", "masked": None, "team": True}
+        if env: return {"set": True, "source": "environment", "masked": None, "team": True}
+        return {"set": False, "source": None, "masked": None, "team": True}
+    own = own_settings().get(field)
+    if own: return {"set": True, "source": "yours", "masked": f"…{own[-4:]}" if len(own) > 16 else "set", "team_key": bool(team_key)}
+    if team_key: return {"set": True, "source": "team", "masked": None, "team_key": True}
+    return {"set": False, "source": None, "masked": None, "team_key": False}
 
 
 # ---------------------------------------------------------------- API key
@@ -82,11 +241,7 @@ def api_key():
     return load().get("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY") or None
 
 
-def api_key_status():
-    saved = load().get("anthropic_api_key")
-    key, source = (saved, "settings") if saved else (os.environ.get("ANTHROPIC_API_KEY"), "environment")
-    if not key: return {"set": False, "source": None, "masked": None}
-    return {"set": True, "source": source, "masked": f"{key[:7]}…{key[-4:]}" if len(key) > 14 else "set"}
+def api_key_status(): return _key_status("anthropic_api_key", ("ANTHROPIC_API_KEY",), head=7)
 
 
 def set_api_key(key):
@@ -235,8 +390,11 @@ def logo_for(b):
 
 
 def reset_brand():
+    f = _user_file()
+    if f and scope() != "team":                                   # in the hosted Studio, your brand goes back to the team's
+        mine = own_settings(); mine.pop("brand", None); _write(f, mine); return brand()
     data = load(); data["brand"] = default_brand(); save(data)
-    (CONFIG_DIR / "reference.html").unlink(missing_ok=True)
+    if not _user_file() or scope() == "team": (CONFIG_DIR / "reference.html").unlink(missing_ok=True)     # the brand kit's reference is the team's
     return data["brand"]
 
 
@@ -248,11 +406,7 @@ KOKORO_DEFAULT = "af_heart"          # the voice on this computer, used when Ele
 def elevenlabs_key(): return load().get("elevenlabs_api_key") or None
 
 
-def elevenlabs_key_status():
-    saved = load().get("elevenlabs_api_key")
-    key, source = (saved, "settings") if saved else (os.environ.get("ELEVENLABS_API_KEY"), "environment")
-    if not key: return {"set": False, "source": None, "masked": None}
-    return {"set": True, "source": source, "masked": f"{key[:4]}…{key[-4:]}" if len(key) > 12 else "set"}
+def elevenlabs_key_status(): return _key_status("elevenlabs_api_key", ("ELEVENLABS_API_KEY",))
 
 
 def set_elevenlabs_key(key):
@@ -296,11 +450,7 @@ def narrator_voice():
 def groq_key(): return load().get("groq_api_key") or None
 
 
-def groq_key_status():
-    saved = load().get("groq_api_key")
-    key, source = (saved, "settings") if saved else (os.environ.get("GROQ_API_KEY"), "environment")
-    if not key: return {"set": False, "source": None, "masked": None}
-    return {"set": True, "source": source, "masked": f"{key[:4]}…{key[-4:]}" if len(key) > 12 else "set"}
+def groq_key_status(): return _key_status("groq_api_key", ("GROQ_API_KEY",))
 
 
 def set_groq_key(key):
@@ -318,10 +468,15 @@ BACKUP_LIMIT = 5.0
 def groq_backup_key(): return load().get("groq_backup_key") or None
 
 
+def _shown(key):
+    """How much of a key Settings shows: on a laptop the start and end, in the hosted Studio nothing (these are the team's)."""
+    return None if not key or _hosted() else f"{key[:4]}…{key[-4:]}"
+
+
 def groq_backup():
     """What the Settings page shows about it (never the key)."""
     d = load(); key = d.get("groq_backup_key")
-    return {"set": bool(key), "masked": f"{key[:4]}…{key[-4:]}" if key else None, "limit": float(d.get("groq_backup_limit", BACKUP_LIMIT))}
+    return {"set": bool(key), "masked": _shown(key), "limit": float(d.get("groq_backup_limit", BACKUP_LIMIT))}
 
 
 def set_groq_backup(key=None, limit=None):
@@ -342,12 +497,7 @@ def set_narrator_voice(voice):
 def google_key(): return load().get("google_api_key") or None
 
 
-def google_key_status():
-    saved = load().get("google_api_key")
-    env = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    key, source = (saved, "settings") if saved else (env, "environment")
-    if not key: return {"set": False, "source": None, "masked": None}
-    return {"set": True, "source": source, "masked": f"{key[:4]}…{key[-4:]}" if len(key) > 12 else "set"}
+def google_key_status(): return _key_status("google_api_key", ("GEMINI_API_KEY", "GOOGLE_API_KEY"))
 
 
 def set_google_key(key, models=()):
@@ -378,7 +528,7 @@ def google_fallback_keys():
 
 def google_fallback():
     """What the Settings page shows about them (never the keys)."""
-    return {"keys": [{"set": bool(k), "masked": f"{k[:4]}…{k[-4:]}" if k else None} for k in google_fallback_keys()], "limit": float(load().get("google_fallback_limit", BACKUP_LIMIT))}
+    return {"keys": [{"set": bool(k), "masked": _shown(k)} for k in google_fallback_keys()], "limit": float(load().get("google_fallback_limit", BACKUP_LIMIT))}
 
 
 def set_google_fallback(slot=None, key=None, limit=None):

@@ -30,11 +30,16 @@ addEventListener("DOMContentLoaded", route);
   const plain = window.fetch.bind(window);
   window.fetch = async (input, init = {}) => {
     const url = typeof input === "string" ? input : input.url, method = (init.method || (input.method) || "GET").toUpperCase();
-    if(!["GET", "HEAD", "OPTIONS"].includes(method) && (url.startsWith("/") || url.startsWith(location.origin))){
-      const h = new Headers(init.headers || (typeof input === "string" ? undefined : input.headers)); h.set("X-Studio-Request", "1");
+    const mine = url.startsWith("/") || url.startsWith(location.origin), team = mine && document.body && document.body.dataset.scope === "team" && /\/api\/(settings|brandkit)\b/.test(url);
+    if((!["GET", "HEAD", "OPTIONS"].includes(method) && mine) || team){
+      const h = new Headers(init.headers || (typeof input === "string" ? undefined : input.headers));
+      if(!["GET", "HEAD", "OPTIONS"].includes(method)) h.set("X-Studio-Request", "1");
+      if(team) h.set("X-Settings-Scope", "team");                       // an admin working on the team's defaults
       init = {...init, headers: h};
     }
     const r = await plain(input, init);
+    if(r.ok && !["GET", "HEAD", "OPTIONS"].includes(method) && /\/api\/settings\//.test(url) && !/\/test\b/.test(url) && window.showScope && $("#scopeBar"))
+      setTimeout(() => api("/api/settings").then(showScope).catch(() => {}), 50);     // what you've changed from the team's defaults
     if((r.status === 401 || r.status === 403) && (url.startsWith("/api/") || url.startsWith(location.origin + "/api/"))){
       const b = await r.clone().json().catch(() => ({}));
       if(b.signin || b.password_change) location.assign("/login");
@@ -62,10 +67,38 @@ async function showSignedIn(){
   $("#signOut").addEventListener("click", async () => { await fetch("/api/auth/logout", {method: "POST"}); location.assign("/login"); });
   document.querySelectorAll(".lib-h > span").forEach(e => { if(/Narrated Videos folder/.test(e.textContent)) e.textContent = "Private to you"; });
   document.querySelectorAll(".made-where").forEach(e => { e.textContent = "Videos are made on the Studio's server."; });
-  document.querySelectorAll(".key-where").forEach(e => { e.textContent = "Keys are stored on the Studio's server, used for the whole team, and can be changed only by an admin."; });
+  document.querySelectorAll(".key-where").forEach(e => { e.textContent = "Keys are stored encrypted on the Studio's server. Your own keys are used only for your work; the team's are never shown to anyone."; });
   const settings = $("#page-settings");
-  if(settings && !me.user.is_admin && !$("#adminOnlyNote"))
-    settings.insertAdjacentHTML("afterbegin", `<div class="admin-only-note" id="adminOnlyNote">Settings are shared by the whole team for now, so only an admin can change them. You can still see how things are set up.</div>`);
+  if(settings && !$("#scopeBar")){
+    // the team's own settings (backup keys that spend its money, the brand kit's files): shown only while an admin works on the team's defaults
+    const own = h => { const box = document.createElement("div"); box.className = "team-only"; h.before(box);      // (in a box of its own: the page rewrites its elements' classes)
+      for(let e = h; e;){ const next = e.nextElementSibling; box.append(e); if(!next || next.tagName === "H3" || next.querySelector(".key-where") || next.classList.contains("key-where")) break; e = next; } };
+    settings.querySelectorAll("h3.sub-h").forEach(h => { if(/^(Google fallback keys|Groq backup key)/.test(h.textContent.trim())) own(h); });
+    ["kitDrop"].forEach(id => $("#" + id) && $("#" + id).classList.add("team-only"));
+    if(me.user.is_admin){ try{ if(sessionStorage.getItem("h2m-scope") === "team") document.body.dataset.scope = "team"; }catch(e){} }
+    settings.querySelector(".hero").insertAdjacentHTML("afterend", `<div class="scope-bar" id="scopeBar">` + (me.user.is_admin
+      ? `<div class="seg" id="scopeSeg" role="radiogroup" aria-label="Whose settings"><button type="button" role="radio" data-scope="mine">My settings</button><button type="button" role="radio" data-scope="team">Team defaults</button></div>` : "")
+      + `<p id="scopeNote">Your settings.</p><button class="link" type="button" id="scopeReset" hidden>Reset to the team's defaults</button></div>`);
+    const seg = $("#scopeSeg");
+    if(seg) seg.addEventListener("click", e => { const b = e.target.closest("button"); if(!b) return;
+      document.body.dataset.scope = b.dataset.scope === "team" ? "team" : ""; try{ sessionStorage.setItem("h2m-scope", document.body.dataset.scope); }catch(err){}
+      if(pageHooks.settings) pageHooks.settings(); });
+    $("#scopeReset").addEventListener("click", async () => {
+      if(!confirm("Everything you changed in Settings goes back to the team's defaults. Your own API keys stay.")) return;
+      try{ const s = await api("/api/settings/reset", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}); if(pageHooks.settings) await pageHooks.settings(); toast("Back to the team's defaults"); }catch(err){ toast(err.message); }
+    });
+  }
+}
+function showScope(s){
+  if(!s || !s.scope || !$("#scopeBar")) return;
+  const team = s.scope === "team", n = (s.overridden || []).length;
+  document.querySelectorAll("#scopeSeg button").forEach(b => b.setAttribute("aria-checked", b.dataset.scope === s.scope));
+  $("#scopeBar").classList.toggle("team", team);
+  $("#scopeNote").innerHTML = team
+    ? "<b>Team defaults.</b> Everyone gets these unless they've changed a setting for themselves. Keys saved here are used for the whole team and are never shown."
+    : `<b>Your settings.</b> Changes apply only to you. ` + (n ? `You've changed ${n} from the team's defaults.` : "Everything follows the team's defaults.")
+      + (document.body.dataset.admin ? " Backup keys and the brand kit are under Team defaults." : "");
+  $("#scopeReset").hidden = team || !n;
 }
 addEventListener("DOMContentLoaded", showSignedIn);
 

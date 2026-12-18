@@ -46,8 +46,8 @@ With `HTML2MP4_LOGIN=1` the Studio asks everyone to sign in (without it, as on a
 - **The admin page** (`/admin`, admins only) adds people, each with a temporary password shown once (they choose their own at first
   sign-in), resets passwords, disables people and makes or removes admins. There is always at least one admin, and nobody can
   disable themselves.
-- **Who can change what:** everyone can use Write and Create video and see Settings. Settings are still shared by the whole team,
-  so only admins can change them, including the API keys.
+- **Who can change what:** everyone can use Write and Create video, and change their own Settings (see Settings below). Only
+  admins change the team's defaults, the backup keys and the brand kit.
 - **How it's protected:** passwords are hashed with scrypt; sessions are random tokens stored as hashes, in an HttpOnly, Secure,
   SameSite=Lax cookie lasting 14 days. Every write must carry the Studio's `X-Studio-Request` header (cross-site forms can't),
   and failed sign-ins are limited per IP address and per username. Users live in `/data/config/users.sqlite3`.
@@ -58,9 +58,23 @@ With `HTML2MP4_LOGIN=1` the Studio asks everyone to sign in (without it, as on a
 Each person's modules, media library, uploads and videos live in their own folder, `/data/users/<id>/{modules,media,uploads,videos}`
 (`HTML2MP4_USERS` moves it). Nobody sees anyone else's work: module and picture ids can be guessed, so every lookup searches only
 the signed-in person's folders, and every video, preview, design, chat, media-edit and voice job records its owner and answers
-only them. Background work (designing, the assistant, voicing, the video queue) runs in its owner's folders. Settings and the
-voice and render caches are still shared (each user's own settings come next). "Show in folder" is hidden, since the folders
-are on the server.
+only them. Background work (designing, the assistant, voicing, the video queue) runs in its owner's folders and with their
+settings. The voice and render caches are shared (they hold nothing that identifies anyone). "Show in folder" is hidden, since
+the folders are on the server.
+
+## Settings and keys
+
+- **Layers:** what a person sees is their own choice, over the team's defaults, over the built-in ones. A change goes into their own
+  file (`/data/users/<id>/settings.json`, only what differs from the team's), and "Reset to the team's defaults" removes it again
+  (their own API keys stay). The team's defaults are `/data/config/settings.json`.
+- **Team defaults:** an admin switches Settings to **Team defaults** (the page then sends `X-Settings-Scope: team`, which the server
+  refuses to anyone else). Settings that spend the team's money (the Groq backup key, the Google fallback keys, and their limits) and
+  the brand kit's files exist only there.
+- **Keys:** stored encrypted with Fernet, from a key derived from `SECRET_KEY` (keys already stored in plain text are encrypted at
+  start-up). Without `SECRET_KEY` a random key is made once in `/data/config/secret.key`, which protects less: set `SECRET_KEY`.
+  Changing or losing it makes every saved key read as not set, so they have to be entered again. Nobody, admins included, is ever
+  sent any part of a team key or a key from the environment; a person's own key shows only its last four characters, to them.
+  A person may add their own keys, which are then used only for their work.
 
 Backups: for now the `/data` volume stays on the server's own disk (no S3). Coolify can add a scheduled S3 backup later.
 

@@ -88,9 +88,11 @@ async def sign_in_gate(request, call_next):
         return RedirectResponse("/" if not_admin else "/login", status_code=303)       # signed out, or a new password due: the sign-in page
     request.state.user = who
     if not who: return await call_next(request)
-    token = workspace.use(workspace.for_user(who))                      # their own modules, media, videos and uploads
+    token = workspace.use(workspace.for_user(who))                      # their own modules, media, videos, uploads and settings
+    team = who["is_admin"] and (request.headers.get(auth.SCOPE_HEADER, "").strip().lower() == "team" or auth.team_path(path))
+    scope = config.use_scope("team" if team else "mine")               # an admin changing the team's defaults; everyone else, their own
     try: return await call_next(request)
-    finally: workspace.reset(token)
+    finally: config.reset_scope(scope); workspace.reset(token)
 
 
 # ---------------------------------------------------------------- signing in (login mode only)
@@ -735,7 +737,20 @@ class KeyIn(BaseModel):
 def get_settings():
     return {"api_key": config.api_key_status(), "brand": config.brand(), "fonts": config.available_fonts(),
             "design_quality": config.design_quality(), "motion": config.motion(), "transition": config.transition(), "background": config.background(), "hold": config.hold(), "voice": voice_settings(),
-            "tone": tone_settings()}
+            "tone": tone_settings()} | settings_scope()
+
+
+def settings_scope():
+    """In the hosted Studio: whose settings these are (your own over the team's, or the team's defaults an admin is editing), and what you changed."""
+    if not auth.enabled(): return {}
+    return {"scope": config.scope(), "overridden": config.overridden() if config.scope() == "mine" else []}
+
+
+@app.post("/api/settings/reset")
+def reset_own_settings(body: dict | None = None):
+    """Back to the team's defaults: everything you changed goes, your own API keys stay unless asked."""
+    if not auth.enabled() or config.scope() == "team": raise HTTPException(400, "These are the team's defaults: there is nothing to reset them to.")
+    config.reset_own_settings(keep_keys=not (body or {}).get("keys")); return get_settings()
 
 
 def tone_settings():
@@ -808,7 +823,8 @@ def put_groq_key(body: KeyIn):
 
 
 @app.post("/api/settings/groq-key/test")
-def test_groq_key(backup: bool = False):
+def test_groq_key(request: Request, backup: bool = False):
+    if backup and auth.enabled() and not (getattr(request.state, "user", None) or {}).get("is_admin"): raise HTTPException(403, "Only an admin can do that.")   # the team's backup key
     key = config.groq_backup_key() if backup else groqvoice.first_key()
     if not key: raise HTTPException(400, "No Groq key is set yet. Paste one above.")
     try: acct = groqvoice.account(key)
@@ -2519,6 +2535,8 @@ def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     if auth.enabled():
         made = auth.bootstrap()
+        sealed = config.seal_all()
+        if sealed: print(f"  API keys in {sealed} settings file(s) are now stored encrypted.", flush=True)
         print(f"  Sign-in is on. {'First admin created: ' + made + ' (must choose a new password at first sign-in).' if made else ''}", flush=True)
     else:                                                          # (hosted: each library is a person's own, so there is none to add to at the start)
         for name, n in media.load_packs().items(): print(f"  {name}: {n} pictures added to the media library")
