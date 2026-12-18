@@ -3,6 +3,7 @@ import re
 import base64, json
 
 import numpy as np
+import soundfile as sf
 import pytest
 
 from html2mp4 import cli, compose, config, elevenlabs, music, script
@@ -683,3 +684,51 @@ def test_a_saved_line_gets_word_times_that_follow_its_pauses_without_being_voice
     assert cli.retimed("Other words: not these at all.", [("heres", 0.0), ("the", 0.3), ("thing", 0.45), ("it", 0.8), ("gets", 1.0), ("easier", 1.3)], a)[3][1] == 0.8   # not the same words: left alone
     k = cli.clip_path(text, "af_heart", 0.9, tmp_path); sf.write(k, a, sr); k.with_suffix(".json").write_text(times.read_text().replace("1.3", "0.8"))
     was = k.with_suffix(".json").read_text(); cli.synthesize([{"id": "s1", "chunks": [text]}], "af_heart", 0.9, tmp_path); assert k.with_suffix(".json").read_text() == was   # the voice on this computer measures its own
+
+
+def mixed(tmp_path, clips, total, music=True, hz=300):
+    """Mix `clips` over a steady tone (below the band that dips under speech, so its level is the music's gain alone): (music gain in dB at second a..b, work folder)."""
+    sr = cli.SR; t = np.arange(int((total + 1) * sr)) / sr; bed = tmp_path / "bed.wav"; tone = np.sin(2 * np.pi * hz * t) * 0.3
+    sf.write(bed, np.stack([tone, tone], 1), sr); work = tmp_path / "w"; work.mkdir(exist_ok=True)
+    cli.master_audio(clips, total, bed if music else None, 12.0, work)
+    raw, _ = sf.read(work / "mix_raw.wav"); v, _ = sf.read(work / "voice.wav"); only = raw[:, 0] - v
+    ref = np.sqrt(np.mean(only[int(clips[0][0] * sr + sr // 2):int(clips[0][0] * sr + sr)] ** 2))                 # under the first clip: the ducked level
+    return (lambda a, b: 20 * np.log10(max(np.sqrt(np.mean(only[int(a * sr):int(b * sr)] ** 2)), 1e-9) / ref)), work
+
+
+VOICE = (np.sin(np.linspace(0, 2 * np.pi * 220 * 2, 2 * cli.TTS_SR)) * 0.3).astype(np.float32)                   # two seconds of "speech"
+
+
+def test_the_music_is_heard_before_the_first_word_and_is_down_when_it_starts(tmp_path):
+    L = cli.MUSIC_LEAD; gain, _ = mixed(tmp_path, [(L, VOICE, "a")], L + 2 + 2.4)
+    assert gain(0.3, 0.9) == pytest.approx(cli.LIFT, abs=0.5)                                                      # there within a third of a second, at its between-ideas level
+    assert gain(0.0, 0.05) < gain(0.3, 0.9) - 6                                                                    # (it fades in: no click)
+    assert abs(gain(L, L + 0.1)) < 0.5                                                                             # and fully down on the first syllable
+
+
+def test_the_music_leaves_slowly_after_the_last_word_without_a_swell(tmp_path):
+    end = 1.0 + 2.0; total = end + cli.END_HOLD + cli.FADE_OUT; gain, _ = mixed(tmp_path, [(1.0, VOICE, "a")], total)
+    steps = [gain(t, t + 0.1) for t in np.arange(end, total - 0.05, 0.1)]
+    assert max(steps) < 4.0                                                                                        # it lifts a little, never the 7 dB swell it had
+    tail = steps[-12:]; assert all(b < a for a, b in zip(tail, tail[1:]))                                          # then down all the way
+    assert gain(total - 0.6, total - 0.5) < -6 and steps[-1] < -40                                                 # well on its way out half a second before the end (it was still above its speaking level there), and gone at the end
+
+
+def test_a_longer_pause_lets_the_music_come_up_further_with_no_jump(tmp_path):
+    rises = []
+    for k, pause in enumerate((0.6, 1.0, 1.4, 1.8)):
+        d = tmp_path / str(k); d.mkdir(); gain, _ = mixed(d, [(1.0, VOICE, "a"), (3.0 + pause, VOICE, "b")], 3.0 + pause + 2 + 2.4)
+        rises.append(max(gain(t, t + 0.05) for t in np.arange(3.0, 3.0 + pause, 0.05)))
+        assert abs(gain(3.0 + pause, 3.1 + pause)) < 0.5                                                           # down again on the next word, however far it came up
+    assert rises[0] < 0.5 and rises == sorted(rises) and max(b - a for a, b in zip(rises, rises[1:])) < 3.5        # a breath: nothing. Then steadily more
+
+
+def test_the_voice_gets_one_fixed_gain_and_the_mix_lands_on_web_loudness(tmp_path):
+    two = np.r_[VOICE * 0.2, np.zeros(cli.TTS_SR // 2, np.float32), VOICE]                                         # a soft sentence, then one 14 dB louder
+    for k, music in enumerate((True, False)):
+        d = tmp_path / str(k); d.mkdir(); _, work = mixed(d, [(1.0, two, "a")], 1.0 + 4.5 + 2.4, music=music)
+        even, _ = sf.read(work / "voice_even.wav"); v, _ = sf.read(work / "voice.wav"); sr = cli.SR
+        r = [np.sqrt(np.mean(v[a:b] ** 2) / np.mean(even[a:b] ** 2)) for a, b in ((int(1.5 * sr), int(2.5 * sr)), (int(4.0 * sr), int(5.0 * sr)))]
+        assert r[0] == pytest.approx(r[1], rel=1e-3)                                                               # the same gain on both: nothing rides the level
+        final, _ = sf.read(work / "final.wav")
+        assert final.shape[1] == 2 and cli.loudness(final, sr) == pytest.approx(cli.OUT_LUFS, abs=0.5) and np.abs(final).max() <= cli.PEAK + 0.01

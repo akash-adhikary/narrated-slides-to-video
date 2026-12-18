@@ -70,14 +70,6 @@ def test_one_slide_can_be_heard(monkeypatch, tmp_path):
     assert c.get(f"/api/write/hear/{j['id']}/audio").headers["content-type"] == "audio/mp4" and c.post("/api/write/hear", json={"script": M, "slide": "s9"}).status_code == 404
 
 
-def test_a_sentence_that_came_back_too_soft_or_loud_is_evened_out():
-    t = np.sin(np.arange(cli.TTS_SR) * 0.06).astype(np.float32); db = lambda a: 20 * np.log10(float(np.sqrt((a ** 2).mean())))
-    soft, loud = cli.level(t * 0.03, "gq:daniel|0|1|warm"), cli.level(t * 0.6, "gq:daniel")
-    assert db(soft) == pytest.approx(-22.5, abs=0.3) and db(loud) == pytest.approx(-17.5, abs=0.3)                     # still a little softer, and a little louder
-    ok = t * 0.15; assert cli.level(ok, "gq:daniel") is ok and cli.level(t * 0.03, "af_heart")[100] == pytest.approx((t * 0.03)[100])
-    assert db(cli.level(t * 0.03, "gq:daniel|0|1|whispers")) < -26 and np.abs(cli.level(np.r_[t * 0.01, np.float32(0.9)], "gq:daniel")).max() <= 0.971
-
-
 def _broken(): a = (np.random.default_rng(1).normal(0, 0.1, cli.TTS_SR * 2)).astype(np.float32); [a.__setitem__(slice(k, k + 3088), 0) for k in range(4096, 40000, 5760)]; return a
 
 
@@ -123,3 +115,24 @@ def test_a_characters_own_voice_can_be_changed_a_little_and_actions_are_free(mon
     assert studio.align_slides(T % ("", ""), T % ("", "Spotter animate: spin\n")) == ({"s1": "s1"}, []) and [r["kind"] for r in chat.diff(T % ("", ""), T % ("", "Spotter animate: spin\n"))] == ["timing"]
     assert studio.align_slides("Title: T\n## A\nSay: Yes.\n", "Title: T\n## A\nSay: Yes.\nSpotter animate: wave\n")[1] == ["s1"]                     # he wasn't on that slide: it needs him drawn in
     assert chat.diff(T % ("", ""), T % ("Voice: Spotter = same, pitch +1\n", "")) == [{"slide": "s0", "title": "T", "kind": "timing"}]
+
+
+TONE = np.sin(np.arange(2 * cli.TTS_SR) * 0.06).astype(np.float32)
+def lufs(a): return cli.loudness(a, cli.TTS_SR, 0.1)
+
+
+def test_every_line_is_brought_to_the_same_loudness_whoever_says_it():
+    for voice in ("gq:daniel", "af_heart", "am_puck|6|1.1", "el:abc", "gg:Kore"):                                  # an online voice, or one on this computer
+        soft, loud = cli.level(TONE * 0.05, voice), cli.level(TONE * 0.4, voice)
+        assert lufs(soft) == pytest.approx(cli.LEVEL, abs=0.1) and lufs(loud) == pytest.approx(cli.LEVEL, abs=0.1), voice
+        assert cli.level(soft, voice) is soft                                                                       # already there: left alone
+    short = TONE[:cli.TTS_SR // 20] * 0.01; silent = np.zeros(cli.TTS_SR, np.float32)
+    assert cli.level(short, "gq:daniel") is short and cli.level(silent, "gq:daniel") is silent                      # nothing to measure: left alone
+
+
+def test_a_feeling_keeps_some_of_its_loudness_and_a_breath_is_not_made_a_shout():
+    assert lufs(cli.level(TONE * 0.05, "gq:daniel|0|1|warm")) == pytest.approx(cli.LEVEL - cli.GIVE, abs=0.1)      # still a little softer
+    assert lufs(cli.level(TONE * 0.6, "gq:daniel|0|1|excited")) == pytest.approx(cli.LEVEL + cli.GIVE, abs=0.1)    # and a little louder
+    assert lufs(cli.level(TONE * 0.03, "gq:daniel|0|1|whispers")) < cli.LEVEL - 5                                  # a whisper stays a whisper
+    faint = TONE * 0.002; assert lufs(cli.level(faint, "gq:daniel")) == pytest.approx(lufs(faint) + cli.MAX_LIFT, abs=0.1)   # lifted, but only so far
+    assert np.abs(cli.level(np.r_[TONE * 0.01, np.float32(0.9)], "gq:daniel")).max() <= 0.971                      # never into clipping

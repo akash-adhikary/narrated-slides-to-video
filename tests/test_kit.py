@@ -172,3 +172,23 @@ def test_there_are_not_two_even_while_the_slides_change(tmp_path, monkeypatch):
         for k in (0, .1, .3, 2): pg.evaluate(f"__html2mp4.frame({5 + k})"); out.append(pg.evaluate(SEEN))
         pg.evaluate("__html2mp4.show(0,0,9,0)"); pg.evaluate("__html2mp4.frame(12)"); return out + [pg.evaluate(SEEN)]
     assert opened(tmp_path, page, ["s1", "s2"], run) == [1] * 6
+
+
+def opened(tmp_path, page, ids, run):
+    from playwright.sync_api import sync_playwright
+    f = tmp_path / "m.html"; f.write_text(page)
+    with sync_playwright() as p:
+        b, pg = cli.open_page(p, f, 1280); pg.evaluate(cli.PAGE_JS, ids); pg.evaluate("__html2mp4.reset()")
+        try: return run(pg)
+        finally: b.close()
+
+
+def test_the_picture_fades_to_the_slide_background_at_the_end(tmp_path):
+    m = script.parse("Title: T\n## A\nSay: One.\n"); page = compose.assemble(m, config.brand(), [("a", '<h2 data-c="0">One</h2>')])
+    SEEN = "(() => { const c = document.getElementById('h2m-leave'), s = document.getElementById('stage'); return c ? [+getComputedStyle(c).opacity, getComputedStyle(c).backgroundColor === getComputedStyle(s).backgroundColor, c.parentElement === s, c === s.lastElementChild] : null; })()"
+    def run(pg):
+        pg.evaluate("__html2mp4.show(0,0,0,0)"); pg.evaluate("__html2mp4.frame(3)"); out = [pg.evaluate(SEEN)]
+        for o in (0.5, 1): pg.evaluate(f"__html2mp4.leave({o})"); out.append(pg.evaluate(SEEN))
+        return out
+    got = opened(tmp_path, page, ["s1"], run)
+    assert got[0] is None and got[1] == [0.5, True, True, True] and got[2] == [1, True, True, True]               # nothing until the ending; then the stage's own colour, over everything

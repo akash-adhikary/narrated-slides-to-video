@@ -10,7 +10,7 @@ Pipeline (fully local, no cloud services):
   2. timeline   — sentences laid out with natural pauses; slides held until their animations finish
   3. video      — headless Chromium, every CSS transition paused and seeked per frame (exact sync),
                   rendered in parallel segments, H.264 High @ 1080p30, BT.709
-  4. audio      — voice cleanup + EBU R128 loudness (-16 LUFS), optional music bed with auto-ducking
+  4. audio      — every line matched in loudness, voice cleanup, optional music bed with auto-ducking, the mix at -16 LUFS
   5. captions   — embedded switchable subtitle track + .srt/.vtt sidecars
 
 usage:
@@ -61,18 +61,23 @@ MUSIC_VOLUMES = {"subtle": 17.0, "balanced": 12.0, "present": 8.0}   # dB the mu
 TTS_SR, SR = 24000, 48000
 
 # pacing (seconds)
-PRE_ROLL     = 0.6                      # silence before the first word
+PRE_ROLL     = 0.6                      # silence before the first word (a video without music)
+MUSIC_LEAD   = 1.5                      # with music the first word waits this long: the music says hello first
+OPEN_AT      = 0.4                      # ...and the first slide starts to come up here, so it is there before the voice
 VISUAL_LEAD  = 0.0                      # like the page's own player: visuals start exactly with their sentence
 CHUNK_GAP    = 0.45                     # breath between sentences
 SCENE_GAP    = 0.7                      # extra pause before a slide change (the page's player waits the same 700 ms)
 SETTLE_HOLD  = 0.6                      # fully built slide stays up this long before cutting
-END_HOLD     = 1.0                      # hold on the last frame, before the sound fades
-FADE_OUT     = 0.8                      # sound fades at the very end (the picture holds the last slide, as the page does)
+END_HOLD     = 1.2                      # hold on the last frame after the last word...
+FADE_OUT     = 0.8                      # ...then the picture fades to the slide's background: a video ends, where the page just stops
+MUSIC_IN     = 0.2                      # the music fades in this fast: it is there before the voice
+MUSIC_OUT    = 2.0                      # and leaves over this long (END_HOLD + FADE_OUT), ending with the picture
 
 from html2mp4 import compose as _compose
 PAGE_CSS = "#bar,#start,#capbox,#notice{display:none!important}#frame{inset:0!important}#stage{transform:none!important}"
 PAGE_CSS += ("#h2m-burn{position:absolute;left:210px;right:210px;bottom:14px;text-align:center;z-index:9;font:500 23px/1.34 var(--bfont,system-ui);color:#fff;white-space:pre-line}"
-             "#h2m-burn span{display:inline-block;padding:5px 16px 6px;border-radius:10px;background:rgba(0,0,0,.66)}.h2m-burned .dots{visibility:hidden}")
+             "#h2m-burn span{display:inline-block;padding:5px 16px 6px;border-radius:10px;background:rgba(0,0,0,.66)}.h2m-burned .dots{visibility:hidden}"
+             "#h2m-leave{position:absolute;inset:0;z-index:99;pointer-events:none}")
 
 PAGE_JS = """
 (ids) => {
@@ -177,6 +182,12 @@ PAGE_JS = """
       let c = document.getElementById('h2m-burn');
       if (!c) { c = document.createElement('div'); c.id = 'h2m-burn'; stage.appendChild(c); stage.classList.add('h2m-burned'); }
       c.innerHTML = ''; if (text) { const s = document.createElement('span'); s.textContent = text; c.appendChild(s); }
+    },
+    // the ending: the slide fades to the stage's own background (0 = the slide as it is, 1 = only the background)
+    leave: o => {
+      let c = document.getElementById('h2m-leave');
+      if (!c) { c = document.createElement('div'); c.id = 'h2m-leave'; c.style.background = getComputedStyle(stage).background; stage.appendChild(c); }
+      c.style.opacity = o;
     },
     actors: () => scenes.map(s => [...new Set([...s.querySelectorAll('[data-speaker]'), ...((p => p && !p.classList.contains('away') ? p.querySelectorAll('[data-speaker]') : [])(h2mPresenter(s.id)))].map(e => e.getAttribute('data-speaker')))]),   // who is on each slide
     // a talking character moves only while the voice does: `speaking` is null (silence), "" (the narrator) or a speaker's name.
@@ -500,18 +511,29 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
     return [[kept(sc, ci) for ci in range(len(sc["chunks"]))] for sc in scenes]
 
 
-LEVEL, GIVE = -20.0, 2.5                                               # dB: how loud a sentence is, and how much louder or softer a feeling may make it
+LEVEL, GIVE, MAX_LIFT = -20.0, 2.5, 12.0                               # LUFS every line is brought to; dB a feeling may keep it louder or softer; the most a soft line is lifted
+
+
+def loudness(a, sr, block=0.4):
+    """How loud a sound is to the ear, in LUFS (the broadcast measure), its silences left out. None when it is too short or too quiet to tell.
+    `block`: 0.4 s is the standard; 0.1 s reads one short line, whose pauses would otherwise count as speech."""
+    if len(a) <= int(block * sr): return None
+    import pyloudnorm, warnings
+    with warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore"); x = float(pyloudnorm.Meter(sr, block_size=block).integrated_loudness(np.asarray(a, dtype=np.float64)))
+    return x if np.isfinite(x) else None
 
 
 def level(a, voice):
-    """A sentence at an even loudness. The online voices act, and now and then one comes back so soft it would be lost under the music, or far louder than
-    its neighbours. What a feeling does to the voice is kept, within a couple of decibels (a whisper may be softer). Voices on this computer are even already."""
-    if not cloudvoice.online(voice) or len(a) < TTS_SR // 10: return a
-    n = TTS_SR // 50; e = np.sqrt(np.mean(np.square(a[:len(a) // n * n].reshape(-1, n)), axis=1)); said = e[e > max(0.1 * float(np.percentile(e, 95)), 1e-5)]
-    if not len(said): return a
-    off = 20 * np.log10(float(np.sqrt(np.mean(np.square(said))))) - LEVEL; low = 7.0 if {"whispers", "whispering"} & set(voice_tone(voice)) else GIVE
-    gain = 10 ** ((max(-low, min(GIVE, off)) - off) / 20)
-    return (a * min(gain, 0.97 / max(float(np.abs(a).max()), 1e-6))).astype(np.float32) if abs(gain - 1) > 1e-3 else a
+    """A line as loud as every other line, whichever voice or service said it. Each recording comes back at a level of its own (4.5 dB apart was
+    measured in one video), so the narrator seemed to step back from line to line and a character sat under her. A line said with a feeling keeps what
+    the feeling did to it, within a couple of decibels (a whisper may be softer); a very soft one is lifted only so far, so a breath never becomes a shout."""
+    loud = loudness(a, TTS_SR, 0.1)
+    if loud is None: return a
+    tone = set(voice_tone(voice)); off = loud - LEVEL
+    low, high = (7.0 if tone & {"whispers", "whispering"} else GIVE, GIVE) if tone else (0.0, 0.0)
+    gain = min(10 ** ((max(-low, min(high, off)) - off) / 20), 10 ** (MAX_LIFT / 20), 0.97 / max(float(np.abs(a).max()), 1e-6))
+    return (a * gain).astype(np.float32) if abs(gain - 1) > 1e-3 else a
 
 
 READING_LETTERS = 1500                                                 # about a minute and a half in one go: steady, and quick to make
@@ -939,12 +961,20 @@ def piece_words(scenes, said, cuts=None):
     return out
 
 
-def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, cuts=None):
+def opens_early(scenes):
+    """Is a sentence the very first thing in the video (no action, beat or written pause ahead of it)? Then its slide can come up before the first word."""
+    sc = scenes[0] if scenes else {}
+    return bool(sc.get("chunks")) and not (sc.get("acts") or {}).get(0) and not delivery_of(sc, 0).get("before")
+
+
+def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, cuts=None, lead=PRE_ROLL, early=0.0):
     """`hold`: extra seconds each finished slide stays up (a slide's own `hold` wins), so the last graphic can be taken in.
     A character's action is a beat of its own between two sentences. `present` ({scene index: {names on that slide}}) lets actions of a
     character that isn't on its slide be skipped; `acts_out`, when given, receives (start, end, name, action, kind) for each action played.
-    `cuts` (sentence_cuts): a sentence with a pause inside it becomes several clips, so the mouth, the captions and the music wait with it."""
-    t, events, clips, gap = PRE_ROLL, [], [], CHUNK_GAP
+    `cuts` (sentence_cuts): a sentence with a pause inside it becomes several clips, so the mouth, the captions and the music wait with it.
+    `lead`: seconds before the first word. `early`: the first slide comes up this long before its first sentence is said (only when that sentence is
+    the very first thing; whoever passes it also moves that sentence's word times back by as much, so a picture timed to a word stays on its word)."""
+    t, events, clips, gap = lead, [], [], CHUNK_GAP
     for si, sc in enumerate(scenes):
         visual_end, opened, nb = 0, False, 0                                # nb: how many of the slide's show / hide / highlight beats have happened
         def beat(ci, act, secs):
@@ -967,6 +997,7 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
             if before and ci == 0 and not opened: events.append((max(0.0, t - VISUAL_LEAD), si, -1)); opened = True   # the slide is up while it waits
             t += before
             ev = max(0.0, t - VISUAL_LEAD)
+            if early and not events: ev = max(0.0, ev - early)                      # the opening: the slide is up, then the voice
             if events and ev < events[-1][0]: ev = events[-1][0]
             events.append((ev, si, ci, nb) if nb else (ev, si, ci))
             who, cut, shown, done, said = (sc.get("who") or {}).get(ci, ""), (cuts or {}).get((si, ci)) or [], text.split(), 0, 0     # who says it ("" = the narrator)
@@ -1071,8 +1102,14 @@ def mouth_at(mouth, t):
     return None, None
 
 
+def fade_at(f, nframes, fade_out):
+    """How far the ending fade is at frame `f`: None before it starts, then 0.0 up to 1.0 on the very last frame (only the background is left)."""
+    k = int(round(fade_out * FPS))
+    return None if k < 2 or f < nframes - k else min(1.0, (f - (nframes - k)) / (k - 1))
+
+
 def render_segment(job):
-    html, ids, events, f0, f1, total, out, q, (width, height), crf, fast, stop, threads, nice, pause, times, speech, acts, mouth, jaws, burn = job
+    html, ids, events, f0, f1, total, out, q, (width, height), crf, fast, stop, threads, nice, pause, times, speech, acts, mouth, jaws, burn, fade_out = job
     if nice: os.nice(nice)              # background renders yield the CPU to interactive work (previews)
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
@@ -1105,6 +1142,7 @@ def render_segment(job):
             level, at = mouth_at(mouth, t) if who is not None else (None, None)
             pose = next((x[2][min(len(x[2]) - 1, int((t - x[0]) * FPS + 1e-6))] for x in mouth if len(x) > 2 and x[2] and x[0] <= t < x[0] + len(x[1]) / FPS), None) if who else None
             page.evaluate(f"__html2mp4.frame({t}, {json.dumps(who)}, {json.dumps(act)}, {json.dumps(level)}, {json.dumps(at)}, {json.dumps(pose)})")
+            if (o := fade_at(f, int(round(total * FPS)), fade_out)) is not None: page.evaluate(f"__html2mp4.leave({o:.4f})")
             # CDP ignores the emulated device scale unless the clip carries it explicitly
             shot = cdp.send("Page.captureScreenshot", {"format": "png", "optimizeForSpeed": True, "clip": clip})
             import base64; png = base64.b64decode(shot["data"])
@@ -1118,13 +1156,14 @@ def render_segment(job):
 
 
 def render_video(html, ids, events, total, work, workers, progress=lambda f: None, size=(1920, 1080), crf=CRF, fast=False,
-                 cancel=None, nice=0, pausable=False, times=None, speech=(), acts=(), mouth=(), jaws=None, burn=None):
+                 cancel=None, nice=0, pausable=False, times=None, speech=(), acts=(), mouth=(), jaws=None, burn=None, fade_out=0.0):
     """`speech`: [(start, end, who)] seconds when someone is speaking ("" = the narrator, or the speaker's name): a talking
-    character moves only then (a character that is a named speaker only while that speaker talks)."""
+    character moves only then (a character that is a named speaker only while that speaker talks).
+    `fade_out`: the picture fades to the slide background over the last seconds."""
     nframes = int(round(total * FPS)); speech = [(round(x[0], 3), round(x[1], 3), x[2] if len(x) > 2 else "") for x in speech]
     acts = [(round(a, 3), round(b, 3), n, k, kind) for a, b, n, k, kind in acts]
     mouth = [(round(x[0], 3), *x[1:]) for x in mouth]               # when each sentence starts, and how open the mouth is at each frame of it
-    key = hashlib.sha256(json.dumps([RENDER_VERSION, html.read_text(), ids, events, nframes, FPS, size, crf, fast, times, speech, acts, mouth, jaws, burn]).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([RENDER_VERSION, html.read_text(), ids, events, nframes, FPS, size, crf, fast, times, speech, acts, mouth, jaws, burn, fade_out]).encode()).hexdigest()
     # each timing (each narrator voice, pace…) keeps its own render, so switching back to an earlier voice reuses its picture
     video = work / f"video-{key[:16]}.mp4"
     if video.exists():
@@ -1140,7 +1179,7 @@ def render_video(html, ids, events, total, work, workers, progress=lambda f: Non
         q, stop, pause = mgr.Queue(), mgr.Event(), mgr.Event()
         futures = [ex.submit(render_segment, (str(html), ids, events, int(bounds[i]), int(bounds[i + 1]), total,
                                               str(segdir / f"{i:03}.mp4"), q, size, crf, fast, stop, threads, nice,
-                                              pause if pausable else None, times, speech, acts, mouth, jaws, burn))
+                                              pause if pausable else None, times, speech, acts, mouth, jaws, burn, fade_out))
                    for i in range(workers)]
         done = 0
         while not all(f.done() for f in futures):
@@ -1167,20 +1206,6 @@ KEEP_RENDERS = 4                                    # renders kept per module (a
 
 # ---------------------------------------------------------------- audio
 
-def loudnorm(src, dst, pre="", post="", target=-16, extra=()):
-    """Two-pass EBU R128 normalisation (linear) with optional filters before/after."""
-    lead = f"{pre}," if pre else ""
-    err = run([FFMPEG, "-hide_banner", "-i", src, "-af",
-               f"{lead}loudnorm=I={target}:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
-              capture_output=True, text=True).stderr
-    m = json.loads(err[err.rindex("{"): err.rindex("}") + 1])
-    ln = (f"loudnorm=I={target}:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
-          f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
-    tail = f",{post}" if post else ""
-    run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-af",
-         f"{lead}{ln},aresample={SR}:filter_type=kaiser:filter_size=64{tail}", "-ar", SR, *extra, dst])
-
-
 def resolve_music(arg):
     if not arg or arg == "none": return None
     if arg in music_beds.STYLES: return music_beds.ensure(arg, CACHE / "music")
@@ -1189,62 +1214,63 @@ def resolve_music(arg):
     return p
 
 
-def master_audio(clips, total, music, music_level, work):
+VOICE_LUFS, OUT_LUFS, PEAK = -19.0, -16.0, 0.8     # the voice on its own (one channel: -16 from two speakers); the finished mix, the usual level for web video; no sample goes over
+DUCK_LEAD, DUCK_DOWN, DUCK_UP, LIFT = 0.4, 0.12, 0.7, 8.0   # the music is down this long before a word, gets there this fast, comes back this slowly, by this many dB
+
+
+def master_audio(clips, total, music, music_level, work, music_out=MUSIC_OUT):
+    """The finished sound: the voice at one fixed gain, the music under it, the whole at web loudness. Every gain is measured once and then applied
+    as it is (nothing rides the level while it plays, so a stressed word stays stressed); a limiter only catches the odd peak."""
     mix = np.zeros(int((total + 1) * TTS_SR), dtype=np.float32)
     for t, a, *_ in clips:
         i = int(round(t * TTS_SR)); seg = mix[i:i + len(a)]; seg += a[:len(seg)]
     sf.write(work / "voice_raw.wav", mix[: int(total * TTS_SR)], TTS_SR)
-    loudnorm(work / "voice_raw.wav", work / "voice.wav",
-             pre="highpass=f=70,acompressor=threshold=-21dB:ratio=2.2:attack=8:release=120")
-    voice, _ = sf.read(work / "voice.wav", dtype="float32")
-    fade = f"afade=t=out:st={total - FADE_OUT:.3f}:d={FADE_OUT}"
-    final = work / "final.wav"
-
-    if music is None:
-        run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", work / "voice.wav",
-             "-af", fade, "-ac", 2, final]); return final
-
-    log(f"mixing music bed '{music.name}' ({music_level} dB under the voice, auto-ducked)")
-    n = len(voice)
-    # cut the music's rumble (standard under narration): leaves room for the voice and keeps the music audible on laptop and phone
-    # speakers; the kick and bass keep their punch above 90 Hz
-    raw = run([FFMPEG, "-hide_banner", "-loglevel", "error", "-stream_loop", "-1", "-i", music,
-               "-t", f"{n / SR:.3f}", "-af", "highpass=f=90:poles=2", "-ac", 2, "-ar", SR, "-f", "f32le", "-"],
-              capture_output=True).stdout
-    bed = np.frombuffer(raw, dtype=np.float32).reshape(-1, 2)[:n]
-    bed = np.pad(bed, ((0, n - len(bed)), (0, 0)))
-    import pyloudnorm
-    bed = bed * 10 ** ((-16 - pyloudnorm.Meter(SR).integrated_loudness(bed)) / 20)
-
-    # ducking: the music sits `music_level` dB under the voice while it speaks (from a quarter second before each sentence), rises
-    # 4 dB in the short breaths between sentences and 8 dB in longer pauses and slide changes, so the energy comes back between ideas
-    hop = SR // 100
-    speaking = np.zeros(n // hop + 1)
-    for t, a, *_ in clips:
-        speaking[max(0, int((t - 0.25) * 100)): int((t + len(a) / TTS_SR + 0.3) * 100)] = 1
-    quiet = np.zeros_like(speaking)                                   # how long each silent stretch lasts
-    i = 0
-    while i < len(speaking):
-        if speaking[i]: i += 1; continue
-        j = i
-        while j < len(speaking) and not speaking[j]: j += 1
-        quiet[i:j] = (j - i) / 100; i = j
-    target = np.where(speaking > 0, -music_level, np.where(quiet >= 1.0, -music_level + 8.0, -music_level + 4.0))
-    g, cur = np.empty_like(target), target[0]
-    for i, x in enumerate(target):                                    # smooth: 0.25 s down, 0.7 s up
-        cur += (x - cur) * (1 - np.exp(-1 / (100 * (0.25 if x < cur else 0.7))))
-        g[i] = cur
-    gain = 10 ** (np.interp(np.arange(n) / hop, np.arange(len(g)), g) / 20)
-    gain *= np.clip(np.arange(n) / (1.2 * SR), 0, 1)                  # a short music fade-in
-    # while the voice speaks, pull the music's 1-4 kHz back a further ~6 dB: that is where the consonants that make speech clear live,
-    # so busy music (hats, claps, chord stabs) can be lively without covering a word. A zero-phase band subtracted = a clean dip.
-    from scipy.signal import butter, sosfiltfilt
-    presence = sosfiltfilt(butter(2, [1000, 4000], "bandpass", fs=SR, output="sos"), bed, axis=0).astype(np.float32)
-    sp = np.interp(np.arange(n) / hop, np.arange(len(speaking)), np.convolve(speaking, np.ones(20) / 20, "same"))
-    bed = bed - (0.5 * sp)[:, None] * presence
-    out = voice[:, None] + bed * gain[:, None]
+    run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", work / "voice_raw.wav", "-af",
+         f"highpass=f=70,acompressor=threshold=-21dB:ratio=2.2:attack=8:release=120,aresample={SR}:filter_type=kaiser:filter_size=64",
+         "-ar", SR, "-c:a", "pcm_f32le", work / "voice_even.wav"])
+    voice, _ = sf.read(work / "voice_even.wav", dtype="float32"); n = len(voice)
+    loud = loudness(voice, SR)
+    if loud is not None: voice *= np.float32(10 ** ((VOICE_LUFS - loud) / 20))
+    k = min(n, int(FADE_OUT * SR)); voice[n - k:] *= np.linspace(1, 0, k, dtype=np.float32)       # (only a preview stops while someone is speaking)
+    sf.write(work / "voice.wav", voice, SR, subtype="FLOAT")
+    out = np.repeat(voice[:, None], 2, axis=1)
+    if music is not None:
+        last = max((t + len(a) / TTS_SR for t, a, *_ in clips), default=0.0)
+        music_out = max(FADE_OUT, min(music_out, total - last))      # never under the last word: the music leaves in the time that is really left
+        log(f"mixing music bed '{music.name}' ({music_level} dB under the voice, auto-ducked)")
+        # cut the music's rumble (standard under narration): leaves room for the voice and keeps the music audible on laptop and phone
+        # speakers; the kick and bass keep their punch above 90 Hz
+        raw = run([FFMPEG, "-hide_banner", "-loglevel", "error", "-stream_loop", "-1", "-i", music,
+                   "-t", f"{n / SR:.3f}", "-af", "highpass=f=90:poles=2", "-ac", 2, "-ar", SR, "-f", "f32le", "-"],
+                  capture_output=True).stdout
+        bed = np.frombuffer(raw, dtype=np.float32).reshape(-1, 2)[:n]
+        bed = np.pad(bed, ((0, n - len(bed)), (0, 0)))
+        bed = bed * 10 ** ((VOICE_LUFS - (loudness(bed, SR) or VOICE_LUFS)) / 20)
+        # ducking: the music sits `music_level` dB under the voice while it speaks. It is fully down just before each word (it starts 0.4 s ahead
+        # and gets there fast), and in every silence it comes back up toward 8 dB more at one slow rate, so a longer pause simply gets further:
+        # nothing in a breath, the energy back between ideas, and the floor to itself before the first word and after the last
+        hop = SR // 100
+        speaking = np.zeros(n // hop + 1)
+        for t, a, *_ in clips:
+            speaking[max(0, int((t - DUCK_LEAD) * 100)): int((t + len(a) / TTS_SR + 0.3) * 100)] = 1
+        target = np.where(speaking > 0, -music_level, -music_level + LIFT)
+        g, cur = np.empty_like(target), target[0]
+        for i, x in enumerate(target):
+            cur += (x - cur) * (1 - np.exp(-1 / (100 * (DUCK_DOWN if x < cur else DUCK_UP))))
+            g[i] = cur
+        secs = np.arange(n) / SR
+        gain = 10 ** (np.interp(secs * 100, np.arange(len(g)), g) / 20) * np.clip(secs / MUSIC_IN, 0, 1)
+        gain *= np.cos(np.clip((secs - (n / SR - music_out)) / music_out, 0, 1) * np.pi / 2) ** 2      # the music leaves on a slow curve: no swell and drop
+        # while the voice speaks, pull the music's 1-4 kHz back a further ~6 dB: that is where the consonants that make speech clear live,
+        # so busy music (hats, claps, chord stabs) can be lively without covering a word. A zero-phase band subtracted = a clean dip.
+        from scipy.signal import butter, sosfiltfilt
+        presence = sosfiltfilt(butter(2, [1000, 4000], "bandpass", fs=SR, output="sos"), bed, axis=0).astype(np.float32)
+        sp = np.interp(secs * 100, np.arange(len(speaking)), np.convolve(speaking, np.ones(20) / 20, "same"))
+        out = out + ((bed - (0.5 * sp)[:, None] * presence) * gain[:, None]).astype(np.float32)
     sf.write(work / "mix_raw.wav", out, SR, subtype="FLOAT")
-    loudnorm(work / "mix_raw.wav", final, pre="alimiter=limit=0.8:level=false", post=fade)
+    loud = loudness(out, SR); final = work / "final.wav"
+    run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", work / "mix_raw.wav", "-af",
+         f"volume={OUT_LUFS - loud if loud is not None else 0.0:.2f}dB,alimiter=limit={PEAK}:level=false", "-ar", SR, final])
     return final
 
 
@@ -1482,6 +1508,8 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
     times = None
 
     acts_tl, fell_back, cap_words = [], [], []
+    lead = MUSIC_LEAD if music_path and opens_early(scenes) else PRE_ROLL       # with music, a video that starts by talking lets the music be heard first
+    early = lead - OPEN_AT if lead > PRE_ROLL else 0.0                           # ...and has its first slide up before the first word (an action or a written pause does that already)
 
     def timeline_for(subset):
         nonlocal times, voice
@@ -1504,11 +1532,11 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
                     fell_back.append(f"Groq kept sending this line with sound missing: “{c[:60]}”. Make the video again in a while to replace it.")
         said = word_times(subset, voice, speed, tts_cache, pron)
         cuts = sentence_cuts(subset, audio, said, pron, voice)
-        times = [[[(w, round(x + sum(s for at, s, _ in cuts.get((si, ci), ()) if x >= at - 0.02), 3)) for w, x in ws] for ci, ws in enumerate(row)]
-                 for si, row in enumerate(said)] if cued else None      # a word after a pause is said that much later
+        times = [[[(w, round(x + sum(s for at, s, _ in cuts.get((si, ci), ()) if x >= at - 0.02) + (0.0 if si or ci else early), 3)) for w, x in ws] for ci, ws in enumerate(row)]
+                 for si, row in enumerate(said)] if cued else None      # a word after a pause is said that much later (and the opening sentence's, after its slide came up early)
         spans, actors = measure_page(html, [s["id"] for s in subset], times)
         acts_tl.clear(); cap_words[:] = piece_words(subset, said, cuts)
-        return build_timeline(subset, audio, spans, hold, present={i: set(a) for i, a in enumerate(actors)}, acts_out=acts_tl, cuts=cuts)
+        return build_timeline(subset, audio, spans, hold, present={i: set(a) for i, a in enumerate(actors)}, acts_out=acts_tl, cuts=cuts, lead=lead, early=early)
 
     if preview_seconds:      # narrate only as many scenes as the preview needs
         if cloudvoice.engine(split_voice(voice)[0]) == "google":          # one request covers the first slides, and the video reuses it
@@ -1528,9 +1556,9 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
                          size=QUALITIES[quality], fast=bool(preview_seconds), times=times,
                          speech=[(t, t + len(a) / TTS_SR, who) for t, a, _, who in clips],
                          mouth=[(t, lv := mouth_levels(a), mouth_path(lv, talk[who]) if who in talk else None) for t, a, _, who in clips], jaws=jaws, acts=[x for x in acts_tl if x[0] < total],
-                         burn=burned_cues(clips, cap_words[:len(clips)]) if burn else None)
+                         burn=burned_cues(clips, cap_words[:len(clips)]) if burn else None, fade_out=0.0 if preview_seconds else FADE_OUT)
     step("audio")
-    wav = master_audio(clips, total, music_path, music_level, work)
+    wav = master_audio(clips, total, music_path, music_level, work, FADE_OUT if preview_seconds else MUSIC_OUT)
     step("finish")
     srt, vtt = out.with_suffix(".srt"), out.with_suffix(".vtt")
     captions(clips, srt, vtt, cap_words[:len(clips)])

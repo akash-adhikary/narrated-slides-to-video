@@ -122,4 +122,4 @@ def test_a_slide_change_waits_for_the_pause_or_the_last_graphic_whichever_is_lat
     pass  # (it used to wait for both, one after the other: 2.5 s here)
     from html2mp4 import compose
     assert f"leaving ? {round(cli.SCENE_GAP * 1000)} +" in compose.PLAYER_JS                                     # the page's player waits as long at a slide change
-    one = cli.build_timeline(scenes[:1], clips[:1], [{}]); assert one[2] == pytest.approx(cli.PRE_ROLL + 1 + cli.END_HOLD + cli.FADE_OUT) == pytest.approx(3.4)
+    one = cli.build_timeline(scenes[:1], clips[:1], [{}]); assert one[2] == pytest.approx(cli.PRE_ROLL + 1 + cli.END_HOLD + cli.FADE_OUT) == pytest.approx(3.6)

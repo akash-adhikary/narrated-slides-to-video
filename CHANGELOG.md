@@ -39,6 +39,10 @@ All notable changes to this project are documented here. The format follows
 - **Shorter waits:** a slide change is about 1.2 s (the wait for the last picture runs inside it), and the video ends 1 s after the last word instead of 1.6.
 - **A `[pause]` written at the end of a line never shortens the pause the narrator takes there anyway.**
 - A video asked for again after an update is made again, not handed back as already made.
+- **The sound mix:** every line is brought to the same loudness before mixing, whichever voice or service said it (a character no longer sits above or below the narrator, and the voice on this computer is as loud as the online ones). The voice and the music each get one measured gain, and the whole lands at -16 LUFS without being squashed.
+- **With music, the music is heard first:** the first word comes 0.9 s later, with the first slide already up.
+- **The ending:** the music leaves over the last 2 seconds instead of swelling and being cut, and the picture fades to the slide's background colour.
+- **In a pause, the music comes up at one even rate** and is fully down again on the next word.
 - **What a character does no longer needs a redesign.** Adding, moving or removing an action (wink, spin, wave) is free and quick; only a character new to a slide is.
 - **`Voice: Spotter = same, pitch +2, pace 1.1`** changes a character's own voice a little. The assistant uses it, instead of swapping the voice for another one.
 

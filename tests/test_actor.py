@@ -259,7 +259,7 @@ def test_a_timeline_without_characters_is_what_it_always_was():
     assert [e[1:] for e in ev] == [(0, 0), (0, 1), (1, 0)] and ev[0][0] == pytest.approx(P) and ev[1][0] == pytest.approx(P + 1.0 + G)
     t1 = max(P + 1.0 + G + 0.5 + G + S, P + 1.0 + G + 0.9 + cli.SETTLE_HOLD) + 0.5                              # the slide-change pause or the slide's last graphic, whichever is later, then the pacing hold
     assert ev[2][0] == pytest.approx(t1) and len(clips[0]) == 4
-    assert total == pytest.approx(8.8)                       # 0.6 + two sentences + a slide change + the last slide's own 2 s hold + the ending, worked out by hand
+    assert total == pytest.approx(t1 + 0.8 + 2.0 + cli.END_HOLD + cli.FADE_OUT) == pytest.approx(9.0)      # then the last sentence, the last slide's own 2 s hold and the ending (2 s, as long as the music takes to leave)
 
 
 # ---------------------------------------------------------------- the player
@@ -557,3 +557,25 @@ def test_importing_the_same_character_again_only_adds_its_new_actions(tmp_path, 
     assert got["id"] == mine["id"] and got["voice"] == "Buddy" and {"wave", "spin", "dance", "big laugh"} <= set(got["actions"]) and "only what was new" in notes[0]
     assert sum((i.get("animated") or {}).get("mode") == "character" for i in media.listing()) == 1
     assert media.get(got["actions"]["spin"])["action_of"] == mine["id"]
+
+
+def audio(*seconds): return [np.zeros(int(s * cli.TTS_SR), np.float32) for s in seconds]
+
+
+def test_with_music_the_first_slide_is_up_before_the_first_word():
+    sc = {"id": "s1", "chunks": ["a", "b"]}; L, G = cli.MUSIC_LEAD, cli.CHUNK_GAP
+    plain = cli.build_timeline([sc], [audio(1.0, 0.5)], [{"0": 0, "1": 0}])
+    ev, clips, total = cli.build_timeline([sc], [audio(1.0, 0.5)], [{"0": 0, "1": 0}], lead=L, early=L - cli.OPEN_AT)
+    assert ev[0] == (pytest.approx(cli.OPEN_AT), 0, 0) and clips[0][0] == pytest.approx(L)                         # the slide, then the voice
+    assert ev[1][0] == pytest.approx(L + 1.0 + G) and total == pytest.approx(plain[2] + L - cli.PRE_ROLL)          # nothing else moves: the video is that much longer
+    assert plain[0][0][0] == pytest.approx(cli.PRE_ROLL) and plain[1][0][0] == pytest.approx(cli.PRE_ROLL)         # without music: as it always was
+    assert cli.opens_early([sc]) and not cli.opens_early([{**sc, "acts": {0: [("Spotter", "wave", "clip", 0.5)]}}]) and not cli.opens_early([{**sc, "delivery": {0: {"before": 1.0}}}])
+    acted = {**sc, "who": {1: "Spotter"}, "acts": {0: [("Spotter", "jump", "motion", 1.1)]}}
+    ev, clips, _ = cli.build_timeline([acted], [audio(1.0, 0.5)], [{"0": 0, "1": 0}], present={0: {"Spotter"}}, lead=L, early=0.0)
+    assert ev[0] == (pytest.approx(L), 0, -1)                                                                      # an action first: the slide opens with it, as before
+
+
+def test_the_ending_fade_reaches_the_background_on_the_last_frame():
+    n, k = 300, int(round(cli.FADE_OUT * cli.FPS))
+    assert cli.fade_at(n - k - 1, n, cli.FADE_OUT) is None and cli.fade_at(n - k, n, cli.FADE_OUT) == 0.0 and cli.fade_at(n - 1, n, cli.FADE_OUT) == 1.0
+    assert 0.4 < cli.fade_at(n - k // 2, n, cli.FADE_OUT) < 0.6 and cli.fade_at(n - 1, n, 0.0) is None            # a preview has no ending: no fade
