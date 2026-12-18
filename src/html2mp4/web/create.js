@@ -37,6 +37,7 @@ function select(group, id, byUser){
   document.querySelectorAll(`#${group === "voice" ? "voices" : "music"} .tile`).forEach(t => t.setAttribute("aria-checked", t.dataset.id === id));
   $("#volRow").classList.toggle("off", state.music === "none");
   markGroups(); summary(); if(byUser) afterChange();
+  if(group === "voice") renderCast();                                  // a character's note depends on the narrator's service
 }
 // a video is made and a setting changes: back to Preview / Create for the new version (the made one stays in Your videos)
 const fullKey = () => settingsKey() + "|" + state.quality + "|" + state.burn;
@@ -394,6 +395,7 @@ state.cast = {};                                        // character -> voice ch
 let castVoices = null;
 async function castVoiceList(){ if(!castVoices){ try{ castVoices = (await api("/api/voices/characters")).voices; }catch(e){ castVoices = []; } } return castVoices; }
 const castValue = (id, pitch, pitched) => id + (pitch && pitch !== "0" && !pitched ? " " + pitch : "");
+const online = v => /^(el|gg|gq):/.test(v || "");                       // a voice from ElevenLabs, Google or Groq (the others are made on this computer)
 async function renderCast(){
   const u = state.upload, cast = (u && u.cast) || [];
   $("#castBox").hidden = !cast.length; if(!cast.length) return;
@@ -412,7 +414,8 @@ async function renderCast(){
         ${[["0", "Natural pitch"], ["+2", "A little higher"], ["+4", "Higher, playful"], ["+6", "Cartoon"], ["-2", "A little lower"]].map(([v, l]) => `<option value="${v}" ${v === (lift || "0") ? "selected" : ""}>${l}</option>`).join("")}</select>
       <button class="play" type="button" aria-label="Listen to ${esc(c.name)}'s voice">${playSvg}</button>
       <div class="cast-foot">${state.cast[c.name] ? `<span>Changed for this video.</span><button class="link" type="button" data-cast="reset">Back to ${esc(c.name)}'s own</button>` : `<span>${esc(c.name)}'s own voice in this module.</span>`}
-        ${c.picture ? `<button class="link" type="button" data-cast="save" title="Use this voice for ${esc(c.name)} in every module from now on">Make it ${esc(c.name)}'s voice everywhere</button>` : ""}</div>
+        ${c.picture ? `<button class="link" type="button" data-cast="save" title="Use this voice for ${esc(c.name)} in every module from now on">Make it ${esc(c.name)}'s voice everywhere</button>` : ""}
+        ${online(state.voice) && !online(id) ? `<span class="cast-mixed">Made on this computer, next to an online narrator: they won't sound like one recording, and ${esc(c.name)} can't act on tones. Choose a voice from the narrator's service for a closer match.</span>` : ""}</div>
     </div>`;
   }).join("");
   $("#castRows").querySelectorAll(".cast-row").forEach(row => {

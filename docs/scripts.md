@@ -269,12 +269,12 @@ at the start of a slide opens the slide with Spotter. The preview player and the
 narrator, with their voice in this module: pick another voice or pitch there, and **Listen**. It applies to that video only;
 **Make it Spotter's voice everywhere** saves it as the character's voice instead.
 
-**Voices.** A character speaks with the voice set for it in **Settings > Media library > its picture > Voice** (Puppy by default: a bright,
-quick, boyish voice made from Puck lifted six semitones; Pup High, Buddy and Sunny are the others; **Listen** plays a sample). Any
+**Voices.** A character speaks with the voice set for it in **Settings > Media library > its picture > Voice** (Male by default: a natural
+man's voice on this computer, as recorded; Puppy, Pup High, Buddy and Sunny are lifted, playful ones; **Listen** plays a sample). Any
 narrator voice can be chosen there too (ElevenLabs, Google, Groq or the ones on this computer, for the keys you've saved, including a
 voice you cloned in ElevenLabs), with a pitch beside it: natural, a little higher, playful, cartoon or a little lower. To use a
 different one in one script, add `Voice: Spotter = Buddy`, or adjust it: `Voice: Spotter = Puppy, pitch +2, pace 1.1`. Lifting the pitch
-also makes the voice sound smaller and younger, which is what a character wants. The narrator's voice is still chosen on the Create page.
+also makes the voice sound smaller and younger, like a cartoon; leave it at natural for a grown-up voice. The narrator's voice is still chosen on the Create page.
 
 **What he can do** is shown in the same place: clips of him (wave, wink…), plus built-in motions of his picture that need no video:
 `jump`, `hop`, `nod`, `shake`, `bounce`, `wiggle` and `spin`. See [Characters](characters.md) to make your own.

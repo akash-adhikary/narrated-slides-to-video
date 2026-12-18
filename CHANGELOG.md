@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Try every voice on one script:** `python -m html2mp4.voicetrial script.txt -o folder --run kokoro,groq,…` voices a script in each engine, sound only (no slides, no frames), and writes a page that plays them one after another. A step never changes engine and never uses a paid backup key; it counts what it sends and stops at its limit ([docs](docs/cli.md)).
+- **A note when voices are mixed:** a `Voice:` line that gives a character a voice made on this computer while the narrator is an online voice is pointed out under the script and beside the character on the Create video page, with what to choose instead.
 - **The assistant can use the web.** Ask it for a picture, a logo, a short clip or a fact, and it searches, reads pages, looks at the pictures it finds and keeps the right one in your media library, with where it came from. It finds logos drawn in a page (the sharp kind) as well as pictures, and says what it kept and where from. Nothing on a private network is fetched. A web search costs a cent; a message that uses the web usually $0.20 to $0.40 in all.
 - **Make a copy** of a module (Write > Your modules): its script, slides and every version, to try something without touching the original.
 - **Your modules** shows the newest six, with **View more** and a search by name or title.
@@ -31,13 +33,21 @@ All notable changes to this project are documented here. The format follows
 - **Groq's one-time voice terms are checked when a key is saved or tested.** If they still have to be accepted, the page says so and links to the right place.
 
 ### Changed
+- **Online voices are used as they read the line.** Groq, ElevenLabs and Google pause at their own punctuation and lift a question by themselves, so the Studio no longer adds, stretches or trims pauses inside their lines; only a `[pause]` you write is added, and dead silence at the start and end of a clip is trimmed. The voice on this computer, which runs sentences together, still gets a short breath after `.` `!` `?`, placed between the words.
+- **A character's default voice is a natural man's voice** (`Male`: Michael, on this computer, not lifted). Puppy and the other lifted voices are still there to choose.
+- **Captions read as thoughts:** each is up for at least a second and no faster than 20 letters a second, timed to the words, with line breaks at punctuation; a character's caption starts with its name when it takes over.
+- **Shorter waits:** a slide change is about 1.2 s (the wait for the last picture runs inside it), and the video ends 1 s after the last word instead of 1.6.
+- **A `[pause]` written at the end of a line never shortens the pause the narrator takes there anyway.**
+- A video asked for again after an update is made again, not handed back as already made.
 - **What a character does no longer needs a redesign.** Adding, moving or removing an action (wink, spin, wave) is free and quick; only a character new to a slide is.
 - **`Voice: Spotter = same, pitch +2, pace 1.1`** changes a character's own voice a little. The assistant uses it, instead of swapping the voice for another one.
 
 ### Fixed
+- **A pause the Studio added could cut into a word** ("Hey you!" clipped, "much;" split in two, a pause a word late). Pauses now go only where the voice itself left a silence, or, for the voice on this computer, between two words, eased in and out.
+- **A small click at the start or end of a recording no longer stops the silence there being trimmed** (a line came in 0.4 s late). Saved recordings are put right when next used, without voicing them again.
+- The assistant no longer spends a second call asking itself for a `Map:` line when the note was about something else (a `Feel:` the voices can't act on).
 - **Safer web fetching** (found by checking the live server): the web assistant now connects only to the address it checked, so a name that changes between the check and the connection can't reach the server's own network; and a library file opened by itself can never run a script.
 - **New pictures in a large library were invisible to the slide designer.** It saw only the first 40 items, so a logo or photo added later was left out and its name drawn instead. A picture the script names is now always given to it directly, the newest pictures are always listed, and a slide missing a picture its script asks for is sent back.
-- **A line breathes at its own punctuation.** Voices hardly stop at an “!”, “?” or “:” inside a line (“Hey you! Interview on the calendar?”); the Studio now adds a short breath there, topping up what the voice left. Groq and Google mostly pause there already and are left alone; the on-computer voice and ElevenLabs often run on and get the breath. Only the sound is cut, so nothing is voiced again, and existing modules get it too.
 - **Never two of the same character on screen at once.** The player and the video keep only the largest picture of a character, in existing modules too, and the checker sends back a slide designed with two.
 - **A character always stands on the right, looking into the slide.** On the left it had its back to the content. The corner companion moves over in existing modules too, the next time a video is made.
 - **The camera never freezes on a shot:** it drifts slowly while it is looked at, and is back on the whole slide after about five seconds, however long the sentence.

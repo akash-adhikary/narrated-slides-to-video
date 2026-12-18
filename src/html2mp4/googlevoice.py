@@ -213,14 +213,48 @@ def read_passage(lines, voice, model=None):
     return audio if len(audio) and 0.03 < len(audio) / SR / max(1, letters) < 0.25 else None   # far too short or long: words were skipped or added
 
 
+def pauses_in(audio, sr=SR, least=0.15):
+    """The pauses inside a clip, as (start, end) seconds: 10 ms steps quieter than 6% of its loud level, for `least` seconds or longer. A click or a
+    breath shorter than 0.1 s between two of them is part of one pause; the silence before the first word and after the last is not a pause."""
+    hop = sr // 100; k = len(audio) // hop
+    if k < 3: return []
+    rms = np.sqrt((np.asarray(audio[:k * hop], np.float32).reshape(k, hop) ** 2).mean(1))
+    q = np.concatenate([[False], rms < max(0.004, 0.06 * float(np.percentile(rms, 95))), [False]]).astype(np.int8)
+    out = []
+    for i, j in zip(np.where(np.diff(q) == 1)[0], np.where(np.diff(q) == -1)[0]):
+        if (j - i) * 0.01 < least - 1e-9 and i and j < k: continue
+        if out and i - out[-1][1] < 10: out[-1][1] = j                               # too little sound between them to be a word
+        else: out.append([i, j])
+    return [(round(i * 0.01, 2), round(j * 0.01, 2)) for i, j in out if i >= 10 and j <= k - 10 and (j - i) * 0.01 >= least - 1e-9]
+
+
+STOP = re.compile(r"[,.;:!?…—–][\"”’')\]]*$")
+
+
 def estimate_words(text, audio, sr=SR):
-    """Word start times spread over the spoken part of the clip by letter count, with a little extra after punctuation."""
+    """Word start times, for a voice that sends none. The clip's own pauses split it into stretches of speech; each pause is given to the gap
+    between two words it fits best (by the letters said before it, and rather at a comma or a stop), and the words of a stretch are spread over
+    it by their letters, with a little extra after punctuation. So a word after a pause starts when the voice does, not while it is still silent
+    (spread over the whole clip, such a word came up to half a second early)."""
     words = text.split()
     loud = np.where(np.abs(audio) > 0.01)[0]
     if not words or not len(loud): return []
-    start, end = loud[0] / sr, loud[-1] / sr
-    weights = [len(re.sub(r"\W", "", w)) + 1 + (3 if re.search(r"[,.;:!?]$", w) else 0) for w in words]
-    total, acc, out = sum(weights), 0, []
-    for w, k in zip(words, weights):
-        out.append((w, start + (end - start) * acc / total)); acc += k
+    start, end, n = loud[0] / sr, loud[-1] / sr, len(words)
+    size = [len(re.sub(r"\W", "", w)) + 3 * len(re.findall(r"\d", w)) + 1 for w in words]          # (a digit is said as a word)
+    cum = np.concatenate([[0], np.cumsum(size)]) / sum(size)
+    gaps = sorted(sorted(((s, e) for s, e in pauses_in(audio, sr) if s > start and e < end), key=lambda g: g[0] - g[1])[:n - 1])      # the longest, at most one between two words
+    said = list(zip([start] + [e for _, e in gaps], [s for s, _ in gaps] + [end])); total = sum(b - a for a, b in said) or 1e-6
+    best = {0: (0.0, ())}                                              # the word a stretch starts at -> (how badly it fits so far, where the stretches before it start)
+    for i, (a, b) in enumerate(said[:-1]):
+        nxt = {}
+        for j, (c, path) in best.items():
+            for k in range(j + 1, n - (len(gaps) - 1 - i)):
+                c2 = c + (cum[k] - cum[j] - (b - a) / total) ** 2 + (0 if STOP.search(words[k - 1]) else 0.05)
+                if k not in nxt or c2 < nxt[k][0]: nxt[k] = (c2, path + (k,))
+        best = nxt
+    path = min((c + (1 - cum[j] - (said[-1][1] - said[-1][0]) / total) ** 2, p) for j, (c, p) in best.items())[1]
+    out = []
+    for (a, b), i, j in zip(said, (0,) + path, path + (n,)):
+        w = [s + (3 if re.search(r"[,.;:!?]$", words[k]) else 0) for k, s in zip(range(i, j), size[i:j])]        # a word before a comma or a stop is drawn out
+        out += [(words[k], float(a + (b - a) * sum(w[:k - i]) / sum(w))) for k in range(i, j)]
     return out

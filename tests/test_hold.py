@@ -112,3 +112,14 @@ def test_the_assistant_knows_about_hold_and_the_chat_card_names_it():
     old = S.replace("Hold: 3.5\n", ""); new = S
     assert chat.diff(old, new) == [{"slide": "s1", "title": "A", "kind": "timing"}]
     assert chat.diff(S, S) == []
+
+
+def test_a_slide_change_waits_for_the_pause_or_the_last_graphic_whichever_is_later():
+    scenes = [{"id": "s1", "chunks": ["a"]}, {"id": "s2", "chunks": ["b"]}]; clips = [[audio(1)], [audio(1)]]
+    gap = lambda spans: (lambda c: c[1][0] - (c[0][0] + 1))(cli.build_timeline(scenes, clips, spans)[1])            # silence between the two slides' voices
+    assert gap([{"0": 0.2}, {}]) == pytest.approx(cli.CHUNK_GAP + cli.SCENE_GAP) == pytest.approx(1.15)
+    assert gap([{"0": 2.0}, {}]) == pytest.approx(2.0 + cli.SETTLE_HOLD - 1) == pytest.approx(1.6)                                  # a graphic that lands late is seen for SETTLE_HOLD, and that is all
+    pass  # (it used to wait for both, one after the other: 2.5 s here)
+    from html2mp4 import compose
+    assert f"leaving ? {round(cli.SCENE_GAP * 1000)} +" in compose.PLAYER_JS                                     # the page's player waits as long at a slide change
+    one = cli.build_timeline(scenes[:1], clips[:1], [{}]); assert one[2] == pytest.approx(cli.PRE_ROLL + 1 + cli.END_HOLD + cli.FADE_OUT) == pytest.approx(3.4)

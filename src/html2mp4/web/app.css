@@ -903,6 +903,7 @@ body[data-viewing] .script-editor{opacity:.8}
 .cast-foot .link{background:none;border:0;padding:0;height:auto;color:var(--accent);font-weight:500;cursor:pointer;text-decoration:underline;text-underline-offset:2px;box-shadow:none}
 .cast-foot .link:hover{color:var(--ink)}
 .cast-foot{align-items:baseline;flex-wrap:wrap}
+.cast-mixed{flex-basis:100%;color:#a15c00}
 /* What's new: the release notes, shown once after an update and from the header */
 .wn-link{position:relative;background:none;border:0;cursor:pointer;font:inherit}
 .wn-link i{position:absolute;top:2px;right:-6px;width:7px;height:7px;border-radius:50%;background:var(--accent)}

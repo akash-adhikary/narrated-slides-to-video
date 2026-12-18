@@ -257,9 +257,9 @@ def test_a_timeline_without_characters_is_what_it_always_was():
     ev, clips, total = cli.build_timeline(scenes, [audio(1.0, 0.5), audio(0.8)], [{"0": 0.2, "1": 0.9}, {"0": 0}], hold=0.5)
     P, G, S = cli.PRE_ROLL, cli.CHUNK_GAP, cli.SCENE_GAP
     assert [e[1:] for e in ev] == [(0, 0), (0, 1), (1, 0)] and ev[0][0] == pytest.approx(P) and ev[1][0] == pytest.approx(P + 1.0 + G)
-    t1 = max(P + 1.0 + G + 0.5 + G, P + 1.0 + G + 0.9 + cli.SETTLE_HOLD) + 0.5                                  # the slide's last graphic, then the pacing hold
-    assert ev[2][0] == pytest.approx(t1 + S) and len(clips[0]) == 4
-    assert total == pytest.approx(10.15)                       # 0.6 + two sentences + a slide change + the last slide's own 2 s hold + the ending, worked out by hand
+    t1 = max(P + 1.0 + G + 0.5 + G + S, P + 1.0 + G + 0.9 + cli.SETTLE_HOLD) + 0.5                              # the slide-change pause or the slide's last graphic, whichever is later, then the pacing hold
+    assert ev[2][0] == pytest.approx(t1) and len(clips[0]) == 4
+    assert total == pytest.approx(8.8)                       # 0.6 + two sentences + a slide change + the last slide's own 2 s hold + the ending, worked out by hand
 
 
 # ---------------------------------------------------------------- the player
@@ -385,7 +385,7 @@ def test_the_studio_chooses_voices_and_actions_for_a_character(client, monkeypat
     monkeypatch.setattr("html2mp4.studio.PREVIEWS", tmp_path / "previews")                                     # not the samples already made for real
     ch = sprite(voice=""); c = clip("Wink clip", 0.7)
     v = client.get("/api/voices/characters").json()
-    assert [x["id"] for x in v["voices"]][:2] == ["puppy", "pup-high"] and v["default"] == "am_puck|6|1.1"
+    assert [x["id"] for x in v["voices"]][:3] == ["male", "puppy", "pup-high"] and v["default"] == "am_michael"
     r = client.patch(f"/api/media/{ch['id']}", json={"voice": "Pup High"}).json()
     assert r["voice"] == "Pup High" and r["actor"]["motions"] == list(media.MOTIONS) and r["actor"]["clips"] == {}
     assert client.patch(f"/api/media/{ch['id']}", json={"voice": "Gandalf"}).status_code == 400
@@ -408,9 +408,9 @@ def test_a_character_without_a_voice_line_speaks_in_its_library_voice_or_the_def
     assert m.voices == {"Spotter": None}
     assert compose.scenes_js(m).startswith('var voices = {"Spotter": "am_puck|8|1.12"};')                                # the library's choice
     media.update(ch["id"], voice="")
-    assert compose.scenes_js(m).startswith('var voices = {"Spotter": "am_puck|6|1.1"};')                                # then the default (Puppy)
+    assert compose.scenes_js(m).startswith('var voices = {"Spotter": "am_michael"};')                                   # then the default (a plain man's voice)
     other = script.parse("Title: T\n## A\nSay: One.\nZelda say: Two.\n")
-    assert compose.scenes_js(other).startswith('var voices = {"Zelda": "am_puck|6|1.1"};')                              # no such character in the library either
+    assert compose.scenes_js(other).startswith('var voices = {"Zelda": "am_michael"};')                              # no such character in the library either
     named = script.parse("Title: T\nVoice: Spotter = Heart\n## A\nSay: One.\nSpotter say: Two.\n")
     assert compose.scenes_js(named).startswith('var voices = {"Spotter": "af_heart"};')                                 # the script wins
 

@@ -94,13 +94,13 @@ def test_a_question_before_a_pause_is_voiced_by_itself(tmp_path, monkeypatch):
     import json, soundfile as sf
     sc = {"id": "s1", "chunks": ["Ready? By the end, yes."], "delivery": {0: script.parse_delivery("at=1:2")}}
     assert cli.voiced(sc, 0, "af_heart") == f"Ready? {cli.PART}By the end, yes." and cli.voiced(sc, 0, "gg:Puck") == sc["chunks"][0]
-    assert cli.voiced({**sc, "delivery": {0: script.parse_delivery("at=2:1")}}, 0, "af_heart") == sc["chunks"][0]              # a pause in the middle of a phrase: one reading
+    assert cli.voiced({**sc, "delivery": {0: script.parse_delivery("at=2:1")}}, 0, "gq:hannah") == sc["chunks"][0]             # a pause in the middle of a phrase: one reading
     said = []
     class R:
         def __init__(self, t): self.audio = np.ones(cli.TTS_SR // 2, np.float32) * 0.2; self.tokens = []; said.append(t)
     monkeypatch.setattr(cli, "kokoro_pipeline", lambda lang: lambda text, **k: [R(text)])
     audio = cli.synthesize([sc], "af_heart", 0.9, tmp_path); cut = cli.sentence_cuts([sc], audio, cli.word_times([sc], "af_heart", 0.9, tmp_path))
-    assert said == ["Ready?", "By the end, yes."] and abs(cut[(0, 0)][0][0] - 0.62) < 0.06
+    assert said == ["Ready?", "By the end, yes."] and abs(cut[(0, 0)][0][0] - 0.725) < 0.06                                    # in the middle of the 0.45 s breath the two parts are joined with
 
 
 def test_the_mouth_travels_through_neighbouring_pictures():
@@ -138,18 +138,90 @@ def test_what_applying_redesigns_is_worked_out_from_the_script():
     assert studio.redesigned_by(a, a, [{"slides": ["s1"], "request": "x"}]) == ["s1"] and studio.redesigned_by(a, a, [{"slides": [], "request": "x"}]) is None
 
 
-def test_a_line_breathes_at_its_own_punctuation_without_being_voiced_again():
-    """“Hey you! Interview on the calendar?” A reader stops at the “!”; a voice hardly does. The sound gets the breath; the words sent to the voice don't change."""
+def test_a_breath_only_ever_lengthens_a_pause_the_voice_made():
+    """“Hey you! Interview on the calendar?” A reader stops at the “!”. Where an online voice paused too briefly, that pause is topped up; where it ran on,
+    nothing is added, as a cut in the sound falls inside a word. The words sent to the voice don't change."""
     from html2mp4 import cli
     import numpy as np
     assert cli.breaths("Hey you! Interview on the calendar? Thought so.") == [(2, 0.45, True), (6, 0.45, True)]
     assert cli.breaths("Step one: know the role, e.g. the job. At 3:30 it was 2.5 times.") == [(2, 0.32, True), (8, 0.4, True)]
     sc = {"chunks": ["Hey you! Interview on the calendar? Thought so."], "delivery": {0: {"at": [(6, 0.6)]}}}
-    assert cli.pauses(sc, 0) == [(2, 0.45, True), (6, 0.6, False)] and cli.voiced(sc, 0, "af_heart") == sc["chunks"][0].replace("Thought", cli.PART + "Thought")
-    sr = cli.TTS_SR; a = np.concatenate([np.full(int(sr * .4), .3, "float32"), np.zeros(int(sr * .02), "float32"), np.full(int(sr * .5), .3, "float32"), np.zeros(int(sr * .3), "float32"), np.full(int(sr * .4), .3, "float32")])
+    assert cli.pauses(sc, 0) == [(2, 0.45, True), (6, 0.6, False)] and cli.voiced(sc, 0, "gq:hannah") == sc["chunks"][0].replace("Thought", cli.PART + "Thought")
+    sr = cli.TTS_SR; sound = lambda s: np.full(int(sr * s), .3, "float32"); hush = lambda s: np.zeros(int(sr * s), "float32")
     words = [["hey", 0], ["you", .2], ["interview", .42], ["on", .6], ["the", .7], ["calendar", .8], ["thought", 1.22], ["so", 1.4]]
-    got = cli.pause_cuts(sc["chunks"][0], cli.pauses(sc, 0), a, words)
-    assert [k for *_, k in got] == [2, 6] and 0.38 < got[0][1] <= 0.45 and got[1][1] == 0.6           # topped up where the voice ran on; a written pause is kept as it is
+    ran_on = np.concatenate([sound(.4), hush(.02), sound(.5), hush(.3), sound(.4)])                    # 20 ms after "you": the closure of a consonant, not a pause
+    got = cli.pause_cuts(sc["chunks"][0], cli.pauses(sc, 0), ran_on, words)
+    assert [(k, secs) for _, secs, k in got] == [(6, 0.6)]                                             # nothing at the "!"; the written pause is kept as it is
+    paused = np.concatenate([sound(.4), hush(.14), sound(.5), hush(.3), sound(.4)])                    # 0.14 s after "you": a pause, but a short one
+    at, secs, k = cli.pause_cuts(sc["chunks"][0], cli.pauses(sc, 0), paused, words)[0]
+    assert k == 2 and abs(at - 0.47) < 0.02 and abs(secs - 0.31) < 0.02                                # topped up to 0.45 s, in the middle of it
+
+
+def test_a_pause_the_voice_made_belongs_to_one_mark_only():
+    """“Ready? Now: go on then.” She waited 0.58 s after “Ready?” (fine for a question) and ran on after “Now:”. Word times that run early put that
+    same silence in reach of the colon too, which would take a tenth of a second out of it as too long for a colon. It is the question's: left alone."""
+    from html2mp4 import cli
+    import numpy as np
+    sr = cli.TTS_SR; sound = lambda s: np.full(int(sr * s), .3, "float32"); hush = lambda s: np.zeros(int(sr * s), "float32")
+    text = "Ready? Now: go on then."; words = [["ready", 0], ["now", .25], ["go", .45], ["on", .6], ["then", .8]]
+    a = np.concatenate([sound(.3), hush(.58), sound(.2), hush(.02), sound(.8)])
+    assert cli.pauses({"chunks": [text]}, 0) == [(1, 0.45, True), (2, 0.32, True)] and cli.pause_cuts(text, cli.pauses({"chunks": [text]}, 0), a, words) == []
+
+
+def test_a_pause_the_voice_held_too_long_loses_its_middle():
+    """“Here's the thing: it gets easier.” The voice on this computer that waits 0.7 s at the colon, where a reader takes a third of a second: the pause keeps its length plus
+    a little (0.32 + 0.15), and the rest comes out of the middle of the silence, so no sound is touched."""
+    from html2mp4 import cli
+    import numpy as np
+    sr = cli.TTS_SR; text = "Here's the thing: it gets easier."; words = [["heres", 0], ["the", .3], ["thing", .45], ["it", .8], ["gets", 1.0], ["easier", 1.3]]   # (times that ignore the pause)
+    a = np.concatenate([np.full(int(sr * .6), .3, "float32"), np.zeros(int(sr * .7), "float32"), np.full(int(sr * .8), .3, "float32")])
+    sc = {"id": "s1", "chunks": [text]}; cuts = cli.sentence_cuts([sc], [[a]], [[words]], voice="af_heart")
+    assert cli.sentence_cuts([sc], [[a]], [[words]], voice="gq:hannah") == {}                            # an online voice's own pause is its reading: left as it is
+    (at, secs, k), = cuts[(0, 0)]; assert k == 3 and abs(at - 0.95) < 0.02 and abs(secs + 0.23) < 0.02
+    _, clips, total = cli.build_timeline([sc], [[a]], [{}], cuts=cuts); _, whole, longer = cli.build_timeline([sc], [[a]], [{}])
+    assert [c[2] for c in clips] == [text] and abs((longer - total) - 0.23) < 0.02                     # still one clip, so one caption: only shorter
+    got = clips[0][1]; assert abs(len(got) / sr - (2.1 - 0.23)) < 0.02 and np.array_equal(got[:int(sr * .6)], a[:int(sr * .6)]) and np.array_equal(got[-int(sr * .8):], a[-int(sr * .8):])      # only silence was taken
+    assert float(np.abs(got[int(sr * .62):int(sr * 1.05)]).max()) == 0
+    both = cli.build_timeline([sc], [[a]], [{}], cuts={(0, 0): [(0.95, -0.23, 3), (1.6, 0.5, 5)]})[1]                  # then a written pause further on: two clips, the first with its silence shortened
+    assert [c[2] for c in both] == ["Here's the thing: it gets", "easier."] and abs(len(both[0][1]) / sr - (1.6 - 0.23)) < 0.02 and abs(both[1][0] - both[0][0] - len(both[0][1]) / sr - 0.5) < 1e-6
+    from html2mp4 import compose, studio
+    assert "a.currentTime -= secs" in compose.PLAYER_JS                                                # the Studio's player skips it too
+
+
+def test_every_voice_reads_a_line_in_one_go_unless_a_pause_is_written_after_a_sentence(tmp_path, monkeypatch):
+    """Read sentence by sentence, the voice on this computer ended each one like a finished statement (questions too): a line is one reading."""
+    from html2mp4 import cli
+    import numpy as np
+    P = cli.PART; sc = {"id": "s1", "chunks": ["Hey you! Interview on the calendar? Thought so."]}
+    assert all(cli.voiced(sc, 0, v) == sc["chunks"][0] for v in ("af_heart", "am_michael", "am_puck|6|1.1", "gq:hannah", "el:abcdefgh12", "gg:Zephyr"))
+    one = lambda t, v="af_heart", **d: cli.voiced({"chunks": [t], "delivery": {0: d}}, 0, v)
+    assert one("Hey  you!") == "Hey  you!"                                                                              # the words as they were written, so a saved clip keeps its name
+    assert one("Hey you! Thought so.", at=[(2, 1.5)]) == f"Hey you! {P}Thought so." == one("Hey you! Thought so.", "gq:hannah", at=[(2, 1.5)])   # a written pause after a sentence: two readings
+    assert one("Really? Yes.", stress=[0]) == f"{cli.STRESSED}Really?{cli.STRESSED} Yes."
+    said = []
+    class R:
+        def __init__(self, t): self.audio = np.ones(cli.TTS_SR // 2, np.float32) * 0.2; self.tokens = []; said.append(t)
+    monkeypatch.setattr(cli, "kokoro_pipeline", lambda lang: lambda text, **k: [R(text)])
+    cli.synthesize([sc], "af_heart", 0.9, tmp_path)
+    assert said == ["Hey you! Interview on the calendar? Thought so."]
+
+
+def test_the_voice_on_this_computer_gets_its_breath_after_a_sentence_even_where_it_ran_on():
+    """It reads "Hey you! Interview…" with no silence between; its word times are measured, so the breath goes in just before the next word.
+    Online voices' times are estimates: there a breath only ever changes a pause the voice made."""
+    from html2mp4 import cli
+    import numpy as np
+    sr = cli.TTS_SR; a = np.concatenate([np.ones(int(0.6 * sr)) * 0.3, np.ones(int(0.03 * sr)) * 0.01, np.ones(int(1.0 * sr)) * 0.3]).astype(np.float32)   # a dip of 30 ms, no pause
+    words = [("hey", 0.0), ("you", 0.3), ("interview", 0.63), ("on", 1.0)]; text = "Hey you! Interview on it."
+    assert cli.pause_cuts(text, cli.breaths(text), a, words) == []                                       # an online voice: nothing cut into its sound
+    (cut,) = cli.pause_cuts(text, cli.breaths(text), a, words, exact=True)
+    assert 0.6 <= cut[0] <= 0.63 and cut[1] == 0.45 and cut[2] == 2                                     # in the dip, the breath an exclamation asks for
+    assert cli.pause_cuts("Too much; listen more.", cli.breaths("Too much; listen more."), a, [("too", 0.0), ("much", 0.3), ("listen", 0.63)], exact=True) == []   # not at a ; : —
+    sc = {"id": "s1", "chunks": [text], "voices": {0: "am_michael"}}
+    assert cli.sentence_cuts([sc], [[a]], [[words]], voice="gq:hannah")[(0, 0)] == [cut]                  # the character's own voice decides
+    assert cli.sentence_cuts([{**sc, "voices": {}}], [[a]], [[words]], voice="gq:hannah") == {}                     # an online voice: its sound as it made it
+    _, clips, _ = cli.build_timeline([sc], [[a]], [{}], cuts={(0, 0): [cut]})
+    assert abs(clips[0][1][-1]) < 0.01 and abs(clips[1][1][0]) < 0.01                                   # eased in and out at the cut: no click
 
 
 def test_a_breath_never_doubles_a_pause_the_voice_already_made_near_it():

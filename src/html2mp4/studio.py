@@ -284,7 +284,7 @@ def character_voices():
     try: narrators = voice_options()
     except Exception: narrators = [{"id": k, "name": n, "desc": d, "engine": "Kokoro (on this computer)"} for k, (n, d) in cli.VOICES.items()]  # noqa: BLE001 — an online list failing must not hide the rest
     return {"voices": made + [{"id": v["id"], "name": v["name"], "description": v["desc"], "group": v["engine"], "pitched": False} for v in narrators],
-            "default": cli.voice_spec("puppy")}
+            "default": cli.voice_spec(script.DEFAULT_CHARACTER_VOICE)}
 
 
 SAMPLES = HOME / "voice-samples"          # kept for good: an online voice's sample is asked for once, ever
@@ -423,11 +423,12 @@ def voice_replaced(job):
 
 
 def video_signature(text, req, music_arg):
-    """What a finished video depends on: the module, the voice, pace, music and its level, quality and the Studio's pacing."""
+    """What a finished video depends on: the module, the voice, pace, music and its level, quality and the Studio's pacing, and how this
+    Studio makes a video (one made before that changed isn't "already made": asking again makes the better one)."""
     import hashlib
     m = pathlib.Path(music_arg)
     track = hashlib.sha1(m.read_bytes()).hexdigest()[:12] if req.music.startswith("upload:") and m.exists() else req.music
-    return hashlib.sha256(json.dumps([text, req.voice, req.speed, track, req.music_volume, req.quality, config.hold_seconds(),
+    return hashlib.sha256(json.dumps([cli.RENDER_VERSION, text, req.voice, req.speed, track, req.music_volume, req.quality, config.hold_seconds(),
                                       sorted((req.cast or {}).items()), *(["burn"] if req.burn else [])]).encode()).hexdigest()[:24]
 
 
@@ -1025,7 +1026,7 @@ def hear_slide(body: HearIn):
     def work():
         try:
             audio = cli.synthesize([sc], voice, NARRATION_SPEED, cache, pronounce=pron); times = cli.word_times([sc], voice, NARRATION_SPEED, cache, pron)
-            _, clips, total = cli.build_timeline([sc], audio, [{}], cuts=cli.sentence_cuts([sc], audio, times, pron))
+            _, clips, total = cli.build_timeline([sc], audio, [{}], cuts=cli.sentence_cuts([sc], audio, times, pron, voice))
             out = cli.np.zeros(int((clips[-1][0] + 0.6) * cli.TTS_SR) + len(clips[-1][1]), "float32")
             for t, a, *_ in clips: i = int(t * cli.TTS_SR); out[i:i + len(a)] += a
             PREVIEWS.mkdir(parents=True, exist_ok=True); wav, dst = PREVIEWS / f"hear-{jid}.wav", PREVIEWS / f"hear-{jid}.m4a"
@@ -1841,11 +1842,12 @@ def narration_plan(pid, v, real=None):
 def narration_saved(files): return all(f.exists() and f.with_suffix(".json").exists() for row in files for f in row)
 
 
-def narration_cuts(scenes, files, times, pron):
-    """Where the player holds a sentence for a pause written inside it: [[ [[seconds into the clip, pause], ...] per sentence ] per slide]."""
+def narration_cuts(scenes, files, times, pron, voice=None):
+    """Where the player holds a sentence for a pause written inside it: [[ [[seconds into the clip, pause], ...] per sentence ] per slide].
+    A pause below zero: the player skips that much of a silence the voice held too long."""
     audio = [[cli.sf.read(f, dtype="float32")[0] if cli.pauses(sc, ci) else None for ci, f in enumerate(row)] for sc, row in zip(scenes, files)]
-    cuts = cli.sentence_cuts(scenes, audio, times, pron)
-    return [[[[at, secs] for at, secs, _ in cuts.get((si, ci), ())] for ci in range(len(row))] for si, row in enumerate(files)]
+    cuts = cli.sentence_cuts(scenes, audio, times, pron, voice)
+    return [[[[at + min(0.0, secs) / 2, secs] for at, secs, _ in cuts.get((si, ci), ())] for ci in range(len(row))] for si, row in enumerate(files)]      # (a pause held too long is skipped from where what comes out starts)
 
 
 def narration_mouths(scenes, files, jaws):
@@ -1862,7 +1864,7 @@ def narration_ready(pid, v, plan):
     q = f"?real={int(real)}" + (f"&v={v}" if v else "")
     return {"status": "done", "progress": 1.0, "label": "Ready", "error": "",
             "urls": [[f"/api/projects/{pid}/narration/audio/{si}/{ci}{q}" for ci in range(len(row))] for si, row in enumerate(files)],
-            "times": (times := cli.word_times(scenes, voice, NARRATION_SPEED, cache, pron)), "cuts": narration_cuts(scenes, files, times, pron),
+            "times": (times := cli.word_times(scenes, voice, NARRATION_SPEED, cache, pron)), "cuts": narration_cuts(scenes, files, times, pron, voice),
             "mouth": narration_mouths(scenes, files, player_jaws(projects.version_html(pid, v or projects.get(pid)["current"])))}
 
 

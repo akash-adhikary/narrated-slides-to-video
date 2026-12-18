@@ -428,7 +428,7 @@ def test_the_studio_voice_preview_never_uses_a_paid_voice(monkeypatch):
     monkeypatch.setattr(studio.config, "narrator_voice", lambda: "gq:hannah")
     assert studio.narration_voice() == studio.config.KOKORO_DEFAULT
     scenes = studio.preview_scenes([{"chunks": ["a", "b"], "voices": {1: "gq:austin", 0: "bm_daniel"}}, {"chunks": ["c"]}])
-    assert scenes[0]["voices"][1] == studio.cli.join_voice("am_puck", 0, 1.10) and scenes[0]["voices"][0] == "bm_daniel"
+    assert scenes[0]["voices"][1] == "am_michael" and scenes[0]["voices"][0] == "bm_daniel"
     assert not studio.cloudvoice.online(scenes[0]["voices"][1])
 
 
@@ -454,3 +454,11 @@ def test_redesigning_one_slide_keeps_what_was_said_about_the_others():
     p = {"current": 2, "versions": [{"n": 1, "issues": []}, {"n": 2, "issues": [{"slide": "s1", "message": "too small"}, {"slide": "s2", "message": "overlap"}, {"slide": "s3", "message": "low contrast"}]}]}
     assert studio.kept_issues(p, ["s2"], None, []) == [{"slide": "s1", "message": "too small"}, {"slide": "s3", "message": "low contrast"}]
     assert studio.kept_issues(p, ["s2"], {"s1": "s1", "s3": "s2", "s4": "s3"}, []) == [{"slide": "s1", "message": "too small"}, {"slide": "s3", "message": "overlap"}, {"slide": "s4", "message": "low contrast"}]
+
+
+def test_a_video_made_before_the_studio_changed_how_it_sounds_is_not_already_made(monkeypatch):
+    from types import SimpleNamespace
+    from html2mp4 import cli
+    req = SimpleNamespace(voice="af_heart", speed=0.9, music="none", music_volume="balanced", quality="1080p", cast={}, burn=False)
+    before = studio.video_signature("page", req, "none"); assert studio.video_signature("page", req, "none") == before
+    monkeypatch.setattr(cli, "RENDER_VERSION", cli.RENDER_VERSION + 1); assert studio.video_signature("page", req, "none") != before

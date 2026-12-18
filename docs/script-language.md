@@ -162,8 +162,11 @@ Say: [pause] Here's the thing.
 thought (“…”, a colon, a dash) or an exclamation, and takes a beat before a sentence that turns the story (“So…”, “But…”, “Now…”,
 “Here's the thing…”). Write a marker only when you want something different.
 
-**Who acts on tone.** ElevenLabs (fully with its Expressive model), Google (Flash 3.x) and Groq voices act on tone markers; the
-voice on this computer acts on pace only and ignores tone. Unknown words in brackets, like `[sic]`, stay in the text as written.
+**Who acts on what.** Groq, Google (Flash 3.x) and ElevenLabs' Expressive model (v3) are sent the tone as a tag in front of the line
+(`[proud] …`) and a stressed word in capitals. ElevenLabs' other models get no tag: a lively tone (excited, proud, playful…) only
+loosens the voice, and other tones change nothing. The voice on this computer ignores tones and `Feel:`; a stressed word is made a
+little louder. Pace: the voice on this computer and ElevenLabs follow it exactly; Groq and Google are told `[slowly]` or `[quickly]`
+when it differs by more than 5%. Unknown words in brackets, like `[sic]`, stay in the text as written.
 
 ## Seen: on-screen text
 
@@ -307,7 +310,7 @@ Voice: Spotter = Puck, pitch +2
   are suggestions; on-screen text comes from `Show:`, never from a note.
 - **`Hold:`** keeps the finished slide up longer after its last sentence, in seconds (0 to 30). Only timing: it never redesigns.
   For every slide at once, use **Settings > Pacing**.
-- **`Voice: Name = voice`** sets the voice a character uses in this script: a character voice (`Puppy`, `Pup High`, `Buddy`,
+- **`Voice: Name = voice`** sets the voice a character uses in this script: a character voice (`Male`, the default, a natural man's voice; or the lifted `Puppy`, `Pup High`, `Buddy`,
   `Sunny`), or any narrator voice, with optional `pitch +N` (semitones) and `pace N` (0.5 to 1.6): `Voice: Spotter = Puppy, pitch +2,
   pace 1.1`. Without it, the voice set for the character in the media library is used. The narrator's own voice is chosen when you
   make the video.

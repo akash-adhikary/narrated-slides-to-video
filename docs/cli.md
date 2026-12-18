@@ -101,6 +101,31 @@ html2mp4-music [DIR]
 Writes the built-in music beds (`gentle-pulse.flac`, `calm-pad.flac`, `warm-keys.flac`) to `DIR`, or to the current
 directory. Each is a 48-second seamless loop at 48 kHz, synthesised in code. The output is deterministic and free to use.
 
+## `python -m html2mp4.voicetrial`
+
+```
+python -m html2mp4.voicetrial SCRIPT.txt -o DIR [--run STEPS] [--plain]
+```
+
+Voices one script in each voice engine, sound only, to compare them. No slides are designed and no frames are made, so the only cost
+is the voicing. Without `--run` it lists the steps and sends nothing.
+
+| Step | Engine and model | Narrator, character |
+|---|---|---|
+| `kokoro`, `kokoro-puck` | Kokoro, on this computer | Heart; Male (Michael, as recorded), or Puck as recorded |
+| `groq`, `groq-own` | Groq, Orpheus | Hannah; Troy, or the voice the media library gives the character |
+| `eleven-turbo`, `eleven-v2`, `eleven-v3` | ElevenLabs Turbo v2.5, Multilingual v2, v3 | Jessica; Liam |
+| `google-lite`, `google-flash` | Google Gemini 3.8 Flash-Lite, 3.8 Flash | Zephyr; Puck |
+
+- A step uses one engine only. It never falls back to another engine and never uses a paid backup key: when a service has nothing left,
+  the step stops and says so, and the steps after it are not started.
+- Each step counts its requests and characters and stops at its own limit. A step is skipped when the free allowance would not cover it.
+- Clips go to the usual voice cache: a step that stopped carries on where it was, and a video made later with that voice reuses them.
+- `--plain` voices the script with its direction taken out (`Feel:`, tone markers, `*stress*`) into `<step>-plain`, to see what the
+  direction changes. Only the lines that had direction are voiced again.
+- Each step leaves `DIR/<step>/voice.wav` (the voice track with its pauses, before music), `narration/` and `step.json` (what was sent,
+  what it used, where each line is). `DIR/listen.html` plays every step, weakest first.
+
 ## Environment variables
 
 | Variable | Default | Effect |

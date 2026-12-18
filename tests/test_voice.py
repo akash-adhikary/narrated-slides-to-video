@@ -68,6 +68,9 @@ def test_pauses_follow_the_writing():
     sc = {"chunks": ["A statement.", "A question?", "Wow!", "And then…", "Next: this", "Told."], "delivery": {5: {"pause": 2.0}}}
     assert [cli.gap_after(sc, i) for i in range(6)] == [cli.CHUNK_GAP, 0.85, 0.55, 0.75, cli.CHUNK_GAP, 2.0]
     assert cli.gap_after({"chunks": ['He said "why?"']}, 0) == 0.85                 # a closing quote doesn't hide the question
+    asked = lambda secs: cli.gap_after({"chunks": ["Where next?"], "delivery": {0: {"pause": secs}}}, 0)
+    assert asked(0.5) == 0.85 and asked(0.85) == 0.85 and asked(1.5) == 1.5         # a written pause never shortens the one the narrator takes anyway
+    assert "Math.max(g, parseFloat(d.pause) || 0)" in compose.PLAYER_JS             # (the page's player: the same)
 
 
 def test_the_timeline_waits_where_the_script_says():
@@ -626,3 +629,57 @@ def test_a_free_google_key_is_told_from_a_paid_one(monkeypatch):
     monkeypatch.setattr(g, "fetch", answer([{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}])); assert g.billed("k") is False
     monkeypatch.setattr(g, "fetch", answer([{"violations": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-PaidTier1"}]}])); assert g.billed("k") is None
     monkeypatch.setattr(g, "fetch", lambda *a, **k: {"candidates": []}); assert g.billed("k") is True
+
+
+# ---------------------------------------------------------------- the silence around a line, and word times that follow its pauses
+def test_a_click_in_the_silence_before_a_line_is_not_the_line_starting(tmp_path):
+    """An online voice now and then sends a click, then half a second of nothing, then the line. Trimmed to the first sample that isn't silent, that
+    silence stayed in front of the line. A "t" that ends the line after a moment of silence is part of it."""
+    import json, soundfile as sf
+    sr = cli.TTS_SR; hush = lambda s: np.zeros(int(sr * s), np.float32); tone = lambda s, v=0.3: (v * np.sin(np.arange(int(sr * s)) * 0.1)).astype(np.float32)
+    click = hush(0.05); click[int(sr * 0.03):int(sr * 0.03) + 9] = 0.0053
+    a = np.concatenate([click, hush(0.4), tone(1.0), hush(0.08), tone(0.03, 0.05), hush(0.3), click, hush(0.2)])          # click · silence · the line · its last "t" · silence · click
+    start, end = cli.spoken_span(a)
+    assert abs(start / sr - 0.42) < 0.021 and abs(end / sr - (0.45 + 1.0 + 0.08 + 0.03 + 0.03)) < 0.021
+    assert cli.spoken_span(hush(1.0)) == (0, sr) and cli.spoken_span(tone(1.0)) == (0, sr)                               # nothing to find, nothing to take
+    f = tmp_path / "x.wav"; cli._write_clip(f, a, [("the", 0.46), ("line", 0.9)])
+    words = lambda p: [t for _, t in json.loads(p.with_suffix(".json").read_text())]
+    assert abs(sf.info(str(f)).duration - 1.2) < 0.05 and abs(words(f)[0] - 0.04) < 0.021 and abs(words(f)[1] - 0.48) < 0.021                # the word times move with it
+    old = tmp_path / "old.wav"; sf.write(old, a, sr); old.with_suffix(".json").write_text(json.dumps([("the", 0.46), ("line", 0.9)]))   # saved before: repaired when it is next used
+    assert abs(len(cli._tidied(old)) / sr - 1.2) < 0.05 and words(old) == words(f) and abs(sf.info(str(old)).duration - 1.2) < 0.05
+    again = old.stat().st_mtime_ns; assert abs(len(cli._tidied(old)) / sr - 1.2) < 0.05 and old.stat().st_mtime_ns == again               # once: a tidy clip is left alone
+
+
+def test_estimated_word_times_follow_the_pauses_of_the_clip():
+    """Groq and Google send no word times for a line voiced by itself. Spread over the whole clip by letters, a word after a pause came up to half a second
+    early. Each pause is now matched to the comma or stop it belongs to, and the words are spread over the speech between."""
+    from html2mp4 import googlevoice
+    sr = cli.TTS_SR; hush = lambda s: np.zeros(int(sr * s), np.float32); tone = lambda s: (0.3 * np.sin(np.arange(int(sr * s)) * 0.1)).astype(np.float32)
+    a = np.concatenate([hush(0.05), tone(0.7), hush(0.15), tone(0.75), hush(0.75), tone(0.65), hush(0.36), tone(1.9)])
+    got = dict((f"{w}{i}", t) for i, (w, t) in enumerate(googlevoice.estimate_words("Step one: know the role. Step two: ask everyone the same questions.", a, sr)))
+    assert abs(got["know2"] - 0.90) < 0.02 and abs(got["Step5"] - 2.40) < 0.02 and abs(got["ask7"] - 3.41) < 0.02       # each starts as its pause ends
+    assert got["Step0"] < got["one:1"] < 0.7 and got["the3"] < got["role.4"] < 1.65 and 3.41 < got["everyone8"] < got["questions.11"] < 5.3
+    assert googlevoice.pauses_in(a, sr) == [(0.75, 0.9), (1.65, 2.4), (3.05, 3.41)]
+    flat = googlevoice.estimate_words("One two three four.", tone(2.0), sr)                                             # no pause: spread over the clip, as before
+    assert [w for w, _ in flat] == ["One", "two", "three", "four."] and flat[0][1] < 0.01 and all(a < b for (_, a), (_, b) in zip(flat, flat[1:])) and flat[-1][1] < 1.6
+    late = np.concatenate([tone(1.0), hush(0.3), tone(0.04), hush(0.2)])                                                # a last sound too short to be a word: not a pause before one
+    assert googlevoice.pauses_in(late, sr) == [] and googlevoice.estimate_words("", a, sr) == [] and googlevoice.estimate_words("Hi.", hush(1.0), sr) == []
+
+
+def test_a_saved_line_gets_word_times_that_follow_its_pauses_without_being_voiced_again(tmp_path, monkeypatch):
+    """A line Groq voiced by itself, saved earlier: its word times were spread over the whole clip, so "it" was listed half a second early, inside the
+    pause. The next time the clip is used they are worked out again from the saved sound. Times that already fit the pauses are left as they are."""
+    import json, soundfile as sf
+    from html2mp4 import groqvoice
+    sr = cli.TTS_SR; hush = lambda s: np.zeros(int(sr * s), np.float32); tone = lambda s: (0.3 * np.sin(np.arange(int(sr * s)) * 0.1)).astype(np.float32)
+    a = np.concatenate([tone(0.6), hush(0.7), tone(0.8)]); text = "Here's the thing: it gets easier."
+    f = cli.clip_path(text, "gq:hannah", 0.9, tmp_path); sf.write(f, a, sr); times = f.with_suffix(".json")
+    times.write_text(json.dumps([["heres", 0.0], ["the", 0.3], ["thing", 0.45], ["it", 0.8], ["gets", 1.0], ["easier", 1.3]]))
+    monkeypatch.setattr(groqvoice, "_speech", lambda body: (_ for _ in ()).throw(AssertionError("nothing may be voiced again")))
+    cli.synthesize([{"id": "s1", "chunks": [text]}], "gq:hannah", 0.9, tmp_path); new = json.loads(times.read_text())
+    assert [w for w, _ in new] == ["heres", "the", "thing", "it", "gets", "easier"] and abs(new[3][1] - 1.3) < 0.02 and new[2][1] < 0.6 < 1.3 < new[4][1]
+    stamp = times.stat().st_mtime_ns; cli.synthesize([{"id": "s1", "chunks": [text]}], "gq:hannah", 0.9, tmp_path); assert times.stat().st_mtime_ns == stamp      # once
+    fits = [("heres", 0.0), ("the", 0.2), ("thing", 0.3), ("it", 1.25), ("gets", 1.5), ("easier", 1.8)]; assert cli.retimed(text, fits, a) is fits                  # lined-up or measured times: kept
+    assert cli.retimed("Other words: not these at all.", [("heres", 0.0), ("the", 0.3), ("thing", 0.45), ("it", 0.8), ("gets", 1.0), ("easier", 1.3)], a)[3][1] == 0.8   # not the same words: left alone
+    k = cli.clip_path(text, "af_heart", 0.9, tmp_path); sf.write(k, a, sr); k.with_suffix(".json").write_text(times.read_text().replace("1.3", "0.8"))
+    was = k.with_suffix(".json").read_text(); cli.synthesize([{"id": "s1", "chunks": [text]}], "af_heart", 0.9, tmp_path); assert k.with_suffix(".json").read_text() == was   # the voice on this computer measures its own

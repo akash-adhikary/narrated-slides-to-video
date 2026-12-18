@@ -451,6 +451,9 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function notice(text, ms){ clearTimeout(noticeTimer); noticeEl.textContent = text || ''; noticeEl.hidden = !text; if (text && ms) noticeTimer = setTimeout(function(){ notice(''); }, ms); }
   function clearTimers(){ timers.forEach(clearTimeout); timers = []; }
   function whoNow(){ var f = flat[pos]; return f && (scenes[f[0]].who || {})[f[1]] || ''; }   // who says this sentence ('' = the narrator)
+  function whoAt(i){ var f = flat[i]; return f ? (scenes[f[0]].who || {})[f[1]] || '' : null; }
+  var SEVERAL = flat.some(function(f, i){ return whoAt(i) !== whoAt(0); });
+  function capName(){ var w = whoNow(); return SEVERAL && w && whoAt(pos - 1) !== w ? w + ': ' : ''; }      // a caption says who, when a character starts talking (as the video's captions do)
   function talking(on){                            // a talking character (an animated image) moves only while the voice does: a named
     stage.classList.toggle('speaking', !!on);      // speaker's character only while that speaker talks
     var w = on ? whoNow() : ''; if (w) stage.setAttribute('data-speaker', w); else stage.removeAttribute('data-speaker');
@@ -588,7 +591,7 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function reveal(e){ e.classList.add('on'); if (e.hasAttribute('data-who') || e.querySelector('[data-who]')) { h2mPresenter(scenes[shot[0]].id); h2mOnlyOne(document.getElementById(scenes[shot[0]].id)); } if (e.hasAttribute('data-focus')) shoot(shot[0], shot[1], shot[2]); var i = cued.indexOf(e); if (i >= 0) cued.splice(i, 1); }
   function revealAll(){ cued.slice().forEach(reveal); }
   function ui(){
-    cap.textContent = flat[pos][2]; capbox.textContent = ccOn ? flat[pos][2] : ''; capbox.hidden = !ccOn;
+    var said = capName() + flat[pos][2]; cap.textContent = said; capbox.textContent = ccOn ? said : ''; capbox.hidden = !ccOn;
     count.textContent = (pos + 1) + ' / ' + flat.length; $('seekfill').style.width = ((pos + 1) / flat.length * 100) + '%';
     play.textContent = playing ? 'Pause' : 'Play';
     try { parent.postMessage({html2mp4: 'step', pos: pos, total: flat.length}, '*'); } catch (e) {}
@@ -610,11 +613,10 @@ PLAYER_JS = r"""/*h2m:player-js*/
   function dlOf(si, ci){ var o = {}, v = (scenes[si].dl || {})[ci]; (v || '').split(';').forEach(function(p){ var kv = p.split('='); if (kv[1] != null) o[kv[0]] = kv[1]; }); return o; }
   function gapAfter(si, ci){
     var d = dlOf(si, ci), t = (scenes[si].chunks[ci] || '').replace(/["”’')\s]+$/, '');
-    if (d.pause != null) return parseFloat(d.pause) || 0;
     var g = /\?$/.test(t) ? 0.85 : /(\.\.\.|…|:|—|–)$/.test(t) ? 0.75 : /!$/.test(t) ? 0.55 : 0.45;
     var nx = (scenes[si].chunks[ci + 1] || '').replace(/^\s*(\[[^\]]*\]\s*)+/, '');
     if (TURN.test(nx)) g = Math.max(g, 0.7);                // a beat before the story turns: "So…", "But…" (the video uses the same list)
-    return g;
+    return Math.max(g, parseFloat(d.pause) || 0);          // a written pause lengthens this one, it never shortens it
   }
   var TURN = /^(so|now|but|here's|here is|next|then|and now|okay|ok|alright|meanwhile|finally|in short|the result|the best part|the catch|the twist|which means|that's why|guess what)\b[,!?.…—\s]/i;
   function insideOf(si, ci){                       // pauses written inside a sentence: [[words said before it, seconds], ...]
@@ -691,7 +693,9 @@ PLAYER_JS = r"""/*h2m:player-js*/
     var cuts = ((studio.cuts || [])[si] || [])[ci] || [], cut = 0;
     function holdAt(){                             // a pause written inside the sentence: the voice waits there
       if (token !== my || cut >= cuts.length || a.paused || a.currentTime < cuts[cut][0]) return;
-      var secs = cuts[cut++][1]; a.pause(); talking(false);
+      var secs = cuts[cut++][1];
+      if (secs < 0) { a.currentTime -= secs; return; }      // a silence the voice held too long: skipped, as the video cuts it
+      a.pause(); talking(false);
       timers.push(setTimeout(function(){ if (token !== my) return; var p = a.play(); if (p && p.catch) p.catch(function(){ if (token === my) studioFailed(my); }); }, secs * 1000 / rate));
     }
     a.ontimeupdate = holdAt;

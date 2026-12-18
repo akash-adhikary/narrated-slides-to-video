@@ -19,7 +19,7 @@ usage:
   html2mp4 module.html --preview 10 -o preview.mp4   # first 10 seconds only
   html2mp4 module.html --quality 1440p --music-volume present
 """
-import functools, argparse, hashlib, json, os, pathlib, re, shutil, subprocess, sys, textwrap, time
+import functools, argparse, hashlib, json, os, pathlib, re, shutil, subprocess, sys, time
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np, soundfile as sf
 
@@ -50,7 +50,7 @@ class Cancelled(Exception):
 
 class ConversionError(Exception):
     """A problem with the input or settings, with a message meant for the person converting."""
-RENDER_VERSION = 17                     # bump to invalidate cached video renders
+RENDER_VERSION = 18                     # bump to invalidate cached video renders
 
 FPS = 30
 # Output size; the stage is rendered natively at that scale (vector-sharp, never upscaled). 1440p keeps colour detail at
@@ -64,9 +64,9 @@ TTS_SR, SR = 24000, 48000
 PRE_ROLL     = 0.6                      # silence before the first word
 VISUAL_LEAD  = 0.0                      # like the page's own player: visuals start exactly with their sentence
 CHUNK_GAP    = 0.45                     # breath between sentences
-SCENE_GAP    = 0.9                      # extra pause before a slide change
+SCENE_GAP    = 0.7                      # extra pause before a slide change (the page's player waits the same 700 ms)
 SETTLE_HOLD  = 0.6                      # fully built slide stays up this long before cutting
-END_HOLD     = 1.6                      # hold on the last frame
+END_HOLD     = 1.0                      # hold on the last frame, before the sound fades
 FADE_OUT     = 0.8                      # sound fades at the very end (the picture holds the last slide, as the page does)
 
 from html2mp4 import compose as _compose
@@ -443,14 +443,18 @@ def lift(a, words, text):
 
 def voiced(sc, ci, voice):
     """The text of sentence `ci` as it is voiced. "Ready? [pause 2s] Here we go." is two sentences with a silence between them: read in one breath the
-    first sounds cut off, so each is voiced by itself. (Google counts requests, so there it stays one; the silence is then put in its natural gap.)"""
-    text = sc["chunks"][ci]; at = delivery_of(sc, ci).get("at"); stress = delivery_of(sc, ci).get("stress")
-    if stress: text = " ".join(STRESSED + w + STRESSED if i in stress else w for i, w in enumerate(text.split()))
-    if not at or cloudvoice.engine(split_voice((sc.get("voices") or {}).get(ci, voice))[0]) == "google": return text
-    words = text.split()
-    for k, _ in sorted(at, reverse=True):
-        if 0 < k < len(words) and re.search(r"[.!?…][\"”’')]*$", words[k - 1]): words[k] = PART + words[k]
-    return " ".join(words)
+    first sounds cut off, so each is voiced by itself. (Google counts requests, so there it stays one; the silence is then put in its natural gap.)
+    Otherwise a line is read in one go, by every voice. (The voice on this computer was tried sentence by sentence: each sentence then ended like a
+    finished statement, an octave down, questions too, and the line sounded like separate announcements. Read whole, it runs on, but it is one voice.)"""
+    d = delivery_of(sc, ci); stress, words = d.get("stress") or (), sc["chunks"][ci].split()
+    engine = cloudvoice.engine(split_voice((sc.get("voices") or {}).get(ci, voice))[0])
+    ends = lambda k: 0 < k < len(words) and re.search(r"[.!?…][\"”’')]*$", words[k - 1])
+    at = {k for k, _ in d.get("at") or () if ends(k) and k - 1 not in stress} if engine != "google" else set()
+    starts, last = set(), 0
+    for k in sorted(at):                                                # (a piece needs a word in it: "Wait… ... what?" isn't cut between the two marks)
+        if any(_norm_word(w) for w in words[last:k]) and any(_norm_word(w) for w in words[k:]): starts.add(k); last = k
+    if not (starts or stress or (d.get("at") and engine != "google")): return sc["chunks"][ci]
+    return " ".join((PART if i in starts else "") + (STRESSED + w + STRESSED if i in stress else w) for i, w in enumerate(words))
 
 
 def pending(scenes, voice, speed, cache, pronounce=None, timings=False):
@@ -490,8 +494,10 @@ def synthesize(scenes, voice, speed, cache, progress=lambda f: None, pronounce=N
             try: _synthesize_todo(todo, v, speed, key, lambda f, d=done, n=len(todo): progress((d + f * n) / max(1, total)), lambda t: spoken(t, pronounce), need, *extra)
             except cloudvoice.VoiceServiceError as e: e.voice = v; raise       # which voice ran out (the narrator's or a character's)
         done += len(todo)
-    return [[level(sf.read(clip_path(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, cache, pronounce), dtype="float32")[0], chunk_voice(sc, ci, voice))
-             for ci in range(len(sc["chunks"]))] for sc in scenes]
+    def kept(sc, ci):
+        c, v = voiced(sc, ci, voice), chunk_voice(sc, ci, voice)
+        return level(_tidied(clip_path(c, v, speed, cache, pronounce), spoken(plain(c), pronounce) if cloudvoice.engine(v) in ("groq", "google") else None), v)
+    return [[kept(sc, ci) for ci in range(len(sc["chunks"]))] for sc in scenes]
 
 
 LEVEL, GIVE = -20.0, 2.5                                               # dB: how loud a sentence is, and how much louder or softer a feeling may make it
@@ -596,14 +602,50 @@ def _google_reading(lines, base, st, speed, cache, pronounce, model, male):
     return left
 
 
+def spoken_span(a):
+    """(first, last) sample of the speech in a clip, with 30 ms kept either side. Speech is where 20 ms steps are louder than a fiftieth of the
+    clip's loud level for most of a tenth of a second, plus any sound within a fifth of a second of it (the "t" that ends a word comes after a
+    moment of silence). A lone click far out in the silence before or after a line isn't part of it: the online voices send one now and then,
+    and trimming to the first sample that isn't silent kept half a second of dead air in front of a line or after it."""
+    n = TTS_SR // 50; k = len(a) // n
+    if k < 5: return 0, len(a)
+    e = np.sqrt((np.asarray(a[:k * n], np.float32).reshape(k, n) ** 2).mean(1)); on = e > max(0.002, 0.02 * float(np.percentile(e, 95)))
+    real = np.where(on & (np.convolve(on, np.ones(5), "same") >= 3))[0]              # three of five neighbouring steps
+    if not len(real): return 0, len(a)
+    near = np.where(on)[0]; near = near[(near >= real[0] - 10) & (near <= real[-1] + 10)]
+    pad = int(0.03 * TTS_SR); return max(0, near[0] * n - pad), min(len(a), (near[-1] + 1) * n + pad)
+
+
 def _write_clip(path, a, words):
     """Keep a voiced sentence: its sound with the silence around it trimmed to 30 ms, and its word times."""
-    idx = np.where(np.abs(a) > 0.004)[0]
-    if not len(idx): idx = np.array([0, max(0, len(a) - 1)])
-    pad = int(0.03 * TTS_SR)
-    start = max(0, idx[0] - pad)
-    sf.write(path, a[start: idx[-1] + pad], TTS_SR)
-    path.with_suffix(".json").write_text(json.dumps([(w, round(max(0.0, t - start / TTS_SR), 3)) for w, t in words]))
+    start, end = spoken_span(a)
+    sf.write(path, a[start:end], TTS_SR)
+    path.with_suffix(".json").write_text(json.dumps([(w, round(max(0.0, float(t) - start / TTS_SR), 3)) for w, t in words]))
+
+
+def retimed(sent, words, a):
+    """Word times that agree with the clip's own pauses. Times that were only estimated (a line Groq or Google voiced by itself, before the estimate
+    learned about pauses) run through them: a word is listed inside a silence, or no word starts where a silence ends. Those are worked out again
+    from the sound, so nothing is voiced again. Times that already fit (measured ones, lined-up ones) are returned as they are."""
+    from html2mp4.googlevoice import estimate_words, pauses_in
+    gaps = pauses_in(a, TTS_SR)
+    if len(words) < 2 or (all(any(abs(t - e) <= 0.15 for _, t in words) for _, e in gaps) and not any(s + 0.02 < t < e - 0.15 for _, t in words for s, e in gaps)): return words
+    new = [(_norm_word(w), round(t, 3)) for w, t in estimate_words(sent, a, TTS_SR) if _norm_word(w)]     # `sent` keeps its punctuation: that is how a pause is matched to its word
+    return new if [w for w, _ in new] == [w for w, _ in words] else words
+
+
+def _tidied(path, sent=None):
+    """A saved clip's sound. One saved before the trim learned to ignore clicks may still have a long silence in front of it or after it: that is
+    taken off for good the first time the clip is used again (its word times move with it), so nothing has to be voiced or paid for again.
+    `sent` (the words an online voice was given): its word times are also made to agree with its pauses (see retimed)."""
+    a = sf.read(path, dtype="float32")[0]; start, end = spoken_span(a); times = path.with_suffix(".json")
+    words = [(w, t) for w, t in json.loads(times.read_text())] if times.exists() else None; was = words
+    if start >= 0.1 * TTS_SR or len(a) - end >= 0.1 * TTS_SR:
+        a = a[start:end]; tmp = path.with_suffix(".tmp.wav"); sf.write(tmp, a, TTS_SR); os.replace(tmp, path)
+        if words: words = [(w, round(max(0.0, t - start / TTS_SR), 3)) for w, t in words]
+    if sent and words: words = retimed(sent, words, a)
+    if words != was: times.write_text(json.dumps(words))
+    return a
 
 
 def fallback_voice(spec):
@@ -665,13 +707,14 @@ def _synthesize_todo(todo, voice, speed, key, progress, say=lambda t: t, need=la
     for i, text in enumerate(todo):
         progress(i / len(todo))
         if not need(text): continue                                    # made meanwhile by another caller
-        if PART in text:                                               # voiced part by part, then joined with a breath between (where the pause goes)
-            parts, gap, a, words = [x.strip() for x in text.split(PART)], int(0.24 * TTS_SR), [], []
+        if PART in text:                                               # voiced part by part, then joined with the breath its punctuation asks for
+            parts, a, words = [x.strip() for x in text.split(PART)], [], []
             _synthesize_todo(parts, voice, speed, key, lambda f: None, plainly,
                              lambda t: not key(t).exists() or not key(t).with_suffix(".json").exists() or (groq and _damaged(str(key(t)), key(t).stat().st_mtime)), context)
             for k, x in enumerate(parts):
-                if k: a.append(np.zeros(gap, np.float32))
-                at = sum(map(len, a)) / TTS_SR; a.append(sf.read(key(x), dtype="float32")[0]); words += [(w, round(at + t, 3)) for w, t in json.loads(key(x).with_suffix(".json").read_text())]
+                b = sf.read(key(x), dtype="float32")[0]
+                if k: a.append(np.zeros(int(max(0.05, breath_after(parts[k - 1]) - quiet_edge(a[-1], True) - quiet_edge(b)) * TTS_SR), np.float32))      # with the quiet each part ends and starts with, the pause is the breath
+                at = sum(map(len, a)) / TTS_SR; a.append(b); words += [(w, round(at + t, 3)) for w, t in json.loads(key(x).with_suffix(".json").read_text())]
             sf.write(key(text), np.concatenate(a), TTS_SR); key(text).with_suffix(".json").write_text(json.dumps(words)); continue
         if eleven:                                                     # 0.9 is the Studio's calm Kokoro speed: ElevenLabs' natural pace is 1.0
             prev, nxt = (context or {}).get(text, ("", ""))
@@ -698,11 +741,7 @@ def _synthesize_todo(todo, voice, speed, key, progress, say=lambda t: t, need=la
         if semitones:
             n0 = len(a); a = pitch_shift(a, semitones, TTS_SR); k = len(a) / max(1, n0)
             words = [(w, t * k) for w, t in words]                      # the shifted clip keeps its length, to within a few milliseconds
-        idx = np.where(np.abs(a) > 0.004)[0]                           # trim silence, keep 30 ms
-        pad = int(0.03 * TTS_SR)
-        start = max(0, idx[0] - pad)
-        sf.write(key(text), a[start: idx[-1] + pad], TTS_SR)
-        key(text).with_suffix(".json").write_text(json.dumps([(w, round(max(0.0, t - start / TTS_SR), 3)) for w, t in words]))
+        _write_clip(key(text), a, words)
 
 
 # ---------------------------------------------------------------- browser
@@ -762,10 +801,29 @@ def _acts_before(sc, ci, present, si):
 def delivery_of(sc, ci): return (sc.get("delivery") or {}).get(ci) or {}
 
 
-# Inside a line, a voice hardly stops at "!", "?" or ":" ("Hey you! Interview on the calendar?"), though a person reading it would. So after each of
-# these, the line gets a short breath of its own: what the voice already left there is topped up to this much (seconds). Only the sound is cut: the
-# words sent to the voice don't change, so nothing is voiced again. A [pause] written at the same place is used instead.
+# Inside a line a reader breathes at "!", "?", ":" and the like, for about this long (seconds). The voice on this computer says each sentence of a
+# line by itself, with that breath between (see voiced). Everywhere else the voice's own pause decides: a pause it made at one of these marks is
+# topped up to the breath when it is too short, and loses its middle when it is far too long. Where it made no pause at all, nothing is added:
+# there is no silence to cut in, and a cut in the sound falls inside a word ("too mu- ch"). Only the sound is cut: the words sent to the voice
+# don't change, so nothing is voiced again. A [pause] written at the same place is used instead.
 BREATHS = (("!", 0.45), ("?", 0.45), ("…", 0.45), ("...", 0.45), (".", 0.4), (":", 0.32), (";", 0.3), ("—", 0.3), ("–", 0.3))
+OWN, OVER = 0.12, 0.15                  # a pause the voice made is at least this long (the closure of a "k" or a "t" is shorter); a breath may be this much too long before it is trimmed
+
+
+def quiet_edge(a, end=False):
+    """Seconds of quiet a clip starts with (or ends with): 10 ms steps under 6% of its loud level, which is how a pause is heard in pause_cuts."""
+    hop = TTS_SR // 100; k = len(a) // hop
+    if not k: return 0.0
+    e = np.sqrt((np.asarray(a[:k * hop], np.float32).reshape(k, hop) ** 2).mean(1)); loud = np.where(e >= max(0.004, 0.06 * float(np.percentile(e, 95))))[0]
+    return 0.0 if not len(loud) else float(k - 1 - loud[-1] if end else loud[0]) * 0.01
+
+
+def breath_after(text):
+    """The breath a reader takes after these words, from how they end (0.3 s when they end in none of the stops)."""
+    bare = re.sub(r"[\"”’')\]\s]+$", "", plain(text))
+    return next((s for p, s in BREATHS if bare.endswith(p)), 0.3)
+
+
 NOT_ENDS = {a.lower() for a in __import__("html2mp4.script", fromlist=["x"]).ABBREVIATIONS}
 
 
@@ -789,27 +847,28 @@ def pauses(sc, ci):
 
 def gap_after(sc, ci):
     """The silence after sentence `ci` of a scene. It follows the writing, like a person reading aloud: longer after a question, a
-    trailing thought or an exclamation. A [pause] in the script sets its own length. (The page's player uses the same rule.)"""
+    trailing thought or an exclamation. A [pause] written there is the silence, unless this pause is longer already. (The page's player uses the same rule.)"""
     d = delivery_of(sc, ci)
-    if "pause" in d: return d["pause"]
     t = re.sub(r"[\"”’')\s]+$", "", sc["chunks"][ci])
     base = 0.85 if t.endswith("?") else 0.75 if t.endswith(("...", "…", ":", "—", "–")) else 0.55 if t.endswith("!") else CHUNK_GAP
     nxt = sc["chunks"][ci + 1] if ci + 1 < len(sc["chunks"]) else ""
     if TURN.match(re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", nxt)): base = max(base, 0.7)   # a beat before the story turns: "So…", "But…"
-    return base
+    return max(base, d.get("pause", 0.0))                                              # a written pause lengthens this one, it never shortens it
 
 
 TURN = re.compile(r"(so|now|but|here's|here is|next|then|and now|okay|ok|alright|meanwhile|finally|in short|the result|the best part|"
                   r"the catch|the twist|which means|that's why|guess what)\b[,!?.…—\s]", re.I)       # (the page's player uses the same list)
 
 
-def pause_cuts(text, at, a, words, pronounce=None):
+def pause_cuts(text, at, a, words, pronounce=None, exact=False):
     """Where a sentence is cut for the pauses written inside it: [(seconds into its clip, pause, words said before it)]. The word after the
     pause is found in the clip's word times (by letters, as a voice may be given "A I" for "AI"), then the cut goes in the middle of the
-    silence nearest to it, so no word is clipped."""
+    silence nearest to it, so no word is clipped. A pause below zero takes that much out of a silence the voice held too long, around the cut.
+    `exact`: the word times are measured, not estimated (the voice on this computer). That voice runs "Hey you! Interview…" together with no
+    silence at all, so after . ! ? it gets its breath even then: cut at the quietest moment just before the next word, where the times are sure."""
     letters = lambda t: len("".join(_norm_word(w) for w in spoken(t, pronounce).split()))
     total, dur, out, shown = letters(text), len(a) / TTS_SR, [], text.split()
-    said = sum(len(w) for w, _ in words); start = 0.0; hop = int(TTS_SR * 0.01)
+    said = sum(len(w) for w, _ in words); start = taken = 0.0; hop = int(TTS_SR * 0.01)
     level = np.array([float(np.sqrt(np.mean(np.square(a[i:i + hop * 2])))) for i in range(0, max(1, len(a) - hop), hop)])
     quiet = level < max(0.004, 0.06 * float(np.percentile(level, 95)))
     runs, i = [], 0
@@ -825,31 +884,59 @@ def pause_cuts(text, at, a, words, pronounce=None):
         for w, t in words:
             if n >= want * said - 0.5: guess = t; break
             n += len(w); start = t                                     # when the word before the pause starts
-        low = max(start, out[-1][0] if out else 0) + 0.05
-        if breath and breath[0]:                                               # a breath: the voice may have paused already, a little either side of where
-            ahead = next((t for w, t in words if t > guess + 0.05), dur)         # the word times say (they can run early or late)
-            own = [(e - s, (s + e) / 2) for s, e in runs if e - s >= 0.03 and s < ahead and e > start + 0.05 and (s + e) / 2 > low and e < dur - 0.05]
-            if own and max(own)[0] >= secs - 0.08: continue                     # it did: nothing to add
-            if own: secs = round(secs - max(own)[0], 3); out.append((round(max(own)[1], 3), secs, k)); continue      # it nearly did: lengthen that pause
+        low = max(start, taken) + 0.05                                 # (taken: where the pause before this one is, changed or not)
+        if breath and breath[0]:                                               # a breath: the pause the voice made itself, between the word before and the word after next
+            ahead = next((t for w, t in words if t > guess + 0.05), dur)         # (word times can run early or late). None there: nothing is added
+            own = [(e - s, (s + e) / 2) for s, e in runs if e - s >= OWN - 1e-6 and s < ahead and e > start + 0.05 and (s + e) / 2 > low and e < dur - 0.05]
+            if own:
+                gap, mid = max(own); taken = mid; more = secs - gap if gap < secs - 0.08 else min(0.0, secs + OVER - gap)      # too short: topped up. Far too long: less than nothing
+                if abs(more) >= 0.02: out.append((round(mid, 3), round(more, 3), k))
+            elif exact and re.search(r"[.!?…][\"”’')]*$", shown[k - 1]):              # the voice on this computer ran a sentence into the next: the breath goes in
+                lo, hi = int(max(low, guess - 0.12) * 100), int(min(dur - 0.05, guess + 0.01) * 100)
+                if lo < hi <= len(level): cut = (lo + int(np.argmin(level[lo:hi]))) * 0.01; out.append((round(cut, 3), secs, k)); taken = cut
+            continue
         near = [(min(e - s, 0.5) - 1.5 * max(0, s - guess, guess - e), (s + e) / 2) for s, e in runs
-                if max(0, s - guess, guess - e) < (0.15 if breath and breath[0] else 0.6) and e - s >= 0.03 and (s + e) / 2 > low and e < dur - 0.05]      # (a breath stays between its own two words)
-        if near:
-            best = max(near); cut = best[1]
-            if breath and breath[0]:                                           # a breath tops up what the voice left: it never doubles a real pause
-                gap = next(e - s for s, e in runs if (s + e) / 2 == cut); secs = round(secs - gap, 3)
-                if secs < 0.08: continue
+                if max(0, s - guess, guess - e) < 0.6 and e - s >= 0.03 and (s + e) / 2 > low and e < dur - 0.05]
+        if near: cut = max(near)[1]
         else:                                                          # no silence there: the quietest moment just before the word
             lo, hi = int(max(low, guess - 0.15) * 100), int(min(dur - 0.05, guess + 0.05) * 100)
             if hi <= lo: continue
             cut = (lo + int(np.argmin(level[lo:hi]))) * 0.01 if hi <= len(level) else guess
-        if low < cut < dur - 0.02: out.append((round(cut, 3), secs, k))
+        if low < cut < dur - 0.02: out.append((round(cut, 3), secs, k)); taken = cut
     return out
 
 
-def sentence_cuts(scenes, audio, times, pronounce=None):
-    """pause_cuts for every sentence that has a pause inside it: {(scene, sentence): [...]}"""
-    return {(si, ci): pause_cuts(text, pauses(sc, ci), audio[si][ci], ((times or [[]] * len(scenes))[si] or [[]] * len(sc["chunks"]))[ci], pronounce)
-            for si, sc in enumerate(scenes) for ci, text in enumerate(sc["chunks"]) if pauses(sc, ci)}
+def _faded(a, end=False, ms=8):
+    """A piece of a clip with its cut edge eased in (or out) over a few milliseconds: a cut that lands in sound must not click."""
+    a, n = np.array(a, np.float32), min(len(a), int(TTS_SR * ms / 1000))
+    if not n: return a
+    ramp = np.linspace(0, 1, n, dtype=np.float32)
+    if end: a[-n:] *= ramp[::-1]
+    else: a[:n] *= ramp
+    return a
+
+
+def sentence_cuts(scenes, audio, times, pronounce=None, voice=None):
+    """pause_cuts for every sentence that has a pause inside it: {(scene, sentence): [...]}. `voice`: the narrator's.
+    An online voice (Groq, ElevenLabs, Google) reads the whole line and pauses at its punctuation by itself: its sound is used as it made it, and only
+    a pause written in the script is added. The voice on this computer runs sentences together, so it also gets a breath at each stop (its word times
+    are measured, see pause_cuts)."""
+    local = lambda sc, ci: cloudvoice.engine(split_voice((sc.get("voices") or {}).get(ci, voice or "gq:"))[0]) == "kokoro"
+    marks = lambda sc, ci: pauses(sc, ci) if local(sc, ci) else [p for p in pauses(sc, ci) if not p[2]]          # (p[2]: an automatic breath)
+    return {(si, ci): pause_cuts(text, marks(sc, ci), audio[si][ci], ((times or [[]] * len(scenes))[si] or [[]] * len(sc["chunks"]))[ci], pronounce, local(sc, ci))
+            for si, sc in enumerate(scenes) for ci, text in enumerate(sc["chunks"]) if marks(sc, ci)}
+
+
+def piece_words(scenes, said, cuts=None):
+    """The word times of every clip build_timeline makes, in its order: a sentence with a pause added inside it is several clips, each with its own words
+    (seconds from its start). A pause that was shortened (below zero) makes no new clip: the words after it are that much earlier."""
+    out = []
+    for si, sc in enumerate(scenes):
+        for ci in range(len(sc["chunks"])):
+            ws, cs, lo = ((said or [[]] * len(scenes))[si] or [[]] * len(sc["chunks"]))[ci], list((cuts or {}).get((si, ci)) or ()), 0.0
+            for hi in [at for at, secs, *_ in cs if secs >= 0] + [1e9]:
+                out.append([(w, round(max(0.0, x - lo + sum(s for at, s, *_ in cs if s < 0 and lo <= at <= x + 0.02)), 3)) for w, x in ws if lo - 0.02 <= x < hi - 0.02]); lo = hi
+    return out
 
 
 def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, cuts=None):
@@ -859,7 +946,6 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
     `cuts` (sentence_cuts): a sentence with a pause inside it becomes several clips, so the mouth, the captions and the music wait with it."""
     t, events, clips, gap = PRE_ROLL, [], [], CHUNK_GAP
     for si, sc in enumerate(scenes):
-        if si: t += SCENE_GAP
         visual_end, opened, nb = 0, False, 0                                # nb: how many of the slide's show / hide / highlight beats have happened
         def beat(ci, act, secs):
             nonlocal t, nb, visual_end, opened
@@ -884,10 +970,13 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
             if events and ev < events[-1][0]: ev = events[-1][0]
             events.append((ev, si, ci, nb) if nb else (ev, si, ci))
             who, cut, shown, done, said = (sc.get("who") or {}).get(ci, ""), (cuts or {}).get((si, ci)) or [], text.split(), 0, 0     # who says it ("" = the narrator)
+            kept = []                                                               # (what is left of a piece whose pauses were held too long)
             for at, secs, k in cut:
-                n = int(at * TTS_SR); clips.append((t, a[done:n], " ".join(shown[said:k]), who))
-                t += (n - done) / TTS_SR + secs; done, said = n, k
-            a = a[done:]; clips.append((t, a, " ".join(shown[said:]) if cut else text, who))
+                n, less = int(at * TTS_SR), int(max(0.0, -secs) * TTS_SR / 2)
+                if secs < 0: kept.append(a[done:max(done, n - less)]); done = n + less; continue      # the middle of that silence is left out; the words carry on as one clip, one caption
+                piece = np.concatenate([*kept, a[done:n]]); kept = []; clips.append((t, _faded(piece, end=True), " ".join(shown[said:k]), who))
+                t += len(piece) / TTS_SR + secs; done, said = n, k; a = np.concatenate([a[:n], _faded(a[n:])])
+            a = np.concatenate([*kept, a[done:]]); clips.append((t, a, " ".join(shown[said:]) if said else text, who))
             visual_end = max(visual_end, ev + spans[si].get(str(ci), 0) + SETTLE_HOLD)
             gap = gap_after(sc, ci)
             t = max(t + len(a) / TTS_SR + gap, ends + ACT_GAP if ends else 0)
@@ -895,7 +984,7 @@ def build_timeline(scenes, audio, spans, hold=0.0, present=None, acts_out=None, 
             if not name: beat(len(sc["chunks"]), act, secs); continue
             if acts_out is not None: acts_out.append((t, t + secs, name, act, kind))
             t += secs + ACT_GAP
-        t = max(t, visual_end) + float(sc.get("hold", hold))
+        t = max(t + (SCENE_GAP if si + 1 < len(scenes) else 0), visual_end) + float(sc.get("hold", hold))       # the next slide waits for the pause and for the last graphic to settle, whichever is later (not one after the other)
     return events, clips, t - gap + END_HOLD + FADE_OUT
 
 
@@ -1161,45 +1250,102 @@ def master_audio(clips, total, music, music_level, work):
 
 # ---------------------------------------------------------------- captions
 
-def balanced_cues(text, max_chars=80):
-    """Split a sentence into the fewest cues of ≤2×42 chars, with evenly sized cues (no orphan words)."""
-    words = text.split()
-    for n in range(1, len(words) + 1):
-        target, groups, cur = len(text) / n, [], []
-        for w in words:
-            if cur and len(" ".join(cur + [w])) > target + 8 and len(groups) < n - 1:
-                groups.append(" ".join(cur)); cur = []
-            cur.append(w)
-        groups.append(" ".join(cur))
-        if all(len(g) <= max_chars and len(textwrap.wrap(g, max(len(g) // 2 + 6, 24))) <= 2 for g in groups):
-            return groups
-    return [text]
+MIN_CUE, MAX_CPS, LINE, LINGER, RUN_GAP = 1.0, 20.0, 42, 0.5, 0.6     # a caption: up for a second at least, 20 letters a second at most, 42 letters a line, half a second
+                                                                   # after its last word; one too quick to read joins its neighbour, but never across a silence longer than RUN_GAP
+SMALL = set("a an the of to in on at by for with from and or but so as if is are was were be its our your their his her my this that these those which who than into".split())   # a line never ends on one of these
+_STOP = re.compile(r"[,.;:!?…—–][\"”’')\]]*$")
 
 
-def caption_cues(clips):
-    """[(start, end, text of at most two lines)] for everything said."""
-    cues = []
-    for t, a, text, *_ in clips:
-        sentences = []                                                 # break at sentence ends,
-        for s in re.split(r"(?<=[.?!])\s+(?=[A-Z])", text):            # but keep short ones ("Select.")
-            sentences.append(f"{sentences.pop()} {s}" if sentences and len(sentences[-1]) < 24 else s)
-        groups = [g for s in sentences for g in balanced_cues(s)]
-        dur, chars, acc = len(a) / TTS_SR, sum(map(len, groups)), 0
-        for grp in groups:
-            k = len(grp)
-            lines = textwrap.wrap(grp, max(len(grp) // 2 + 6, 24)) if len(grp) > 42 else [grp]
-            cues.append((t + dur * acc / chars, t + dur * (acc + k) / chars, "\n".join(lines))); acc += k
-    return cues
+def _quiet(a):
+    """[(start, end)] in seconds of every quiet stretch of a clip (measured as pause_cuts does)."""
+    hop = int(TTS_SR * 0.01); level = np.array([float(np.sqrt(np.mean(np.square(a[i:i + hop * 2])))) for i in range(0, max(1, len(a) - hop), hop)])
+    quiet, runs, i = level < max(0.004, 0.06 * float(np.percentile(level, 95))), [], 0
+    while i < len(quiet):
+        j = i
+        while j < len(quiet) and quiet[j]: j += 1
+        if j > i: runs.append((i * 0.01, j * 0.01))
+        i = j + 1
+    return runs
 
 
-def burned_cues(clips):
-    """The captions for printing into the picture: each stays a quarter second longer, unless the next one is there."""
-    c = caption_cues(clips)
-    return [(round(a, 3), round(min(b + 0.25, c[i + 1][0] if i + 1 < len(c) else 1e9), 3), x) for i, (a, b, x) in enumerate(c)]
+def _word_starts(text, a, words=None):
+    """[(the voice stops before it, it starts)] for every word of a voiced piece, in seconds from the piece's start. The clip's word times say roughly where
+    (found by letters, as a voice may be given "A I" for "AI"); without them it is the share of letters said so far. After punctuation, the silence the voice
+    really left there decides, since word times can be half a second out around a pause."""
+    shown, dur = text.split(), len(a) / TTS_SR; n = lambda ws: sum(len(_norm_word(w)) for w in ws)
+    total, said, runs, out = max(1, n(shown)), sum(len(w) for w, _ in words or ()), _quiet(a), [(0.0, 0.0)]
+    for k in range(1, len(shown)):
+        want = n(shown[:k]) / total; guess, acc = want * dur, 0
+        for w, t in words or ():
+            if acc >= want * said - 0.5: guess = min(max(t, 0.0), dur); break
+            acc += len(w)
+        near = [(min(e - s, 0.5) - 1.5 * max(0, s - guess, guess - e), s, e) for s, e in runs if e - s >= 0.08 and max(0, s - guess, guess - e) < 0.5 and s > 0.05 and e < dur - 0.02]
+        s, e = max(near)[1:] if near and _STOP.search(shown[k - 1]) else (guess, guess)
+        out.append((max(s, out[-1][1]), max(e, out[-1][1])))                                # (never back in time)
+    return out
 
 
-def captions(clips, srt, vtt):
-    cues = caption_cues(clips)
+def best_break(words, limit=LINE):
+    """How many of a caption's words go on its first line (0: it can't be two lines of `limit` letters). Near the middle, rather after punctuation, never
+    leaving a small word ("with", "the") at the end of a line or a dash at the start of one."""
+    best = (1e9, 0)
+    for k in range(1, len(words)):
+        left, right = len(" ".join(words[:k])), len(" ".join(words[k:]))
+        if left > limit or right > limit: continue
+        cost = abs(left - right) / 2 - (8 if _STOP.search(words[k - 1]) else 0) + (14 if _norm_word(words[k - 1]) in SMALL else 0) - (4 if _norm_word(words[k]) in SMALL else 0) + (30 if re.match(r"[—–-]+$", words[k]) else 0)
+        best = min(best, (cost, k))
+    return best[1]
+
+
+def _fits(text): return len(text) <= LINE or bool(best_break(text.split()))
+
+
+def caption_cues(clips, words=None, names=True):
+    """[(start, end, text of at most two lines)] for everything said. A caption is a thought, not a piece of sound: it starts on its first word (the clip's
+    word times `words`, one list for each clip, and the silences in it say when), stays a second at least and half a second after its last word, and one too
+    quick to read is shown with its neighbour. With more than one voice in the video, a character's first caption of each turn starts with its name."""
+    cues, several = [], len({(c[3] if len(c) > 3 else "") for c in clips}) > 1          # a cue: [start, voice stops, words, who, may join the one before, a turn starts, word times]
+    label = lambda c: f"{c[3]}: " if names and several and c[3] and c[5] else ""
+    text = lambda *cs: label(cs[0]) + " ".join(w for c in cs for w in c[2])
+    quick = lambda c, until: until - c[0] < MIN_CUE or len(text(c)) / max(0.01, until - c[0]) > MAX_CPS
+    def parts(c):                                                         # a thought too long for one caption: two (and again), each starting on its own word
+        if _fits(text(c)) or len(c[2]) < 2: return [c]
+        k = best_break(c[2], 10 ** 6)
+        return parts([c[0], c[6][k][0], c[2][:k], c[3], c[4], c[5], c[6][:k]]) + parts([c[6][k][1], c[1], c[2][k:], c[3], True, False, c[6][k:]])
+    for i, (t, a, said, *who) in enumerate(clips):
+        who, shown, dur, prev = (who[0] if who else ""), said.split(), len(a) / TTS_SR, clips[i - 1] if i else None
+        if not shown: continue
+        at = [(t + s, t + e) for s, e in _word_starts(said, a, (words or [None] * len(clips))[i])]
+        joins = bool(prev) and (prev[3] if len(prev) > 3 else "") == who and t - (prev[0] + len(prev[1]) / TTS_SR) <= RUN_GAP
+        stops = sorted({k for k, *_ in breaths(said)} | {k for k in range(1, len(shown)) if shown[k - 1].endswith(",") and at[k][1] - at[k][0] >= 0.35
+                        and min(len(" ".join(shown[:k])), len(" ".join(shown[k:]))) >= 15})     # a comma the voice really stopped at, with a phrase either side
+        for k0, k1 in zip([0, *stops], [*stops, len(shown)]):
+            turn = not cues or cues[-1][3] != who
+            for c in parts([at[k0][1], at[k1][0] if k1 < len(shown) else t + dur, shown[k0:k1], who, joins if k0 == 0 else True, turn, at[k0:k1]]):
+                last = cues[-1] if cues else None
+                if last and c[4] and _fits(text(last, c)) and (quick(last, c[0]) or (last[2][-1].endswith(":") and len(text(last, c)) <= LINE)):
+                    last[1] = c[1]; last[2] = last[2] + c[2]; last[6] = last[6] + c[6]                         # too quick, or "Step one:" with what it introduces
+                else: cues.append(c)
+    until = lambda i: min(cues[i + 1][0] if i + 1 < len(cues) else 1e9, max(cues[i][1] + LINGER, cues[i][0] + MIN_CUE))
+    for i in range(len(cues) - 1, 0, -1):                                 # still too quick (the last of its line): shown with the one before
+        if quick(cues[i], until(i)) and cues[i][4] and _fits(text(cues[i - 1], cues[i])):
+            cues[i - 1][1] = cues[i][1]; cues[i - 1][2] = cues[i - 1][2] + cues[i][2]; cues[i - 1][6] = cues[i - 1][6] + cues[i][6]; del cues[i]
+    for i in range(1, len(cues)): cues[i][0] = max(cues[i][0], cues[i - 1][0] + 0.3)          # (two that would start together: one after the other)
+    out = []
+    for i, c in enumerate(cues):
+        nxt, e, ws = cues[i + 1][0] if i + 1 < len(cues) else 1e9, until(i), text(c).split()
+        k = best_break(ws) if len(" ".join(ws)) > LINE else 0
+        out.append((round(c[0], 3), round(nxt if nxt - e < 0.5 else e, 3), " ".join(ws[:k]) + "\n" + " ".join(ws[k:]) if k else " ".join(ws)))    # (no blink between two captions)
+    return out
+
+
+def burned_cues(clips, words=None):
+    """The captions for printing into the picture: the same ones."""
+    return caption_cues(clips, words)
+
+
+def captions(clips, srt, vtt, words=None):
+    cues = caption_cues(clips, words)
 
     def ts(x, sep):
         ms = int(round(x * 1000)); return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}{sep}{ms % 1000:03}"
@@ -1217,7 +1363,8 @@ VOICES = {   # curated Kokoro voices: id -> (name, description)
     "bf_emma":    ("Emma",    "Clear and polished · UK female"),
     "bm_george":  ("George",  "Measured and classic · UK male"),
 }
-CHARACTER_VOICES = {   # preset id -> (name, description, base voice, semitones up, pace): voices made for a character
+CHARACTER_VOICES = {   # preset id -> (name, description, base voice, semitones up, pace): voices made for a character (the first is the default)
+    "male":     ("Male",     "A natural adult male voice, as recorded · no lift", "am_michael", 0, 1.0),
     "puppy":    ("Puppy",    "Bright, quick and playful · a young boyish voice", "am_puck", 6, 1.10),
     "pup-high": ("Pup High", "Higher and zippier than Puppy", "am_puck", 8, 1.12),
     "buddy":    ("Buddy",    "Friendly and bright · a lighter, warmer lift", "am_michael", 6, 1.08),
@@ -1334,7 +1481,7 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
     tts_cache = CACHE / "tts"
     times = None
 
-    acts_tl, fell_back = [], []
+    acts_tl, fell_back, cap_words = [], [], []
 
     def timeline_for(subset):
         nonlocal times, voice
@@ -1356,11 +1503,11 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
                 if chunk_voice(sc, ci, voice).startswith("gq:") and _needs(voiced(sc, ci, voice), chunk_voice(sc, ci, voice), speed, tts_cache, pron, False):
                     fell_back.append(f"Groq kept sending this line with sound missing: “{c[:60]}”. Make the video again in a while to replace it.")
         said = word_times(subset, voice, speed, tts_cache, pron)
-        cuts = sentence_cuts(subset, audio, said, pron)
+        cuts = sentence_cuts(subset, audio, said, pron, voice)
         times = [[[(w, round(x + sum(s for at, s, _ in cuts.get((si, ci), ()) if x >= at - 0.02), 3)) for w, x in ws] for ci, ws in enumerate(row)]
                  for si, row in enumerate(said)] if cued else None      # a word after a pause is said that much later
         spans, actors = measure_page(html, [s["id"] for s in subset], times)
-        acts_tl.clear()
+        acts_tl.clear(); cap_words[:] = piece_words(subset, said, cuts)
         return build_timeline(subset, audio, spans, hold, present={i: set(a) for i, a in enumerate(actors)}, acts_out=acts_tl, cuts=cuts)
 
     if preview_seconds:      # narrate only as many scenes as the preview needs
@@ -1381,12 +1528,12 @@ def convert(html, out=None, voice="af_heart", speed=0.90, music=music_beds.DEFAU
                          size=QUALITIES[quality], fast=bool(preview_seconds), times=times,
                          speech=[(t, t + len(a) / TTS_SR, who) for t, a, _, who in clips],
                          mouth=[(t, lv := mouth_levels(a), mouth_path(lv, talk[who]) if who in talk else None) for t, a, _, who in clips], jaws=jaws, acts=[x for x in acts_tl if x[0] < total],
-                         burn=burned_cues(clips) if burn else None)
+                         burn=burned_cues(clips, cap_words[:len(clips)]) if burn else None)
     step("audio")
     wav = master_audio(clips, total, music_path, music_level, work)
     step("finish")
     srt, vtt = out.with_suffix(".srt"), out.with_suffix(".vtt")
-    captions(clips, srt, vtt)
+    captions(clips, srt, vtt, cap_words[:len(clips)])
     title = page_title(text, html.stem)
     run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", video, "-i", wav, "-i", srt,
          "-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",

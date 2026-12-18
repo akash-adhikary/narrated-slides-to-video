@@ -1,0 +1,14 @@
+Title: Voice trial
+Subtitle: One script, every voice
+Say: Hi, and welcome! Let's get you ready for the big day.
+Spotter say: Hey you! Interview on the calendar? Thought so.
+
+## The steps
+Say: Step one: know the role. Step two: ask everyone the same 5 questions.
+Spotter say: Honestly? Most people talk too much; listen more.
+
+## Why it works
+Feel: proud, the payoff
+Say: Priya Raman hired 42 people this way, and *every* one of them stayed.
+Say: Here's the thing: it gets easier — every single time.
+Spotter say: [excited] You've got this!

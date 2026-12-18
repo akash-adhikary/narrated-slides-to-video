@@ -99,7 +99,7 @@ def test_the_transition_is_a_setting():
 
 def test_captions_for_the_picture_never_overlap():
     a = cli.np.zeros(cli.TTS_SR, "float32"); c = cli.burned_cues([(0.0, a, "One thing."), (1.1, a, "Another thing.")])
-    assert c == [(0.0, 1.1, "One thing."), (1.1, 2.35, "Another thing.")]
+    assert c == [(0.0, 1.1, "One thing."), (1.1, 2.6, "Another thing.")]                 # up to the next one; the last stays half a second after its last word
 
 
 def test_a_companion_keeps_company_and_nothing_waits_for_it(tmp_path, monkeypatch):

@@ -171,7 +171,7 @@ def parse_hold(value, n):
 # A character is declared with "Voice: Spotter = Puppy" (a voice, optionally "Puppy, pitch +2, pace 1.1"), or simply by using it:
 # a line "Spotter say: …" / "Spotter animate: …" introduces it (it then speaks with the voice set in the media library).
 VOICE_LINE = re.compile(r"^voice\s*:\s*([^=:]{1,30}?)\s*=\s*(.+?)\s*$", re.I)
-DEFAULT_CHARACTER_VOICE = "puppy"
+DEFAULT_CHARACTER_VOICE = "male"           # a plain man's voice: a lifted one (Puppy) only when it is chosen
 NAME = r"[A-Z][A-Za-z0-9'’-]{1,19}"
 NOT_NAMES = {"narrator", "narration", "scene", "note", "show", "say", "title", "subtitle", "hold", "image", "visual", "voice", "on", "the", "we", "you", "it", "he", "she", "they", "this", "that", "here"}
 # "Spotter say hello" / "Spotter animate wink" work without a colon; the other forms (and the third-person "says") need one,
@@ -601,15 +601,34 @@ def _parse_scenes(text, title, subtitle):
 MAP_WORD = re.compile(r"\b((?:mind|site|process|journey|story|value|customer|concept|impact|org)\s+)?maps?\b", re.I)
 
 
+def mixed_voices(module, narrator=None):
+    """Advice when a character speaks with a voice made on this computer while the narrator is an online voice: the two don't sound like one recording,
+    and the character can't act on tones. It says what put that voice there (a "Voice:" line, or nothing set) and what to choose instead.
+    `narrator`: the voice the video will use (the one in Settings when not given)."""
+    from html2mp4 import cli, cloudvoice, compose, config, package
+    narrator = narrator or config.narrator_voice(); out = []
+    if not cloudvoice.online(narrator): return out
+    service = cloudvoice.NAMES[cloudvoice.engine(narrator)]; speakers = set(module.intro_speakers) | {w for s in module.slides for w in s.speakers}
+    for name, spec in (module.voices or {}).items():
+        if name not in speakers or cloudvoice.online(compose._voice_of(name, spec)): continue
+        written = bool(spec) and cli.split_voice(spec)[0] != OWN_VOICE; own = compose._voice_of(name, None)
+        what = f"“Voice: {name} = …” gives {name} a voice made on this computer" if written else f"{name} speaks with a voice made on this computer"
+        fix = (f"Delete the line and {name} speaks with {package.voice_label(own)}, set in the media library." if written and cloudvoice.online(own) else
+               f"Choose a {service} voice for {name} under Characters on the Create video page, or in the media library.")
+        out.append({"slide": "s0", "kind": "voice", "message": f"{what}, next to a {service} narrator. They won't sound like one recording, and {name} can't act on tones such as [excited]. {fix}"})
+    return out
+
+
 def hints(module):
-    """Gentle advice about a script that parses fine but is likely to come out other than the author meant. [{slide, message}]."""
+    """Gentle advice about a script that parses fine but is likely to come out other than the author meant. [{slide, kind, message}]."""
     out = []
     for where, f in [("the video", module.feel), *((f"slide “{s.title}”", s.feel) for s in module.slides)]:
-        if f and not feel_tone(f): out.append({"slide": "s0", "message": f"The voices can't act on “Feel: {f}” ({where}). Start it with a word such as {', '.join(list(FEELS)[:8])}."})
+        if f and not feel_tone(f): out.append({"slide": "s0", "kind": "feel", "message": f"The voices can't act on “Feel: {f}” ({where}). Start it with a word such as {', '.join(list(FEELS)[:8])}."})
+    out += mixed_voices(module)
     for i, s in enumerate(module.slides):
         asks = any(m for m in MAP_WORD.finditer(f"{s.note} {s.screen}") if not m.group(1))
         if asks and not s.maps:                       # a map is only drawn from a real place list; otherwise the designer sketches its own
-            out.append({"slide": f"s{i + 1}", "message": f"Slide “{s.title}” asks for a map, but has no Map: line, so the designer will draw its own sketch. "
+            out.append({"slide": f"s{i + 1}", "kind": "map", "message": f"Slide “{s.title}” asks for a map, but has no Map: line, so the designer will draw its own sketch. "
                                                          "For a real map, add one under the heading, such as “Map: Mountain View, California · London, United Kingdom”."})
     return out
 

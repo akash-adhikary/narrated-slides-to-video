@@ -112,7 +112,7 @@ async function renderActor(it){
     const [base, lift] = splitLift(it.voice), groups = [...new Set(v.voices.map(x => x.group))];
     const pick = x => base && (base === x.id || base.toLowerCase() === x.name.toLowerCase());
     let chosen = false;
-    $("#mdVoice").innerHTML = `<option value="">Default (${esc((v.voices[0] || {}).name || "Puppy")})</option>` + groups.map(g => `<optgroup label="${esc(g)}">` + v.voices.filter(x => x.group === g).map(x => {
+    $("#mdVoice").innerHTML = `<option value="">Default (${esc((v.voices[0] || {}).name || "Male")})</option>` + groups.map(g => `<optgroup label="${esc(g)}">` + v.voices.filter(x => x.group === g).map(x => {
       const on = !chosen && pick(x); if(on) chosen = true;
       return `<option value="${esc(x.id)}" data-pitched="${x.pitched ? 1 : ""}" ${on ? "selected" : ""}>${esc(x.name)}: ${esc(x.description)}</option>`; }).join("") + `</optgroup>`).join("");
     $("#mdPitch").value = ["+2", "+4", "+6", "-2"].includes(lift) ? lift : "0"; pitchState(); charVoiceSaved();
@@ -147,7 +147,7 @@ $("#mdVoice").addEventListener("change", () => { pitchState(); saveCharVoice(); 
 $("#mdPitch").addEventListener("change", saveCharVoice);
 $("#mdVoiceSave").addEventListener("click", saveCharVoice);
 $("#mdVoiceTry").addEventListener("click", () => {
-  const id = chosenVoice() || (CV.voices && CV.voices.voices[0] ? CV.voices.voices[0].id : "puppy");
+  const id = chosenVoice() || (CV.voices && CV.voices.voices[0] ? CV.voices.voices[0].id : "male");
   const a = new Audio(`/api/voice-sample/${encodeURIComponent(id)}`); $("#mdStatus").textContent = "Playing a sample…"; a.onended = () => $("#mdStatus").textContent = ""; a.play().catch(e => $("#mdStatus").textContent = "The sample couldn't be played: " + e.message);
 });
 $("#mdActionList").addEventListener("click", async e => {

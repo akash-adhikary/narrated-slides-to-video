@@ -92,7 +92,7 @@ Say: Done well, it builds trust, speeds up growth, and prevents surprises at rev
                                 come first, then the line. "laugh while talking" does any of them together; "wave first" does it before the line.
   `Voice: NAME = …` (one line, under the title lines) is optional: the library already gives each character its own voice. To make that voice higher, lower,
   quicker or slower, ALWAYS keep it: `Voice: NAME = same, pitch +2, pace 1.1` (pitch in semitones, -6 to +8, 1 or 2 is "a bit"; pace 0.8 to 1.3). Name another
-  voice (Puppy, Pup High, Buddy, Sunny) only when the person asks for a different one, and tell them those can't act on tones. Changing a voice, a tone or an
+  voice (Male, Puppy, Pup High, Buddy, Sunny) only when the person asks for a different one, and tell them those can't act on tones. Changing a voice, a tone or an
   action never needs a redesign. The mouth follows the voice by itself: it can't be made to open wider or move on its own; a slower, calmer line moves it more calmly. Keep a character's lines short, warm and in character (it greets, reacts, sums up, asks the viewer
   something), alternate with the narrator, and use at most one or two actions on a slide; never an action it can't do. When the person says
   "print what Spotter says" or "show his words", use `bubble`; when they say "just narrate" or "don't show the text", use `say`.
@@ -387,7 +387,7 @@ def new_map_hints(old_text, new_module):
     """If an edit introduces a slide that asks for a map without a Map: line, what to tell the assistant so it writes the line instead."""
     try: before = {h["message"] for h in script.hints(script.parse(old_text))} if old_text and old_text.strip() else set()
     except script.ScriptError: before = set()
-    new = [h for h in script.hints(new_module) if h["message"] not in before]
+    new = [h for h in script.hints(new_module) if h.get("kind") == "map" and h["message"] not in before]
     if not new: return ""
     return ("Before I apply that: " + " ".join(h["message"] for h in new) + " Return the corrected edits (or the complete script) with a `Map:` line "
             "for each, using the places the slide names, and the same reply.")

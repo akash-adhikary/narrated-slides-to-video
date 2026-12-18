@@ -90,5 +90,8 @@ are not included.
   Spotter's pack adds roughly 3 MB to a module that uses a few actions.
 - **Privacy.** Uploading your mascot to an outside AI service is a brand and legal decision. Company accounts (such as a company Gemini
   or ChatGPT) usually do not train on uploads; check yours first.
-- **Voices** are made on this computer. A character's voice is a narrator voice lifted a few semitones, which is why it sounds younger.
-  More Kokoro voices can be used by name (`Voice: Spotter = Sky`); each downloads once, about half a megabyte, the first time it is used.
+- **Voices.** A character can have any narrator voice. For a video with an online narrator (Groq, Google, ElevenLabs), give the character a
+  voice from the same service: a voice made on this computer (Male, Puppy, Pup High, Buddy, Sunny) beside an online narrator does not sound
+  like one recording and cannot act on tones, and the Studio says so under the script and on the Create video page. The character
+  voices made on this computer are a narrator voice lifted a few semitones, which is why they sound smaller and younger. More Kokoro
+  voices can be used by name (`Voice: Spotter = Sky`); each downloads once, about half a megabyte, the first time it is used.
