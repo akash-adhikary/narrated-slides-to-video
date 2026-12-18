@@ -4,7 +4,7 @@ Claude's web fetch reads only text, web pages and PDFs, so pictures and clips ar
 public addresses (never this computer, the server's own network or a cloud's metadata service), a size limit, and a type that really is a picture or a
 clip. What is kept goes into the person's media library with where it came from, so it can be credited or replaced.
 """
-import base64, html, io, ipaddress, re, socket, urllib.parse, urllib.request
+import base64, html, http.client, io, ipaddress, re, socket, urllib.parse, urllib.request
 
 from html2mp4 import media
 from html2mp4.cloudvoice import tls
@@ -32,12 +32,36 @@ class WebError(ValueError):
 
 
 def _public(host):
-    """Every address the name resolves to is on the public internet."""
+    """Every address the name resolves to is on the public internet. Returns one of them, the one to connect to."""
     try: infos = socket.getaddrinfo(host, None)
     except socket.gaierror: raise WebError(f"“{host}” couldn't be found.")
     for *_, sa in infos:
         ip = ipaddress.ip_address(sa[0].split("%")[0])
         if not ip.is_global or ip.is_multicast: raise WebError("That address is on a private network, so it isn't fetched.")
+    if not infos: raise WebError(f"“{host}” couldn't be found.")
+    return infos[0][4][0]
+
+
+def _connect(host, port, timeout):
+    """A connection to the address that was checked, never to whatever the name says a moment later (a name can be made to change between
+    the check and the connection, to reach this server's own network)."""
+    return socket.create_connection((_public(host), port), timeout)
+
+
+class _HTTP(http.client.HTTPConnection):
+    def connect(self): self.sock = _connect(self.host, self.port, self.timeout)
+
+
+class _HTTPS(http.client.HTTPSConnection):
+    def connect(self): self.sock = self._context.wrap_socket(_connect(self.host, self.port, self.timeout), server_hostname=self.host)
+
+
+class _HTTPOpen(urllib.request.HTTPHandler):
+    def http_open(self, req): return self.do_open(_HTTP, req)
+
+
+class _HTTPSOpen(urllib.request.HTTPSHandler):
+    def https_open(self, req): return self.do_open(_HTTPS, req, context=self._context)
 
 
 class _Redirects(urllib.request.HTTPRedirectHandler):
@@ -55,7 +79,7 @@ def _check(url):
 def get(url, limit):
     """(bytes, content type, final address) of an address, at most `limit` bytes."""
     url = _check(url)
-    opener = urllib.request.build_opener(_Redirects, urllib.request.HTTPSHandler(context=tls()))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Redirects, _HTTPOpen(), _HTTPSOpen(context=tls()))     # (no proxy: it would be the one checked)
     req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "*/*"})
     try:
         with opener.open(req, timeout=25) as r:

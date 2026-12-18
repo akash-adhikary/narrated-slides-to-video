@@ -1668,10 +1668,14 @@ def import_character(file: UploadFile = File(...)):
     return {"item": media_view(it), "notes": notes}
 
 
+FILE_SAFETY = {"Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; media-src 'self'",
+               "X-Content-Type-Options": "nosniff"}      # a library file opened by itself (an SVG from the web, say) can never run a script as the person
+
+
 @app.get("/api/media/{iid}/file")
 def media_file(iid: str):
     it = _item(iid)
-    return FileResponse(media.path(it), media_type=media.MIME[it["format"]], headers={"Cache-Control": "no-store"})
+    return FileResponse(media.path(it), media_type=media.MIME[it["format"]], headers={"Cache-Control": "no-store", **FILE_SAFETY})
 
 
 @app.get("/api/media/{iid}/preview")
@@ -1680,7 +1684,7 @@ def media_preview(iid: str):
     it = _item(iid)
     try: data, mime = media.preview(it, 480 if not it.get("animated") else 420)    # a clip's still is its poster frame
     except media.MediaError as e: raise HTTPException(400, str(e))
-    return Response(data, media_type=mime, headers={"Cache-Control": "no-store"})
+    return Response(data, media_type=mime, headers={"Cache-Control": "no-store", **FILE_SAFETY})
 
 
 @app.get("/api/media/{iid}/download")
