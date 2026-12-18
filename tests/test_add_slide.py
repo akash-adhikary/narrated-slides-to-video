@@ -83,7 +83,7 @@ def test_a_character_can_speak_with_any_narrator_voice_lifted_or_not(monkeypatch
     monkeypatch.setattr(studio, "voice_options", lambda: [{"id": "el:cgSgspJ2msm6clMCkdW9", "name": "Jessica", "desc": "Playful", "engine": "ElevenLabs"},
                                                           {"id": "af_heart", "name": "Heart", "desc": "Warm", "engine": "Kokoro (on this computer)"}])
     v = client.get("/api/voices/characters").json()["voices"]
-    assert v[0]["id"] == "puppy" and v[0]["pitched"] and {"el:cgSgspJ2msm6clMCkdW9", "af_heart"} <= {x["id"] for x in v}
+    assert (v[0]["id"], v[1]["id"]) == ("male", "puppy") and v[0]["pitched"] and v[1]["pitched"] and {"el:cgSgspJ2msm6clMCkdW9", "af_heart"} <= {x["id"] for x in v}
     assert {x["group"] for x in v} >= {"Character voices (on this computer)", "ElevenLabs", "Kokoro (on this computer)"}
     assert script.voice_id("el:cgSgspJ2msm6clMCkdW9 +4") == "el:cgSgspJ2msm6clMCkdW9|4|1"
     assert script.voice_id("af_heart +2") == "af_heart|2|1" and script.voice_id("el:cgSgspJ2msm6clMCkdW9") == "el:cgSgspJ2msm6clMCkdW9"
